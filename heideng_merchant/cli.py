@@ -150,9 +150,9 @@ def main(argv=None):
             print(json.dumps(result,ensure_ascii=False))
             return 0
         if args.command == 'image-fee-status':
-            from .fee_wait import status
+            from .fee_wait import status as fee_status
             try:
-                result = status(state,args.request_id)
+                result = fee_status(state,args.request_id)
             except (ValueError, OSError) as error:
                 raise SafetyError(str(error)) from None
             print(json.dumps(result,ensure_ascii=False))
