@@ -170,11 +170,24 @@ class FeeWaitTests(unittest.TestCase):
         scripts = self.root/'fixture-package/scripts'
         scripts.mkdir(parents=True)
         marker = self.root/'opened-port'
+        phase = self.root/'worker-stage'
+        expire = self.root/'advance-fixture-clock'
         (scripts/'fee_wait_worker.py').write_text(
-            "import pathlib,sys\nfrom urllib.parse import urlsplit\n"
-            f"sys.path.insert(0,{str(ROOT)!r})\nfrom heideng_merchant.fee_wait import serve\n"
-            f"def opened(url):\n pathlib.Path({str(marker)!r}).write_text(str(urlsplit(url).port))\n return True\n"
-            "serve(pathlib.Path(sys.argv[2]),sys.argv[4],sys.stdin.buffer.readline(128).decode().strip(),opener=opened)\n",
+            "import pathlib,socket,sys,time\nfrom urllib.parse import urlsplit\n"
+            f"phase=pathlib.Path({str(phase)!r})\nphase.write_text('starting')\n"
+            f"sys.path.insert(0,{str(ROOT)!r})\n"
+            "try:\n"
+            " from heideng_merchant import fee_wait\n"
+            " def unexpected_dns(*a,**kw): raise AssertionError('unexpected name lookup')\n"
+            " socket.getfqdn=unexpected_dns\n"
+            f" class WorkerClock:\n  def time(self): return time.time() + (300 if pathlib.Path({str(expire)!r}).exists() else 0)\n"
+            " fee_wait.time=WorkerClock()\n"
+            f" def opened(url):\n  port_file=pathlib.Path({str(marker)!r})\n"
+            "  ready=port_file.with_suffix('.tmp')\n  ready.write_text(str(urlsplit(url).port))\n  ready.replace(port_file)\n  return True\n"
+            " phase.write_text('serving')\n"
+            " fee_wait.serve(pathlib.Path(sys.argv[2]),sys.argv[4],sys.stdin.buffer.readline(128).decode().strip(),opener=opened)\n"
+            " phase.write_text('finished')\n"
+            "except Exception as exc:\n phase.write_text(phase.read_text() + '/' + type(exc).__name__)\n raise\n",
             encoding='utf8')
         locator = self.root/'fixture-package/heideng_merchant/fee_wait.py'
         runner = self.root/'host.py'
@@ -182,19 +195,26 @@ class FeeWaitTests(unittest.TestCase):
             f"import sys\nsys.path.insert(0,{str(ROOT)!r})\nfrom heideng_merchant import fee_wait\n"
             f"fee_wait.__file__={str(locator)!r}\nfrom scripts.merchant import main\nraise SystemExit(main())\n",
             encoding='utf8')
-        response = subprocess.run([sys.executable,'-B',str(runner),*self.args,'--wait-seconds','6'],
-                                  check=True,capture_output=True,text=True,encoding='utf8',timeout=15)
+        response = subprocess.run([sys.executable,'-B',str(runner),*self.args,'--wait-seconds','120'],
+                                  check=True,capture_output=True,text=True,encoding='utf8',timeout=45)
         waiting = json.loads(response.stdout)
         self.assertEqual(waiting['status'],'awaiting-merchant',response.stdout)
-        until = time.monotonic()+8
+        until = time.monotonic()+30
         while not marker.exists() and time.monotonic()<until:
+            if phase.is_file():
+                worker_stage = phase.read_text()
+                if worker_stage == 'finished' or '/' in worker_stage:
+                    break
             time.sleep(.05)
-        self.assertTrue(marker.exists(), 'detached worker never opened its local form')
+        self.assertTrue(marker.exists(), 'detached worker did not open its form; stage=' +
+                        (phase.read_text() if phase.is_file() else 'not-started'))
         port = marker.read_text()
         # Even a local process that knows the port receives no decision form at the public root.
         with self.assertRaises(error.HTTPError) as no_form:
             self.opener.open('http://127.0.0.1:'+port+'/',timeout=2)
         self.assertEqual(no_form.exception.code,404)
+        # Wall-clock startup varies by runner. Advance only the child clock after observing the real listener.
+        expire.touch()
         until = time.monotonic()+10
         while fee_wait.status(self.state,waiting['requestId'])['status']=='awaiting-merchant' and time.monotonic()<until:
             time.sleep(.1)

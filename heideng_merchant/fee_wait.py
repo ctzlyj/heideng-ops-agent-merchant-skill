@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+from socketserver import TCPServer
 import subprocess
 import sys
 import threading
@@ -18,6 +19,13 @@ from uuid import uuid4
 
 from .safety import atomic_json, file_sha, read_json, safe_join
 from .state import FileLock, process_alive
+
+
+class _LocalFeeServer(HTTPServer):
+    def server_bind(self):
+        # The page uses its numeric loopback origin. Starting it does not need reverse DNS.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def _file(state, request_id):
@@ -277,7 +285,7 @@ def serve(state, request_id, proof, *, opener=None):
                 finished.set()
                 self.send(200, {'approved':'本次费用已批准。','declined':'已记录暂不批准。'}.get(result['status'],'本次费用未获批准，请回原任务核对。'))
 
-        with HTTPServer(('127.0.0.1',0), Handler) as server:
+        with _LocalFeeServer(('127.0.0.1',0), Handler) as server:
             server.timeout = .25
             host = f'127.0.0.1:{server.server_port}'
             origin = 'http://'+host
