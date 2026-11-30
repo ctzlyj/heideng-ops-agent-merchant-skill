@@ -75,6 +75,10 @@ def main(argv):
         detail_size=job.get("detailSize"),
         positions=job.get("mainPositions"),
     )
+    if plan.get("positionFilter") == [1] and "main" in scopes:
+        refresh_selection.record_group_coverage(plan, {pid:common.main_groups(detail) for pid,detail in snapshots.items()},
+                                                common.clean_url)
+        refresh_selection.print_group_coverage(plan)
     # Record the authoritative list status so verify can prove it did not move.
     pending = {int(product["productId"]) for product in plan["products"]}
     page = 1

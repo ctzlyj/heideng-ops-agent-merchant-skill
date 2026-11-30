@@ -156,7 +156,83 @@ def verify_scope(work, package, scripts, report_entry):
     assert summary['finalVerifiedProducts'] == 0 and summary['noTargetProducts'] == 1, summary
 
 
-def run(root, job_entry=None, report_entry=None):
+def check_first_groups(base, package, scripts, job_entry, plan_entry, report_entry):
+    """One public group and many independent galleries; four of the physical slots share a source."""
+    sys.path[:0] = [str(scripts), str(package)]
+    import _common as common
+    import build_plan
+    from refresh_runtime import refresh_selection
+
+    snapshots = {}
+    for pid, count in enumerate([1, 25, 19, 12] + [11]*11, start=700):
+        detail = product(pid, 4, 1)
+        groups = []
+        for n in range(count):
+            gid = '0000000000' if n == 0 else str(pid*100+n)
+            source = 1 if pid == 701 and n in (2,3,4,5) else n
+            groups.append({'uuid':gid, 'imageInfoList':[{'orderSort':1,
+                           'imgUrl':f'jfs/fixture/{pid}/color-{source}.jpg'}]})
+        detail['material']['mainImages'] = groups
+        snapshots[pid] = detail
+    product_ids = ','.join(str(pid) for pid in snapshots)
+    def get(_skill, path, params):
+        if path.endswith('/venderinfo'):
+            return {'data':{'venderId':1,'shopBaseInfo':{'shopName':'fixture','shopId':2}}}
+        if path.endswith('/products'):
+            return {'data':[{'productId':pid,'productStatus':103} for pid in snapshots],
+                    'paginationData':{'totalItems':len(snapshots)}}
+        if path.endswith('/product-apply/{applyId}'):
+            return {'data':snapshots[int(params['applyId'])]}
+        raise AssertionError(path)
+    cli = Mock(spec_set=['get','mark_jdo_store_verified'])
+    cli.get.side_effect = get
+    for mode, slots, assets in [('per-link',15,15), ('all-groups',178,174), (None,178,174)]:
+        folder = base/(mode or 'positions')
+        args = [*job_entry,str(folder),'--profile','fixture','--vender-id','1','--shop-name','fixture',
+                '--products',product_ids,'--scope','main','--main-positions','1']
+        if mode:
+            args.extend(['--main-selection',mode])
+        subprocess.run(args,check=True,capture_output=True,timeout=120)
+        log = StringIO()
+        with patch.object(common,'connect',return_value=cli), redirect_stdout(log):
+            build_plan.main(['build_plan.py',str(folder)])
+        plan = common.load_json(folder/'plan-batch.json')
+        coverage = plan['mainGroupCoverage']
+        assert (coverage['totalGroups'],coverage['selectedGroups'],coverage['unselectedGroups'],
+                coverage['selectedSlots'],coverage['distinctSourceImages'],coverage['plannedAssets']) == (
+                178,slots,178-slots,slots,assets,assets), coverage
+        assert len(plan['tasks']) == assets
+        progress = subprocess.run([*report_entry,str(folder),'--progress'],check=True,capture_output=True,timeout=120)
+        assert json.loads(progress.stdout)['mainGroupCoverage'] == coverage
+        assert not (folder/'internal-generation.json').exists()
+        if mode:
+            original = (folder/'plan-batch.json').read_bytes()
+            resumed = subprocess.run([*plan_entry,str(folder)],check=True,capture_output=True,
+                                     text=True,encoding='utf8',errors='replace',timeout=120)
+            assert '沿用已冻结范围' in resumed.stdout and f'已选 {slots} 套' in resumed.stdout, resumed.stdout
+            assert original == (folder/'plan-batch.json').read_bytes()
+        if mode == 'per-link':
+            assert '商品 701 有 25 套主图' in log.getvalue() and '商品 700 有' not in log.getvalue(), log.getvalue()
+            old = deepcopy(plan)
+            del old['mainGroupCoverage']
+            for row in old['products']:
+                row.pop('selectedGroupCount')
+                row.pop('unselectedGroupCount')
+            assert refresh_selection.plan_group_coverage(old) == coverage
+        if mode == 'all-groups':
+            assert all(len(p['selectedSlots']) == p['groupCount'] for p in plan['products'])
+            spec = dict(common.load_job(folder)['mainSelection'],maxImages=15)
+            try:
+                temporary = common.build_plan(snapshots,order=list(snapshots),scopes=['main'],positions=[1])
+                refresh_selection.derive(temporary,spec,snapshots,dict.fromkeys(snapshots,103),common.clean_url)
+            except ValueError as exc:
+                assert '174' in str(exc) and '15' in str(exc), str(exc)
+            else:
+                raise AssertionError('all-group scope exceeded the original asset budget')
+    print(json.dumps({'firstGroups':178,'perLinkSlots':15,'allGroupSlots':178,'plannedAssets':174,'platformWrites':0}))
+
+
+def run(root, job_entry=None, report_entry=None, plan_entry=None):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp).resolve()
         package = root
@@ -170,8 +246,10 @@ def run(root, job_entry=None, report_entry=None):
             package = skills/'heideng-ops-agent-merchant'
             scripts = package/'mature/refresh/scripts'
             job_entry = [*wrapper,'image-refresh','--']
+            plan_entry = [*wrapper,'--entry','scripts/build_plan.py','image-refresh','--']
             report_entry = [*wrapper,'--entry','scripts/report.py','image-refresh','--']
         job_entry = job_entry or [sys.executable,str(root/'scripts/new_job.py')]
+        plan_entry = plan_entry or [sys.executable,str(root/'scripts/build_plan.py')]
         report_entry = report_entry or [sys.executable,str(root/'scripts/report.py')]
         original = base/'copy-batch.json'
         shop = {'profile':'fixture', 'venderId':1, 'shopName':'fixture'}
@@ -191,6 +269,7 @@ def run(root, job_entry=None, report_entry=None):
         assert receipt['approvedSamplesReused'] == 1 and receipt['newImagesSucceeded'] == 0, receipt
         assert receipt['unresolvedUploads'] == 1 and receipt['finalVerifiedProducts'] == 0, receipt
         verify_scope(base/'readback', package, scripts, report_entry)
+        check_first_groups(base, package, scripts, job_entry, plan_entry, report_entry)
         print(json.dumps({'targetLinks':len(scope),'samplesReused':1,'unresolvedUploads':1,'verified':0,
                           'verifiedScope':'40/40','protectedLongImageProducts':9,'assets':39}))
 
@@ -199,6 +278,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root',type=Path,default=Path(__file__).resolve().parents[1])
     parser.add_argument('--job-entry-json',type=json.loads)
+    parser.add_argument('--plan-entry-json',type=json.loads)
     parser.add_argument('--report-entry-json',type=json.loads)
     args = parser.parse_args()
-    run(args.root.resolve(), args.job_entry_json, args.report_entry_json)
+    run(args.root.resolve(), args.job_entry_json, args.report_entry_json, args.plan_entry_json)

@@ -4,7 +4,7 @@
 
 ## 复用的 LTS4AI 客户端
 
-`heideng_merchant/lts4ai_client.py` 复用 ctzlyj/sufy-image2 的 MIT 客户端核心，来源 commit `b2b5724d77787b49469f43308f9e1de57438ee08`，完整原文件 SHA256 `24a38c11f267924352d3ecfbe0b3fcbe33adf54ff0b211d0648e3fa1d4ac51ef`。未复制其独立CLI与个人凭据查找；商家包装禁用提交重试和重定向，固定用户选择的网关与模型。以下保留上游许可全文：
+`heideng_merchant/lts4ai_client.py` 复用 ctzlyj/sufy-image2 的 MIT 客户端核心，来源 commit `b2b5724d77787b49469f43308f9e1de57438ee08`，完整原文件 SHA256 `24a38c11f267924352d3ecfbe0b3fcbe33adf54ff0b211d0648e3fa1d4ac51ef`。未复制其独立CLI与个人凭据查找；商家包装禁用 HTTP 层的付费提交重试和重定向；按请求保留脱敏错误及原请求编号，批处理仅在有未派发证据且原批准仍有余量时有限重试，固定用户选择的网关与模型。以下保留上游许可全文：
 
 MIT License
 

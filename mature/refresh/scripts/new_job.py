@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import no_window  # noqa: F401
 import _common as common
-from heideng_merchant.refresh_selection import configure
+from heideng_merchant.refresh_selection import configure, register_selection
 
 
 def parse_args(argv):
@@ -32,7 +32,7 @@ def parse_args(argv):
     parser.add_argument("--scope", help="main / detail / both")
     parser.add_argument("--main-positions", default="", help="comma separated, e.g. 1")
     parser.add_argument("--detail-size", default="")
-    parser.add_argument("--main-selection", choices=("per-link", "sku", "remaining-colors"))
+    register_selection(parser)
     parser.add_argument("--sku-id", action="append", default=[], help="可重复，批次实际影响的 SKU")
     parser.add_argument("--from-main-run", type=Path, help="其余颜色组所依照的原首图任务目录")
     parser.add_argument("--copy-batch-report", type=Path, help="shop-copy batch-status 的 JSON，按源商品核对目标")

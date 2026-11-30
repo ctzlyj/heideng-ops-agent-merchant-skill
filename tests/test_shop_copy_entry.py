@@ -42,6 +42,7 @@ class ShopCopyEntryTests(unittest.TestCase):
             ev[name] = side(shop, ids)
         atomic_json(self.delivery,ev)
         self.ref = reference()
+        self.authorized_categories = {800: '灯具配件'}
         self.ref['schema']['componentList'].extend({'componentCode':v} for v in
             ('WareTransport','WarePromise','WareSevenDayReturn','PayMethodLimit','SkuPromise'))
         self.pages = {}
@@ -60,8 +61,17 @@ class ShopCopyEntryTests(unittest.TestCase):
                 return self.pages[params['page']]
             if url.endswith('/product-schemas'):
                 return {'data':[json.dumps(self.ref['schema'])]}
+            if url.endswith('/vender-categories'):
+                return {'success':True, 'data':[
+                    {'categoryId':10,'parentCategoryId':0,'categoryName':'合成家居','categoryLevel':1,'leafFlag':False},
+                    {'categoryId':20,'parentCategoryId':10,'categoryName':'灯具','categoryLevel':2,'leafFlag':False},
+                    *[{'categoryId':cid,'parentCategoryId':20,'categoryName':name,'categoryLevel':3,
+                       'leafFlag':True,'selectableFlag':True} for cid,name in self.authorized_categories.items()]]}
             if url.endswith('/vender-brands'):
-                return {'data':self.ref['brands']}
+                self.assertIn(params['categoryId'], self.authorized_categories)
+                self.assertEqual(params['queryType'], 1)
+                rows = [{**r, 'brandName':'fixture brand'} for r in self.ref['brands']]
+                return {'success':True,'data':rows,'paginationData':{'currentPage':1,'pageSize':20,'totalItems':len(rows)}}
             if url.endswith('/sku-stocks'):
                 return {'data':[{'skuId':r['skuId'],'stockNum':r['stockNum']} for r in current['skuList']]}
             if url.endswith('/sku-materials'):

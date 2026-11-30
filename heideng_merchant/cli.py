@@ -53,6 +53,11 @@ def build_parser():
     fee.add_argument('--max-amount')
     fee.add_argument('--unit-price-upper-bound')
     fee.add_argument('--price-evidence')
+    fee.add_argument('--ui',choices=('page','native'),default='page',help='本机确认页异步返回单号；native 同步等待原生弹窗')
+    fee.add_argument('--new-request',action='store_true',help='商家要求补足额度或重新确认已过期、取消、未能打开的报价')
+    fee.add_argument('--wait-seconds',type=int,default=300,help='本次确认单有效秒数（1–900）')
+    poll = sub.add_parser('image-fee-status',help='查询原费用确认单的本人决定')
+    poll.add_argument('--request-id',required=True)
     evidence = sub.add_parser('compare-evidence', help='同店同商品广告、成交、客服、退货两期汇总核对')
     evidence.add_argument('--shop-id', required=True)
     evidence.add_argument('--vender-id', required=True)
@@ -125,18 +130,32 @@ def main(argv=None):
             print(json.dumps(redact(result),ensure_ascii=False))
             return 0
         if args.command == 'confirm-image-fee':
-            from .fee_consent import confirm_fee
+            from hashlib import sha256
+            from .fee_consent import budget_balance, confirm_fee
             try:
                 price = dict(currency=args.currency, maxAmount=args.max_amount,
                              unitPriceUpperBound=args.unit_price_upper_bound, priceEvidence=args.price_evidence)
                 if args.output.resolve() == args.quote.resolve():
                     raise ValueError('报价与费用回执需保存在两个文件')
-                approval = confirm_fee(json.loads(args.quote.read_text(encoding='utf-8-sig')), state, args.output,
+                quote_bytes = args.quote.read_bytes()
+                approval = confirm_fee(json.loads(quote_bytes.decode('utf-8-sig')), state, args.output,
                     max_requests=args.max_requests, billing=args.billing, price=price if args.billing=='amount' else None,
-                    selected_units=args.units, quote_path=args.quote)
+                    selected_units=args.units, quote_path=args.quote, quote_digest=sha256(quote_bytes).hexdigest(),
+                    mode=args.ui,new_request=args.new_request,wait_seconds=args.wait_seconds)
             except (ValueError, OSError, TypeError) as error:
                 raise SafetyError(str(error)) from None
-            print(json.dumps({'status':'approved','approvalRef':approval['approvalRef'],'output':str(args.output)},ensure_ascii=False))
+            result = ({'status':'approved','approvalRef':approval['approvalRef'],'output':str(args.output),
+                       **budget_balance(approval,state)}
+                      if 'units' in approval else approval)
+            print(json.dumps(result,ensure_ascii=False))
+            return 0
+        if args.command == 'image-fee-status':
+            from .fee_wait import status as fee_status
+            try:
+                result = fee_status(state,args.request_id)
+            except (ValueError, OSError) as error:
+                raise SafetyError(str(error)) from None
+            print(json.dumps(result,ensure_ascii=False))
             return 0
         if args.command == 'compare-evidence':
             from .commerce_evidence import compare_evidence

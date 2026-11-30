@@ -6,7 +6,8 @@ import re
 import uuid
 from pathlib import Path
 
-from .safety import atomic_json, read_json, safe_join
+from . import require_local
+from .safety import SafetyError, atomic_json, is_linked, read_json, safe_join
 from .state import FileLock, merchant_home
 
 
@@ -24,19 +25,56 @@ def verified_receipt(approval, state=None):
     return path
 
 
-def charge_attempt(approval, *, directory, fingerprint, intent, unit=None):
+def budget_balance(approval, state):
+    """Report reservations against this exact grant, including uncertain outcomes."""
+    path = verified_receipt(approval, state)
+    with FileLock(path.with_suffix('.lock')):
+        attempts = read_json(path)['attempts']
+        remaining = max(0, approval['maxRequests'] - len(attempts))
+        result = {'reservedRequests':len(attempts), 'remainingRequests':remaining}
+        if approval.get('billing') == 'credits':
+            credits = sum(row['credits'] for row in attempts.values())
+            result.update(reservedCredits=credits, remainingCredits=max(0,approval['maxCredits']-credits))
+        result['budgetStatus'] = 'exhausted' if not remaining or result.get('remainingCredits') == 0 else 'available'
+        return result
+
+
+def record_nonacceptance(approval, directory, reservation, unit):
+    """Link a confirmed non-submission to its exact original reservation; never refund ambiguous charges."""
+    path = verified_receipt(approval)
+    with FileLock(path.with_suffix('.lock')):
+        record = read_json(path)
+        original = record['attempts'].get(reservation, {})
+        if original.get('directory') != str(Path(directory).resolve()) or not original.get('intent'):
+            raise ValueError('无法定位该图位的原费用预占')
+        record.setdefault('confirmedNonacceptance', {})[reservation] = {'unit':unit, 'intent':original['intent']}
+        atomic_json(path, record)
+
+
+def charge_attempt(approval, *, directory, fingerprint, intent, unit=None, retry_of=None, original_ref=None):
     """Count an intent before dispatch, including copies of the same task directory."""
     path = verified_receipt(approval)
     with FileLock(path.with_suffix('.lock')):
         record = read_json(path)
         attempts = record['attempts']
         entry = {'directory': str(Path(directory).resolve()), 'intent':intent}
+        if retry_of is not None:
+            original = record if original_ref == approval['approvalRef'] else read_json(
+                _receipt_path(merchant_home(), original_ref), {})
+            previous = original.get('attempts', {}).get(retry_of, {})
+            proof = original.get('confirmedNonacceptance', {}).get(retry_of)
+            if (original.get('approval', {}).get('scope') != approval['scope']
+                    or previous.get('directory') != entry['directory'] or not previous.get('intent')
+                    or proof != {'unit':unit, 'intent':previous['intent']}):
+                raise ValueError('原请求未被受理的回执仍待核对')
+            entry['retryOf'] = retry_of
         if approval.get('billing') == 'credits':
             entry.update(unit=unit, credits=approval['creditCostsByUnit'][unit])
         if attempts.get(fingerprint) == entry:
             return
         if fingerprint in attempts:
-            raise ValueError('原生图请求已预占，请先查原回执')
+            from .image_budget import ExistingImageIntent
+            raise ExistingImageIntent('原生图请求已预占，请先查原回执')
         if len(attempts) >= approval['maxRequests']:
             raise ValueError('已达到商家批准的计费请求上限')
         if 'credits' in entry and sum(v['credits'] for v in attempts.values()) + entry['credits'] > approval['maxCredits']:
@@ -70,9 +108,11 @@ def _ask_merchant(message):
         root.destroy()
 
 
-def confirm_fee(quote, state, output, *, max_requests, billing='requests', price=None, selected_units=None, quote_path=None):
+def confirm_fee(quote, state, output, *, max_requests, billing='requests', price=None, selected_units=None,
+                quote_path=None, quote_digest=None, mode='native', new_request=False, wait_seconds=300):
     from .image_budget import validate_terms
     from .image_models import TIER_CREDITS
+    from . import fee_wait
 
     if not isinstance(quote, dict):
         raise ValueError('需要原任务的图片报价')
@@ -116,7 +156,8 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
         approval.update({key: price.get(key) for key in ('currency','maxAmount','unitPriceUpperBound','priceEvidence')})
     validate_terms(approval, scope=scope, units=units or [])
     output = Path(output)
-    if output.resolve().is_relative_to((Path(state)/'fee-consents').resolve()):
+    if any(output.resolve().is_relative_to((Path(state)/folder).resolve())
+           for folder in ('fee-consents', 'fee-decisions', 'fee-waits', 'fee-output-locks')):
         raise ValueError('任务回执请保存在任务目录')
     identity = scope.get('shopIdentity') or {}
     shop = identity.get('shopName') or scope.get('shopName') or scope.get('shop') or scope.get('venderId') or scope.get('profile')
@@ -152,27 +193,58 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
     anchor = str(Path(quote_path).resolve()) if quote_path else str(output.resolve().parent)
     key = hashlib.sha256(json.dumps([anchor, dict(terms, units=sorted(units))],
                          ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-    index = safe_join(Path(state), 'fee-decisions/' + key + '.json')
-    with FileLock(index.with_suffix('.lock'), timeout=120):
+    # Parallel first-time callers may arrive before either directory exists. Resolve from
+    # existing directories so Windows never compares a partially resolved path with a
+    # newly created root (including a redirected or short-name temporary directory).
+    state = Path(state).absolute()
+    require_local(state, parents=True)
+    if is_linked(state):
+        raise SafetyError('linked-root')
+    state.mkdir(parents=True, exist_ok=True)
+    decision_dir = safe_join(state, 'fee-decisions')
+    decision_dir.mkdir(exist_ok=True)
+    index = safe_join(state, 'fee-decisions/' + key + '.json')
+    with FileLock(index.with_suffix('.lock')):
         existing = read_json(output, {})
+        pointer = read_json(index,{})
+        existing_ref = None
         if existing and {k:v for k,v in existing.items() if k != 'approvalRef'} == terms:
             verified_receipt(existing, state)
-            atomic_json(index, {'approvalRef':existing['approvalRef']})
-            return existing
-        previous = read_json(index, {}).get('approvalRef')
+            existing_ref = existing['approvalRef']
+        # While an additional decision is open, keep polling it rather than reusing the old export.
+        previous = pointer.get('approvalRef') or (existing_ref if not pointer.get('requestId') else None)
         if previous:
             record = read_json(_receipt_path(state, previous), {})
             prior = record.get('approval', {})
             prior_terms = {k:v for k,v in prior.items() if k != 'approvalRef'}
-            if (dict(prior_terms, units=sorted(prior.get('units', []))) == dict(terms, units=sorted(units))
-                    and prior.get('approvalRef') == previous
-                    and max_requests - len(record['attempts']) >= len(pending)):
-                atomic_json(output, prior)
+            if (dict(prior_terms, units=sorted(prior.get('units', []))) != dict(terms, units=sorted(units))
+                    or prior.get('approvalRef') != previous):
+                raise ValueError('原费用决定与本次报价不一致，请核对原任务')
+            balance = budget_balance(prior,state)
+            credits_needed = sum(prior['creditCostsByUnit'][u] for u in pending) if prior['billing']=='credits' else 0
+            if balance['remainingRequests'] >= len(pending) and balance.get('remainingCredits',0) >= credits_needed:
+                if existing != prior:
+                    atomic_json(output, prior)
+                if not pointer:
+                    atomic_json(index, {'approvalRef':previous})
                 return prior
-        if not _ask_merchant('\n\n'.join(lines)):
-            raise ValueError('商家未批准本次生图费用，可继续免费工作')
-        path = _receipt_path(state, approval['approvalRef'])
-        atomic_json(path, {'approval':approval, 'attempts':{}})
-        atomic_json(index, {'approvalRef':approval['approvalRef']})
-        atomic_json(output, approval)
-        return approval
+            if not new_request:
+                return {**balance, 'status':'budget-exhausted' if balance['budgetStatus']=='exhausted' else 'budget-insufficient',
+                        'priorApprovalRef':previous, 'pendingImages':len(pending), 'businessExecuted':False,
+                        'nextAction':'先核对原请求及已完成图位；商家要追加费用时，用本次报价 --new-request 打开新的确认。'}
+            lines.append(f"原批准已预占 {balance['reservedRequests']} 次，剩余 {balance['remainingRequests']} 次。"
+                         "这是新增的费用额度，原预占及未明请求仍保留。")
+        wait, proof = fee_wait.begin_locked(state, index, approval, lines, quote_path, quote_digest, output,
+                                           mode=mode, new_request=new_request, seconds=wait_seconds,
+                                           prior_approval=previous)
+    if not proof or mode == 'page':
+        return fee_wait.status(state, wait)
+    try:
+        accepted = _ask_merchant('\n\n'.join(lines))
+    except (OSError, RuntimeError, ValueError):
+        fee_wait.finish(state, wait, 'ui-unavailable',proof)
+        raise
+    decision = fee_wait.finish(state, wait, 'approved' if accepted else 'declined',proof)
+    if decision['status'] != 'approved':
+        raise ValueError('商家未批准本次生图费用，可继续免费工作')
+    return approval

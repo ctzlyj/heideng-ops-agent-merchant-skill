@@ -15,6 +15,9 @@ class BatchCopyTests(unittest.TestCase):
     def setUp(self):
         from tests.test_shop_copy_entry import ShopCopyEntryTests
         ShopCopyEntryTests.setUp(self)
+        # The four products below exercise three allowed leaves; simulated publication refusals
+        # are separate evidence and still come from the original validation/submission fixtures.
+        self.authorized_categories.update({812:'灯架配件', 813:'灯座配件'})
         self.sources={}
         self.destinations={}
         self.applies={}

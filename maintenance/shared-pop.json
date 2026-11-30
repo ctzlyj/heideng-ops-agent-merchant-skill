@@ -23,7 +23,7 @@
     },
     "refresh": {
       "repository": "ctzlyj/jingmai-batch-image-refresh-skill",
-      "commit": "abfa5e71153bf9942d9e7dcbe00b748d0eae209c",
+      "commit": "2ee34f806a3944a8faa6a332d92a65ef80585734",
       "files": {
         "mature/refresh/scripts/upload.py": {
           "source": "scripts/upload.py",
@@ -39,7 +39,7 @@
         },
         "mature/refresh/scripts/report.py": {
           "source": "scripts/report.py",
-          "sha256": "2b90823808cd66aea2ef1a625d78c8041f39a38f393ae5de82e8914c467ddb11"
+          "sha256": "f6aca31248e2dfe8d3524ab3c6df472bae02e16675acabb3c26465bf9cba2056"
         },
         "heideng_merchant/media_upload.py": {
           "source": "scripts/pop_refresh/media_upload.py",
@@ -51,7 +51,7 @@
         },
         "heideng_merchant/refresh_selection.py": {
           "source": "scripts/pop_refresh/refresh_selection.py",
-          "sha256": "a814c11e7c606cd97655b9254d80c3ca4ac12830b51a035246e7a30e310a443b"
+          "sha256": "054297ac2f9ca7a45ac3fcca00c26366a76c0057b37d961b7669b5bc01797599"
         },
         "tests/test_shared_refresh_entry.py": {
           "source": "tests/test_shared_refresh_entry.py",
@@ -59,7 +59,7 @@
         },
         "tests/pop_refresh_cli_contract.py": {
           "source": "tests/pop_refresh_cli_contract.py",
-          "sha256": "ef5ec6ae61791443b10b600671263418cceba584a6f66872700f677d92d4b975"
+          "sha256": "0c67c7fbefb0d49776a059c7a935030fe887a6a2b84b05b8d21f00b3a098dac7"
         }
       }
     },
@@ -159,11 +159,11 @@
     },
     "diagnosis": {
       "repository": "ctzlyj/jd-store-diagnosis-skill",
-      "commit": "2f613a2d791082084b3f9bf3da2b1d6a85cd6923",
+      "commit": "3e2851651093663db9979dbc1f71022e9512ad91",
       "files": {
         "mature/diagnosis/scripts/inspection.cjs": {
           "source": "scripts/inspection/inspection.cjs",
-          "sha256": "5bcd7bf7eb3f870e352b07a0e3e11576c37712378d7db91f63d563ae986d7314"
+          "sha256": "9208522dbe69d46a3b9fd21756e2053ca9a2e381373b54fef13bd126fe2c70f4"
         },
         "mature/diagnosis/scripts/validate_report.py": {
           "source": "scripts/validate_report.py",
@@ -171,7 +171,11 @@
         },
         "tests/pop_diagnosis_contract.py": {
           "source": "tests/pop_diagnosis_contract.py",
-          "sha256": "1796f37d84d990911c1551931f2e0a410fe3811fb0ec70f2d3e7517619b68eaa"
+          "sha256": "6ed848eb7ada1cb2ab219fce5337431b1bdd2dbada974c615267e0db641af4da"
+        },
+        "mature/diagnosis/scripts/transport.cjs": {
+          "source": "scripts/inspection/transport.cjs",
+          "sha256": "671501fb4db67799b0da32b11c25d6cf4eb2db125f78201c9f082e333c82947e"
         }
       }
     },
@@ -296,7 +300,7 @@
     },
     "shop-copy-batch": {
       "repository": "ctzlyj/jingmai-hot-product-mover-skill",
-      "commit": "3128bf71a08e0173cd0dc357e9026777b35a3018",
+      "commit": "1e9d38c5441aea714aa52d237876c649f7248ed8",
       "files": {
         "heideng_merchant/shop_copy_batch.py": {
           "source": "scripts/pop_copy/shop_copy_batch.py",
@@ -304,7 +308,7 @@
         },
         "heideng_merchant/shop_copy_command.py": {
           "source": "scripts/pop_copy/shop_copy_command.py",
-          "sha256": "3024f353a19c88e836f09b7ff1e2f8542ce72eaaa1e6560302bb44980dd478eb"
+          "sha256": "0403f37ce7b912761a66be0a41f6d15127c6839821aae2a94a4513f445f50ec4"
         },
         "heideng_merchant/shop_copy_router.py": {
           "source": "scripts/pop_copy/shop_copy_router.py",
@@ -374,6 +378,24 @@
         "tests/pop_psd_contract.py": {
           "source": "tests/pop_psd_contract.py",
           "sha256": "e6617be4e9298ad425b80c04cbf71b19e466f9a55896cb121daf01daa9355ebb"
+        }
+      }
+    },
+    "listing-eligibility": {
+      "repository": "ctzlyj/jingmai-hot-product-mover-skill",
+      "commit": "1e9d38c5441aea714aa52d237876c649f7248ed8",
+      "files": {
+        "mature/listing/scripts/listing_eligibility.py": {
+          "source": "scripts/listing_eligibility.py",
+          "sha256": "1a221d00ae1245447c63c6e1bc814b074404c78b3039b5d052d09485457a8732"
+        },
+        "mature/listing/scripts/listing_eligibility_entry.py": {
+          "source": "scripts/listing_eligibility_entry.py",
+          "sha256": "d4d400d491d561c8f035fddc894d8e33d395ef29173965e12d329420dd9bc164"
+        },
+        "tests/pop_listing_eligibility_contract.py": {
+          "source": "tests/pop_listing_eligibility_contract.py",
+          "sha256": "c66f53f7c660b2e370cd76f168b325b59abbe63ba0ec045c1bdc2d02701d4724"
         }
       }
     }

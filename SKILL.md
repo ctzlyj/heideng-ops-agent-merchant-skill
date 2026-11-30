@@ -2,7 +2,7 @@
 name: heideng-ops-agent-merchant
 description: 京东 POP 商家在本地 Agent 宿主中用自然语言交办运营任务；提供电商经验导航、独立安装更新与成熟工具。适用于连接店铺、内容信息分、上新复刻实拍、图文优化、采集比价、经营广告诊断、本地图片拼片及已有视频交接，也支持按任务组合其他商家已授权官方能力。
 metadata:
-  version: 0.4.31
+  version: 0.4.32
 ---
 
 # 黑灯运营智能体商家版
@@ -49,7 +49,7 @@ macOS 连接失败时先沿原 Profile 只读核店。保留主动登录、复�
 | 连接店铺、已有授权、新授权 | [连接与身份](references/experience-connection.md) |
 | 短标题、信息分、素材与透明图 | [商品内容与信息分](references/experience-materials.md) |
 | 自家两店搬商品、核对差异、原链接修编码 | [自家店铺复制](references/owned-shop-copy.md) |
-| 上新、实拍、重制素材、矩阵 | [商品上新](references/experience-listing.md) |
+| 上新资格、经营类目、品牌授权、实拍与矩阵（查询使用 `run photo-listing -- eligibility`） | [商品上新](references/experience-listing.md) |
 | 主图、详情图、SKU图、整店刷新 | [图文优化](references/experience-images.md) |
 | 本地制作可复用的分层 PSD 打标模板 | [图文优化](references/experience-images.md) |
 | 素材、逐SKU到手价和断点采集 | [采集](references/experience-collection.md) |

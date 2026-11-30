@@ -19,6 +19,7 @@ from openpyxl.utils import get_column_letter
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import no_window  # noqa: F401
 import _common as common
+from refresh_runtime import refresh_selection
 
 UNDERLINE = Font(name="Microsoft YaHei", size=10, underline="single", color="0563C1")
 HEADERS = [
@@ -44,6 +45,8 @@ HEADERS = [
     "范围外3:4长图",
     "长图改前位数",
     "长图回读位数",
+    "计划选中首图组",
+    "本次未选首图组",
 ]
 
 
@@ -74,12 +77,14 @@ def slot_counts(product, entry):
             and receipt["requested"] == sum(receipt[k] for k in fields[1:])):
         return {k:receipt[k] for k in fields}, True
     # Older plans can list one asset per URL even when several physical positions use it.
-    # Only selectedSlots contains the explicitly frozen physical positions.
+    # New first-position plans also count the physical groups before URL deduplication.
     slots = product.get("selectedSlots")
     requested = None
     if isinstance(slots, list) and all(isinstance(s, dict) and s.get("group") is not None
                                       and type(s.get("position")) is int and s["position"] > 0 for s in slots):
         requested = len({(str(s["group"]), s["position"]) for s in slots})
+    elif type(product.get("selectedGroupCount")) is int and product["selectedGroupCount"] >= 0:
+        requested = product["selectedGroupCount"]
     return {"requested":requested, "verified":0, "retained":0, "unresolved":requested}, False
 
 
@@ -162,7 +167,7 @@ def progress(plan, generation, uploads, patches, verification):
                                          ("awaiting-readback", "prior-edit-pending") for pid in pids),
             "finalVerifiedProducts": independent, "noTargetProducts": no_targets,
             "finalVerifiedMainSlots": passed_slots,
-            "mainSlotReadback": slots, "rectangleReadback": rectangles,
+            "mainSlotReadback": slots, "rectangleReadback": rectangles, "mainGroupCoverage":refresh_selection.plan_group_coverage(plan),
             "consumerPageStatus": "unchecked"}
 
 
@@ -291,6 +296,8 @@ def build_xlsx(run, job, identity, plan, verification, patches, generation, labe
                 rectangle_result(entry) if needs_main else None,
                 rect.get("beforeSlots") if needs_main else None,
                 rect.get("afterSlots") if needs_main else None,
+                product.get("selectedGroupCount"),
+                product.get("unselectedGroupCount"),
             ]
         )
         row = sheet.max_row
@@ -301,7 +308,7 @@ def build_xlsx(run, job, identity, plan, verification, patches, generation, labe
                 cell.font = UNDERLINE
 
     sheet.freeze_panes = "A2"
-    widths = [16, 50, 9, 9, 12, 9, 9, 9, 9, 9, 9, 9, 8, 26, 32, 34, 15, 20, 16, 22, 16, 16]
+    widths = [16, 50, 9, 9, 12, 9, 9, 9, 9, 9, 9, 9, 8, 26, 32, 34, 15, 20, 16, 22, 16, 16, 18, 18]
     for index, width in enumerate(widths, 1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     for row in sheet.iter_rows(min_row=2):
@@ -334,6 +341,8 @@ def build_xlsx(run, job, identity, plan, verification, patches, generation, labe
             rows.append(("补回执", "使用原任务目录只读运行 verify.py，逐图位对照原计划和上传记录。"))
     if "detail" in (plan.get("scopes") or []):
         rows.append(("详情页写回", "desc 与 mobileDesc 只替换计划内图片 URL，其余 HTML 逐字节保留"))
+    if counts["mainGroupCoverage"]:
+        rows.append(("首图组范围", refresh_selection.group_coverage_text(counts["mainGroupCoverage"])))
     rows.append(("商品独立终验", verification_delivery(counts)))
     rows.append((
         "保留原图",
@@ -386,6 +395,8 @@ def build_markdown(run, job, identity, plan, verification, generation, uploads, 
     ]
     if "main" in (plan.get("scopes") or ["main"]):
         lines.extend(["- " + main_delivery(counts), "- 范围外 3:4 长图：" + rectangle_delivery(counts)])
+        if counts["mainGroupCoverage"]:
+            lines.append("- " + refresh_selection.group_coverage_text(counts["mainGroupCoverage"]))
         if counts["mainSlotReadback"]["productsPendingEvidence"]:
             lines.append("- 使用原任务目录只读运行 verify.py，按原计划和上传记录补齐图位回执。")
     if "detail" in (plan.get("scopes") or []):
@@ -417,6 +428,9 @@ def build_markdown(run, job, identity, plan, verification, generation, uploads, 
         slots, known = slot_counts(product, entry)
         facts = []
         if needs_main:
+            if "selectedGroupCount" in product:
+                facts.append("首图组已选 %d/%d 套，未选 %d 套" % (
+                    product["selectedGroupCount"],product["groupCount"],product["unselectedGroupCount"]))
             if known:
                 facts.append(f"目标主图位已核实换新 {slots['verified']}/{slots['requested']}")
             else:

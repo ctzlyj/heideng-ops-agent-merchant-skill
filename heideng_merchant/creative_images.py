@@ -36,7 +36,8 @@ def quoted_scope(directory, context, sizes, models=MODELS):
 class CreativeOrder:
     """Write the exact quote even if approval is still pending. Cached work costs zero."""
 
-    def __init__(self, directory, context, designs, pending, approval_file, *, reused=None, models=MODELS):
+    def __init__(self, directory, context, designs, pending, approval_file, *, reused=None, models=MODELS,
+                 preserve_quote=False):
         self.directory = Path(directory)
         self.units = sorted(designs)
         sources = {key: row['sourceSha256'] for key, row in designs.items()}
@@ -50,7 +51,15 @@ class CreativeOrder:
             'actualAmount': None, 'designs': designs, 'reusedSources': reused or {},
             **image_credit_quote({key:sizes[key] for key in pending}),
         }
-        atomic_json(self.directory / 'image-quote.json', self.quote)
+        self.preserve_quote = preserve_quote
+        if preserve_quote:
+            path = self.directory / 'image-quote.json'
+            original = json.loads(path.read_bytes()) if path.is_file() else {}
+            if (original.get('scope') != self.scope or original.get('designs') != designs
+                    or set(original.get('units') or []) != set(self.units)):
+                raise ValueError('指定图位须沿用原批次的报价、原图与设计')
+        else:
+            atomic_json(self.directory / 'image-quote.json', self.quote)
         from .commercial_tasks import register
         register('creative', self.directory, context.get('shop') or {}, context.get('kind'))
         self.approval_file = Path(approval_file) if approval_file else self.directory / 'fee-approval.json'
@@ -71,7 +80,14 @@ class CreativeOrder:
         self.quote.update(selectedUnits=self.selected, deferredUnits=self.deferred,
                           selectedCredits=sum(costs[unit] for unit in self.selected),
                           deferredCredits=sum(costs[unit] for unit in self.deferred))
-        atomic_json(self.directory / 'image-quote.json', self.quote)
+        if not self.preserve_quote:
+            atomic_json(self.directory / 'image-quote.json', self.quote)
 
-    def reserve(self, key):
-        return reserve_request(self.directory, self.approval, scope=self.scope, units=self.approval['units'], request_id=key)
+    def reserve(self, key, *, retry_of=None):
+        return reserve_request(self.directory, self.approval, scope=self.scope, units=self.approval['units'],
+                               request_id=key, retry_of=retry_of)
+
+    def remaining_attempts(self):
+        from .fee_consent import verified_receipt
+        recorded = json.loads(verified_receipt(self.approval).read_bytes())
+        return max(0, self.approval['maxRequests'] - len(recorded['attempts']))

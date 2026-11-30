@@ -10,6 +10,10 @@ from .safety import atomic_json, read_json, safe_join
 from .state import FileLock
 
 
+class ExistingImageIntent(ValueError):
+    """Another reservation already owns this image and scope."""
+
+
 def _digest(value):
     encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
     return sha256(encoded.encode('utf-8')).hexdigest()
@@ -75,7 +79,7 @@ def validate_approval(approval, *, scope, units):
 
 
 def reserve_request(directory, approval, *, scope, units, request_id, previous_receipt=None,
-                    unresolved_reservation=None):
+                    unresolved_reservation=None, retry_of=None):
     """Keep uncertain attempts reserved across crashes, overlapping workers and reruns."""
     validate_approval(approval, scope=scope, units=units)
     if request_id not in approval['units']:
@@ -88,7 +92,15 @@ def reserve_request(directory, approval, *, scope, units, request_id, previous_r
         if reference in data['approvals'] and data['approvals'][reference] != digest:
             raise ValueError('费用批准范围已改变，请核对批准记录')
         fingerprint = _digest([scope, request_id])
-        if unresolved_reservation is not None:
+        if retry_of is not None:
+            parent = data['requests'].get(retry_of, {})
+            if (previous_receipt is not None or unresolved_reservation is not None or retry_of != fingerprint
+                    or parent.get('unit') != request_id or not parent.get('approvalRef')
+                    or parent.get('state') != 'reserved'):
+                raise ValueError('技术重试必须关联本图位、本次批准与原请求')
+            # At most one successor for the original paid intent, including concurrent/copied task directories.
+            fingerprint = _digest(['retry-not-accepted', retry_of])
+        elif unresolved_reservation is not None:
             parent = data['requests'].get(unresolved_reservation, {})
             if (previous_receipt is not None or parent.get('unit') != request_id or
                     parent.get('approvalRef') == reference or scope.get('possibleDuplicateCharge') is not True or
@@ -103,7 +115,7 @@ def reserve_request(directory, approval, *, scope, units, request_id, previous_r
             fingerprint = _digest([scope, request_id, previous_receipt])
         previous = data['requests'].get(fingerprint)
         if previous and (previous.get('state') != 'reserving' or previous.get('approvalRef') != reference):
-            raise ValueError('原生图请求已预占，请先查原回执，禁止重复发送')
+            raise ExistingImageIntent('原生图请求已预占，请先查原回执，禁止重复发送')
         used = sum(item['approvalRef'] == reference for item in data['requests'].values())
         if not previous and used >= approval['maxRequests']:
             raise ValueError('已达到商家批准的计费请求上限')
@@ -114,9 +126,12 @@ def reserve_request(directory, approval, *, scope, units, request_id, previous_r
         data['requests'][fingerprint] = entry
         if unresolved_reservation is not None:
             entry['replacesUnknown'] = unresolved_reservation
+        if retry_of is not None:
+            entry['retryOf'] = retry_of
         atomic_json(ledger, data)
         try:
-            charge_attempt(approval, directory=directory, fingerprint=fingerprint, intent=entry['intent'], unit=request_id)
+            charge_attempt(approval, directory=directory, fingerprint=fingerprint, intent=entry['intent'], unit=request_id,
+                           **({'retry_of':retry_of, 'original_ref':parent['approvalRef']} if retry_of is not None else {}))
         except ValueError:
             # The central receipt declined this reservation. No dispatch has been authorized.
             del data['requests'][fingerprint]

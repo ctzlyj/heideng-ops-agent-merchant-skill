@@ -38,6 +38,8 @@ jobs:
           --only-binary=:all: --no-cache-dir -r tests/mature-requirements.txt -r requirements-updates.txt
       - name: Installed merchant journey
         run: python -B tests/run_merchant_journey.py
+      - name: Check category and brand eligibility through an installed merchant entry
+        run: python -B tests/pop_listing_eligibility_contract.py
       - name: Shared listing sample from a Git source installation
         run: python -B tests/pop_photo_sample_contract.py
       - name: Shared POP comparison and price confirmation contract

@@ -17,6 +17,7 @@ MODULES.append('test_dual_commercial_images')
 MODULES.append('test_merchant_template_import')
 MODULES += ['test_shared_pop', 'test_shared_refresh_entry', 'test_shared_pop_audit', 'test_registered_shop']
 MODULES += ['test_shared_pop_diagnosis', 'test_shared_pop_video', 'test_pop_connection', 'test_shared_pop_psd']
+MODULES += ['test_image_delivery_receipts', 'test_refresh_generation_recovery', 'test_fee_wait']
 
 def main():
     source_only='--source-only' in sys.argv

@@ -141,7 +141,9 @@ class MatureCollectionTests(unittest.TestCase):
                 if isinstance(definition, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and 'type_params' not in definition._fields:
                     definition._fields = (*definition._fields, 'type_params')
                     definition.type_params = []
-            self.assertEqual(digest(ast.dump(node, include_attributes=False).encode()), wanted, key)
+            # Python 3.13 omits empty lists by default. Keep the original 3.12 fingerprint.
+            dump_options = {'show_empty':True} if sys.version_info >= (3, 13) else {}
+            self.assertEqual(digest(ast.dump(node, include_attributes=False, **dump_options).encode()), wanted, key)
 
     def test_parent_provenance_and_complete_inventory(self):
         manifest = json.loads((COLLECTION / "provenance.json").read_text(encoding="utf-8"))

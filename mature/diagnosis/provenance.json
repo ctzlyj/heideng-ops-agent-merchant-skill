@@ -7,23 +7,25 @@
   "permissionRecord": "DISTRIBUTION-PERMISSION.md",
   "files": {
     "scripts/cli.cjs": {
+      "upstreamCommit": "3e2851651093663db9979dbc1f71022e9512ad91",
       "upstreamPath": "scripts/inspection/cli.cjs",
-      "upstreamSha256": "aaca02716ce0dc7a7017a58707699f07e618e36cf64b5b118fe38f9009f6f186",
-      "sha256": "f6a345628030889d64aa2a4c15d3620574d24d21f4ca16fc34ef0c034e7cc4c9",
+      "upstreamSha256": "eb63146137705fd1e6f6fb33eb7fe0dba023c9968696d03936471997f6d68fa5",
+      "sha256": "ec4dc8f0db5f147492d23e0e2c3a1786b88e95991fc740b1c2a33c66d2555c8a",
       "adapted": true
     },
     "scripts/inspection.cjs": {
-      "upstreamCommit": "2f613a2d791082084b3f9bf3da2b1d6a85cd6923",
+      "upstreamCommit": "3e2851651093663db9979dbc1f71022e9512ad91",
       "upstreamPath": "scripts/inspection/inspection.cjs",
-      "upstreamSha256": "5bcd7bf7eb3f870e352b07a0e3e11576c37712378d7db91f63d563ae986d7314",
-      "sha256": "5bcd7bf7eb3f870e352b07a0e3e11576c37712378d7db91f63d563ae986d7314",
+      "upstreamSha256": "9208522dbe69d46a3b9fd21756e2053ca9a2e381373b54fef13bd126fe2c70f4",
+      "sha256": "9208522dbe69d46a3b9fd21756e2053ca9a2e381373b54fef13bd126fe2c70f4",
       "adapted": false
     },
     "scripts/transport.cjs": {
+      "upstreamCommit": "3e2851651093663db9979dbc1f71022e9512ad91",
       "upstreamPath": "scripts/inspection/transport.cjs",
-      "upstreamSha256": "80c1dc9cc1f96ac5a2d08528d71758436fa7ce989f0cea5e743937a9508b3071",
-      "sha256": "80787ec95e6c44f72ede5fd105826fdce65ffe378964f4bc4b8ea2d71b4b3108",
-      "adapted": true
+      "upstreamSha256": "671501fb4db67799b0da32b11c25d6cf4eb2db125f78201c9f082e333c82947e",
+      "sha256": "671501fb4db67799b0da32b11c25d6cf4eb2db125f78201c9f082e333c82947e",
+      "adapted": false
     },
     "scripts/vendor/core.cjs": {
       "upstreamPath": "scripts/inspection/vendor/core.cjs",
@@ -104,7 +106,7 @@
       "adapted": true
     },
     "scripts/validate_report.py": {
-      "upstreamCommit": "2f613a2d791082084b3f9bf3da2b1d6a85cd6923",
+      "upstreamCommit": "3e2851651093663db9979dbc1f71022e9512ad91",
       "upstreamPath": "scripts/validate_report.py",
       "upstreamSha256": "d8c27ae529bb7fea0e8ec8f922aaceb5a87dcd43d0eccc2d08d8457c56fc0117",
       "sha256": "d8c27ae529bb7fea0e8ec8f922aaceb5a87dcd43d0eccc2d08d8457c56fc0117",
