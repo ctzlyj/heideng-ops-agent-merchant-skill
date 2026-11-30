@@ -60,8 +60,16 @@ class ShopCopyEntryTests(unittest.TestCase):
                 return self.pages[params['page']]
             if url.endswith('/product-schemas'):
                 return {'data':[json.dumps(self.ref['schema'])]}
+            if url.endswith('/vender-categories'):
+                return {'success':True, 'data':[
+                    {'categoryId':10,'parentCategoryId':0,'categoryName':'合成家居','categoryLevel':1,'leafFlag':False},
+                    {'categoryId':20,'parentCategoryId':10,'categoryName':'灯具','categoryLevel':2,'leafFlag':False},
+                    {'categoryId':800,'parentCategoryId':20,'categoryName':'灯具配件','categoryLevel':3,
+                     'leafFlag':True,'selectableFlag':True}]}
             if url.endswith('/vender-brands'):
-                return {'data':self.ref['brands']}
+                self.assertEqual((params['categoryId'], params['queryType']), (800, 1))
+                rows = [{**r, 'brandName':'fixture brand'} for r in self.ref['brands']]
+                return {'success':True,'data':rows,'paginationData':{'currentPage':1,'pageSize':20,'totalItems':len(rows)}}
             if url.endswith('/sku-stocks'):
                 return {'data':[{'skuId':r['skuId'],'stockNum':r['stockNum']} for r in current['skuList']]}
             if url.endswith('/sku-materials'):

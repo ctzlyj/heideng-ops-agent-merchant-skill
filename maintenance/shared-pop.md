@@ -5,6 +5,7 @@
 | 续登时核验原 Profile 绑定的店铺身份 | jingmai-cli-linker | connection |
 | 经营诊断的检查覆盖、部分结果和报告复检 | jd-store-diagnosis-skill | diagnosis |
 | 搬家两端的 SKU 配对、源材料、目标链接、短标题 | jingmai-hot-product-mover-skill | shop-copy |
+| 上新前定位经营类目、核验类目下的授权品牌并交接资质缺口 | jingmai-hot-product-mover-skill | listing-eligibility |
 | 实拍上新的已接受样张与原图位复用 | jingmai-hot-product-mover-skill | listing-samples |
 | 采集断点、店铺表及价格降级回执 | jd-hot-link-collector | collection |
 | 同规格比价、价格计划、明确拒绝和回查 | jd-competitor-price-adjustment-skill | pricing |

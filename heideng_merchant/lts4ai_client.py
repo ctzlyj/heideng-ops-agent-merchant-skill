@@ -12,6 +12,8 @@ import json
 import math
 import os
 import re
+import socket
+import threading
 import struct
 import subprocess
 import sys
@@ -82,6 +84,37 @@ FOUR_K_SIZES = {
 
 class SkillError(RuntimeError):
     """A safe, user-facing skill error."""
+
+
+class TransportFailure(SkillError):
+    """A bounded, public receipt. External response bodies never enter task logs."""
+
+    def __init__(self, category, disposition, receipt, *, safe_retry=False, retry_after=None):
+        super().__init__(f'LTS4AI {category}' + (f" (HTTP {receipt['httpStatus']})" if 'httpStatus' in receipt else ''))
+        self.category = category
+        self.disposition = disposition
+        self.receipt = dict(receipt)
+        self.safe_retry = safe_retry
+        self.retry_after = retry_after
+
+
+_IMAGE_ERROR_CATEGORIES = {
+    'IMAGE_RESPONSE_UNRECOGNIZED': 'invalid-result',
+    'IMAGE_RESOLUTION_MISMATCH': 'invalid-result',
+    'IMAGE_CONTENT_REJECTED': 'content-rejected',
+    'IMAGE_REQUEST_REJECTED': 'invalid-request',
+    'IMAGE_AUTH_FAILED': 'authentication',
+    'IMAGE_QUOTA_EXHAUSTED': 'quota',
+    'IMAGE_MODEL_UNAVAILABLE': 'model-unavailable',
+    'IMAGE_RATE_LIMITED': 'rate-limited',
+    'IMAGE_UPSTREAM_ERROR': 'upstream',
+    'IMAGE_UPSTREAM_RETRY_EXHAUSTED': 'upstream',
+    'LTS4AI_IMAGE_OUTCOME_UNKNOWN': 'upstream',
+    'INSUFFICIENT_QUOTA': 'quota',
+    'INVALID_API_KEY': 'authentication',
+    'CONTENT_POLICY_VIOLATION': 'content-rejected',
+    'MODEL_NOT_FOUND': 'model-unavailable',
+}
 
 
 @dataclass(frozen=True)
@@ -317,6 +350,25 @@ class SfImage2Client:
         self.timeout = timeout
         self.retries = retries
         self.sleep = sleep
+        self._local = threading.local()
+
+    def last_receipt(self):
+        return dict(getattr(self._local, 'receipt', {}))
+
+    def _capture_receipt(self, status, headers, error=None):
+        record = {'httpStatus':status}
+        error = error or {}
+        values = {
+            'requestId':headers.get('X-Request-Id') or headers.get('X-Oneapi-Request-Id'),
+            'upstreamRequestId':error.get('upstream_request_id'),
+            'recoveryId':error.get('recovery_id') or error.get('recovery_receipt'),
+        }
+        for key, value in values.items():
+            if (isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', value)
+                    and self.api_key not in value and not value.lower().startswith(('sk-', 'bearer','api_key'))):
+                record[key] = value
+        self._local.receipt = record
+        return record
 
     def generate(
         self,
@@ -403,46 +455,68 @@ class SfImage2Client:
         body: bytes | None,
         headers: dict[str, str],
     ) -> tuple[bytes, str]:
-        request_headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Accept": "application/json, text/event-stream, image/*",
-            **headers,
-        }
+        self._local.receipt = {}
+        request_headers = {"Authorization": f"Bearer {self.api_key}",
+                           "Accept":"application/json, text/event-stream, image/*", **headers}
         for attempt in range(self.retries + 1):
             request = urllib.request.Request(url, data=body, headers=request_headers, method=method)
             try:
                 with urllib.request.build_opener(_NoRedirect()).open(request, timeout=self.timeout) as response:
+                    self._capture_receipt(response.status, response.headers)
                     return response.read(), response.headers.get("Content-Type", "")
             except urllib.error.HTTPError as error:
                 try:
-                    error_body = error.read()
-                except (http.client.HTTPException, TimeoutError, OSError):
-                    error_body = b""
-                if method == "POST" and (error.code >= 500 or error.code in {408, 409}):
-                    raise SkillError(f"{self._http_error(error.code, error_body)} {UNKNOWN_RESULT}") from None
-                if attempt < self.retries and (error.code == 429 or (method == "GET" and error.code >= 500)):
+                    body_bytes = error.read(65536)
+                except (http.client.HTTPException, OSError):
+                    body_bytes = b""
+                finally:
+                    error.close()
+                if method == "GET" and attempt < self.retries and (error.code == 429 or error.code >= 500):
                     self.sleep(_retry_delay(attempt))
                     continue
-                raise self._http_error(error.code, error_body) from None
-            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as error:
-                suffix = f" {UNKNOWN_RESULT}" if method == "POST" else ""
-                raise SkillError(f"LTS4AI request failed: {_safe_network_reason(error)}{suffix}") from None
+                raise self._http_error(error.code, body_bytes, error.headers or {}) from None
+            except (http.client.HTTPException, OSError) as error:
+                reason = getattr(error, 'reason', error)
+                not_sent = not self.last_receipt() and isinstance(reason, (socket.gaierror, ConnectionRefusedError))
+                raise TransportFailure('transport', 'not-submitted' if not_sent else 'unknown', self.last_receipt(),
+                                       safe_retry=not_sent) from None
         raise SkillError("LTS4AI request failed after retries.")
 
-    def _http_error(self, status: int, response_body: bytes) -> SkillError:
-        if status in {401, 403}:
-            message = _provider_error_message(response_body)
-            if status == 403 and "quota" in message.lower():
-                # LTS4AI answers an exhausted token quota with HTTP 403, not
-                # 429; surface the real reason instead of a misleading auth error.
-                return SkillError(f"LTS4AI token quota is not enough (HTTP 403): {message}")
-            return SkillError(f"LTS4AI authentication failed (HTTP {status}).")
-        if status == 429:
-            return SkillError("LTS4AI rate limit or quota was reached (HTTP 429).")
-        message = _provider_error_message(response_body)
-        safe_message = message.replace(self.api_key, "[REDACTED]") if message else ""
-        suffix = f": {safe_message}" if safe_message else ""
-        return SkillError(f"LTS4AI image request failed (HTTP {status}){suffix}")
+    def _http_error(self, status, body, headers):
+        try:
+            payload = json.loads(body)
+        except (ValueError, UnicodeError):
+            payload = {}
+        err = payload.get('error') if isinstance(payload, dict) else None
+        err = err if isinstance(err,dict) else {}
+        receipt = self._capture_receipt(status, headers, err)
+        code = str(err.get('code','')).upper()
+        category = _IMAGE_ERROR_CATEGORIES.get(code)
+        if category is None:
+            if status == 402 or status == 403 and 'quota' in _provider_error_message(body).lower():
+                category = 'quota'
+            else:
+                category = {400:'invalid-request',401:'authentication',403:'authentication',404:'model-unavailable',
+                            413:'invalid-request',415:'invalid-request',422:'invalid-request',429:'rate-limited'}.get(status, 'upstream')
+        # A rejection describes delivery, not billing. A router can have submitted to a paid provider before a 4xx.
+        terminal = err.get('outcome') == 'rejected' and code in _IMAGE_ERROR_CATEGORIES
+        uncertain = ((status >= 500 or status in (408,409)) and not terminal or err.get('outcome') == 'unknown'
+                     or code in ('LTS4AI_IMAGE_OUTCOME_UNKNOWN','IMAGE_RESPONSE_UNRECOGNIZED','IMAGE_RESOLUTION_MISMATCH'))
+        disposition = 'unknown' if uncertain or status == 429 and err.get('outcome') != 'rejected' else 'rejected'
+        # Some responses carry the router's explicit all-attempts-never-submitted receipt.
+        # An outer gateway may omit it. HTTP status or lack of an ID alone is insufficient.
+        known_unsent = (headers.get('X-Lts4ai-Upstream-Submission') == 'not_submitted'
+                        and err.get('outcome') != 'unknown' and code != 'LTS4AI_IMAGE_OUTCOME_UNKNOWN'
+                        and not (receipt.get('upstreamRequestId') or receipt.get('recoveryId'))
+                        and category != 'invalid-result')
+        if known_unsent:
+            disposition = 'not-submitted'
+        safe_retry = (known_unsent and category in ('rate-limited', 'upstream')
+                      and err.get('retryable') is not False)
+        # A completed POST is never retried by the HTTP client, including a gateway 429.
+        raw = str(headers.get('Retry-After', ''))
+        retry_after = min(int(raw),86400) if re.fullmatch(r'[0-9]{1,9}',raw) else None
+        return TransportFailure(category, disposition, receipt, safe_retry=safe_retry, retry_after=retry_after)
 
     def _save_payload(self, payload: ImagePayload, output_dir: Path, stem: str) -> OutputImage:
         if payload.url is not None:

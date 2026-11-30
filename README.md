@@ -1,4 +1,10 @@
-# 黑灯运营智能体商家版 0.4.31 · GitHub 源码内测
+# 黑灯运营智能体商家版 0.4.32 · GitHub 源码内测
+
+此源码用于 WorkBuddy 的 jdo-cli 版本。京麦 App 本地 Agent 由京麦团队按 bpcli 适配并独立发布，两端沿用相同的业务判定和回执。
+
+上新前可以直接说“帮我查当前店能不能卖这个商品”。宿主根据商品事实查本店可发末级类目和对应品牌授权；无法确认时保留商品资料，给出具体待核项和资质办理交接。[上新资格与申请说明](references/experience-listing.md)
+
+整店改首图会分别列出商品、全部与已选图组、实际图位和不同素材数。生图时可查询原批次，个别未知请求会保留原单；可独立制作的其他图继续使用原报价。费用确认支持本机确认页和原单查询。[主图范围与续跑](references/experience-images.md)
 
 选热卖商品做组合链接时，可按本店近 30 天订单选 SKU，先交付价格对照表和本地草稿。指定一批商品查素材缺口时，直接按这些商品和规格核对。两项操作都沿用本店已有授权。[聚合草稿](references/experience-listing.md) · [共同修复的来源记录](maintenance/shared-pop.json)
 
@@ -10,7 +16,7 @@
 
 将下面这句话发给 WorkBuddy 即可安装。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/codex/shared-pop-business 安装黑灯运营智能体商家版，按这个链接的源码安装到 WorkBuddy，装好告诉我。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/codex/pop-listing-eligibility 安装黑灯运营智能体商家版，按这个链接的源码安装到 WorkBuddy，装好告诉我。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -26,7 +32,7 @@ Mac 上已有连接的商家，继续使用原安装回执绑定的状态目录�
 
 ## 给宿主 Agent 的安装入口
 
-宿主从给定的 GitHub tree 链接解析分支或提交。分支链接先解析为 40 位提交号；在临时目录 Git 检出该提交，核对 `git rev-parse HEAD` 与 `VERSION`，再运行根目录 `install.py`。公开源码可匿名读取。为仅取得源码，可用 `git clone --filter=blob:none --no-checkout --single-branch --branch codex/shared-pop-business <仓库URL> <临时目录>`，在该目录执行 `git sparse-checkout set --no-cone "/*" "!/updates/artifacts/"` 和 `git checkout --detach <所选提交>`。宿主遇到分支更新也以商家链接指定的提交为准。
+宿主从给定的 GitHub tree 链接解析分支或提交。分支链接先解析为 40 位提交号；在临时目录 Git 检出该提交，核对 `git rev-parse HEAD` 与 `VERSION`，再运行根目录 `install.py`。公开源码可匿名读取。为仅取得源码，可用 `git clone --filter=blob:none --no-checkout --single-branch --branch codex/pop-listing-eligibility <仓库URL> <临时目录>`，在该目录执行 `git sparse-checkout set --no-cone "/*" "!/updates/artifacts/"` 和 `git checkout --detach <所选提交>`。宿主遇到分支更新也以商家链接指定的提交为准。
 
 ```text
 python install.py --host workbuddy --with-runtime --with-official --no-auto-update

@@ -35,6 +35,8 @@
     "heideng_merchant/image_models.py",
     "heideng_merchant/image_budget.py",
     "heideng_merchant/fee_consent.py",
+    "heideng_merchant/fee_wait.py",
+    "scripts/fee_wait_worker.py",
     "heideng_merchant/sku_image_edit.py",
     "heideng_merchant/overlay_preview.py",
     "heideng_merchant/gallery_patch.py",

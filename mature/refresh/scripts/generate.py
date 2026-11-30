@@ -4,12 +4,16 @@ import argparse
 import hashlib
 import io
 import json
+import math
+import os
+import signal
 import sys
 import threading
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from uuid import uuid4
 
 from PIL import Image
 
@@ -20,6 +24,7 @@ import _common as common
 from heideng_merchant.mature_image import MerchantImageClient
 from heideng_merchant.image_models import MODELS, model_for
 from heideng_merchant.creative_images import CreativeOrder, host_prompt
+from heideng_merchant.image_budget import ExistingImageIntent
 from heideng_merchant.refresh_selection import digest, import_sample, verify_frozen
 from heideng_merchant.safety import file_sha
 from heideng_merchant.safety import atomic_json
@@ -42,43 +47,188 @@ class PinnedClient:
         self.slots = threading.BoundedSemaphore(concurrency)
 
     def edit_image(self, *, prompt, images, size):
-        with self.slots:
-            return self.client.edit(prompt=prompt, images=images, size=size)
+        return self.client.edit(prompt=prompt, images=images, size=size)
+
+    def last_receipt(self):
+        return self.client.last_receipt()
 
 
-def work(key, item, client, paths):
-    source = source_path(item, paths['sources'])
+def stop_path(run):
+    return run / '.state' / 'refresh-generation-stop.json'
+
+
+def pause(run, category):
+    path = stop_path(run)
+    with FileLock(path.with_suffix('.lock')):
+        prior = common.load_json(path) or {}
+        if prior.get('active'):
+            return prior
+        record = {'active':True, 'stopId':uuid4().hex, 'category':category}
+        atomic_json(path, record)
+        return record
+
+
+def local_output(run, key, record):
+    path = run/'generated'/(key+'.png')
+    try:
+        if not path.is_file():
+            return 'missing'
+        if not record.get('outputSha256'):
+            return 'present-without-original-hash'
+        return 'verified' if file_sha(path) == record['outputSha256'] else 'digest-mismatch'
+    except OSError:
+        return 'unreadable'
+
+
+def generation_status(run, keys=None, *, check_outputs=False):
+    ledger = common.load_json(run/'internal-generation.json') or {}
+    if keys is None:
+        keys = (common.load_json(run/'plan-batch.json') or {}).get('tasks', {})
+    counts, recorded, outputs, examples = {}, {}, {}, []
+    for key in keys:
+        row = ledger.get(key) or {}
+        state = row.get('status', 'not-started')
+        recorded[state] = recorded.get(state, 0) + 1
+        local = None
+        if check_outputs and state == 'succeeded':
+            local = local_output(run, key, row)
+            outputs[local] = outputs.get(local,0) + 1
+            if local in ('missing','digest-mismatch','unreadable'):
+                state = 'local-output-unverified'
+        counts[state] = counts.get(state, 0) + 1
+        if state not in ('not-started','succeeded') and len(examples) < 12:
+            examples.append({'key':key, 'status':state, **({'recordedStatus':row['status'],'localOutput':local} if local else {}),
+                             **{k:row[k] for k in
+                ('category','disposition','httpStatus','requestId','upstreamRequestId','recoveryId','reservationId','attempts')
+                if row.get(k) is not None}})
+    return {'scopeCount':len(keys), 'counts':counts, 'pause':common.load_json(stop_path(run)),
+            'recordedCounts':recorded, 'localOutputs':outputs, 'receiptExamples':examples,
+            'receiptFile':str(run/'internal-generation.json')}
+
+
+def check_pause(run, resume_id, release=False):
+    path = stop_path(run)
+    with FileLock(path.with_suffix('.lock')):
+        control = common.load_json(path) or {}
+        if resume_id:
+            if control.get('active') is not True or resume_id != control.get('stopId'):
+                raise ValueError('原暂停回执不符，未恢复')
+            if release:
+                atomic_json(path, {**control, 'active':False})
+        elif control.get('active'):
+            print(json.dumps(generation_status(run), ensure_ascii=False))
+            raise SystemExit(2)
+
+
+def delivery_error(error):
+    from heideng_merchant.mature_image import ImageDeliveryError
+    if isinstance(error, ImageDeliveryError):
+        result = {'category':error.category, 'disposition':error.disposition, 'httpStatus':error.http_status,
+                'requestId':error.request_id, 'upstreamRequestId':error.upstream_request_id, 'recoveryId':error.recovery_id,
+                'retryAfter':error.retry_after, 'safeRetry':error.safe_retry}
+        if type(error.retry_after) in (int,float) and math.isfinite(error.retry_after) and error.retry_after > 0:
+            result['retryNotBefore'] = time.time() + error.retry_after
+        return result
+    category = 'transport' if isinstance(error, (OSError, TimeoutError)) else 'unknown'
+    return {'category':category, 'disposition':'unknown', 'safeRetry':False}
+
+
+def save_record(paths, key, row):
+    with LOCK:
+        paths['ledger'][key] = row
+        common.save_json(paths['ledger_path'], paths['ledger'])
+
+
+def finish_attempt(paths, key, row, details):
+    attempt = {**row['attemptHistory'][-1], **details}
+    record = {**row, **details, 'attemptHistory':[*row['attemptHistory'][:-1], attempt]}
+    save_record(paths, key, record)
+    return record
+
+
+def interrupted(_signum, _frame):
+    raise KeyboardInterrupt()
+
+
+def work(key, item, client, paths, retry_of=None):
     design = paths['order'].quote['designs'][key]
-    raw = source.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != design['sourceSha256']:
-        raise ValueError('原图在报价后已变更')
-    # Download receipts keep opaque .img names; the provider requires an actual image MIME/filename.
-    with Image.open(io.BytesIO(raw)) as image:
-        extension = {'JPEG':'.jpg', 'PNG':'.png', 'WEBP':'.webp','GIF':'.gif'}.get(image.format)
-        image.verify()
-    if not extension:
-        raise ValueError('原图编码不受支持')
     with tempfile.TemporaryDirectory(prefix='refresh-reference-') as tmp:
-        ref = Path(tmp)/('reference'+extension)
-        ref.write_bytes(raw)
-        with LOCK:
-            if paths['stop'].is_set():
-                return None
-            paths['order'].reserve(key)
-            record = {**design, 'status':'unknown', 'attempts':1, 'model':client.model}
-            paths['ledger'][key] = record
-            common.save_json(paths['ledger_path'], paths['ledger'])
-        started = time.monotonic()
         try:
-            data = client.edit_image(prompt=item['prompt'], images=[ref], size=design['size'])
-            out = paths['generated']/(key+'.png')
+            raw = source_path(item, paths['sources']).read_bytes()
+            if hashlib.sha256(raw).hexdigest() != design['sourceSha256']:
+                raise ValueError('source-changed')
+            with Image.open(io.BytesIO(raw)) as image:
+                extension = {'JPEG':'.jpg', 'PNG':'.png', 'WEBP':'.webp','GIF':'.gif'}.get(image.format)
+                image.verify()
+            if not extension:
+                raise ValueError('unsupported-source')
+            ref = Path(tmp)/('reference'+extension)
+            ref.write_bytes(raw)
+        except (SystemExit, OSError, ValueError, SyntaxError):
+            if not retry_of:
+                save_record(paths, key, {**design, 'status':'not-submitted','attempts':0,
+                                         'category':'source-unverified','disposition':'not-submitted'})
+            return
+
+        # Acquire the actual model lane before reserving. Jobs waiting for a lane remain unsubmitted.
+        with client.slots:
+            with LOCK, FileLock(stop_path(paths['run']).with_suffix('.lock')):
+                if paths['budget_blocked'].is_set() or (common.load_json(stop_path(paths['run'])) or {}).get('active'):
+                    return
+                try:
+                    reservation = paths['order'].reserve(key, retry_of=retry_of)
+                except ExistingImageIntent:
+                    if not retry_of:
+                        save_record(paths, key, {**design,'status':'unknown','category':'existing-reservation',
+                                                 'safeRetry':False})
+                    return
+                except ValueError:
+                    # A declined budget check made no provider call. Keep any prior attempt intact.
+                    paths['budget_blocked'].set()
+                    return
+                previous = paths['ledger'].get(key) or {}
+                history = previous.get('attemptHistory', [])
+                intent = {'status':'unknown','model':client.model,'reservationId':reservation['reservationId'],
+                          'approvalRef':paths['order'].approval['approvalRef']}
+                record = {**design, **intent, 'attempts':len(history)+1, 'attemptHistory':[*history,intent]}
+                save_record(paths, key, record)
+            started = time.monotonic()
+            try:
+                data = client.edit_image(prompt=item['prompt'], images=[ref], size=design['size'])
+                ack = client.last_receipt() or {}
+            except Exception as error:
+                details = delivery_error(error)
+                details['status'] = ('rejected' if details['category'] == 'content-rejected'
+                                     and details['disposition'] == 'rejected' else details['disposition'])
+                # Only a content refusal may be treated as an intentional retain in later publishing stages.
+                if details['status'] == 'rejected' and details['category'] != 'content-rejected':
+                    details['status'] = 'provider-refused'
+                if details['category'] in ('authentication','quota'):
+                    pause(paths['run'], details['category'])
+                if details['disposition'] == 'not-submitted' and details['safeRetry']:
+                    from heideng_merchant.fee_consent import record_nonacceptance
+                    record_nonacceptance(paths['order'].approval, paths['run'], reservation['reservationId'], key)
+                finish_attempt(paths, key, record, details)
+                return
+        out = paths['generated']/(key+'.png')
+        staged = out.with_suffix('.'+uuid4().hex+'.tmp')
+        try:
             with Image.open(io.BytesIO(data)) as generated:
-                generated.save(out, format='PNG')
-            return dict(record, status='succeeded', elapsed=round(time.monotonic()-started, 1),
-                        bytes=out.stat().st_size, outputSha256=file_sha(out))
-        except Exception as error:
-            paths['stop'].set()
-            return dict(record, error=type(error).__name__)
+                generated.save(staged, format='PNG')
+            os.replace(staged, out)
+            details = dict(status='succeeded', elapsed=round(time.monotonic()-started, 1),
+                           bytes=out.stat().st_size, outputSha256=file_sha(out), **ack)
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+            details = {**ack,'status':'unknown','category':'invalid-result','disposition':'unknown','safeRetry':False}
+        finally:
+            staged.unlink(missing_ok=True)
+        finish_attempt(paths, key, record, details)
+
+
+def can_retry(row):
+    return (row.get('status') == 'not-submitted' and row.get('safeRetry') is True
+            and row.get('attempts') == 1 and bool(row.get('reservationId'))
+            and row.get('category') in ('transport','upstream','rate-limited','model-unavailable','local-before-send'))
 
 
 def main(argv):
@@ -90,9 +240,35 @@ def main(argv):
     parser.add_argument("--design-brief-file", type=Path, help="为已完成盘点的本批次交付商家设计要求原文")
     parser.add_argument("--fee-approval-file", type=Path)
     parser.add_argument("--quote-only", action="store_true")
+    parser.add_argument("--unit", action="append", default=[], help="只继续原报价里指定的图位，可重复")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--status", action="store_true", help="只读查看原批生成回执与剩余项")
+    action.add_argument("--stop", action="store_true", help="暂停本批后续生图，保留已经派发的请求")
+    action.add_argument("--resume-stop-id", help="明确恢复原批时指明原暂停回执编号")
     args = parser.parse_intermixed_args(argv[1:])
     run = args.run_dir.resolve()
+    if args.status or args.stop:
+        common.load_job(run)
+        if (args.unit or args.product_ids) and args.stop:
+            parser.error('--stop pauses the original batch; omit --unit and product IDs')
+        plan = common.load_json(run/'plan-batch.json')
+        if not plan or not isinstance(plan.get('tasks'), dict):
+            raise ValueError('原图像计划缺失或不完整，无法确认本批范围')
+        tasks = common.plan_tasks(plan, args.product_ids)
+        if args.product_ids and not set(args.product_ids) <= {str(t['productId']) for t in tasks.values()}:
+            raise ValueError('指定商品不在原任务图位范围内')
+        if args.stop:
+            pause(run, 'operator-stop')
+        if args.unit and not set(args.unit) <= tasks.keys():
+            raise ValueError('指定图位与原商品范围不符')
+        print(json.dumps(generation_status(run, list(dict.fromkeys(args.unit)) if args.unit else tasks,
+                                           check_outputs=args.status), ensure_ascii=False))
+        return
     with FileLock(run / ".state" / "refresh-generation.lock"):
+        if args.resume_stop_id and args.quote_only:
+            raise ValueError('只读报价不会解除暂停')
+        if not args.quote_only:
+            check_pause(run, args.resume_stop_id)
         return generate(run, args)
 
 
@@ -110,6 +286,9 @@ def generate(run, args):
     tasks = common.plan_tasks(plan, pids)
     if not tasks:
         raise SystemExit("no planned images for the requested products")
+    chosen = set(args.unit) if args.unit else set(tasks)
+    if not chosen <= tasks.keys():
+        raise ValueError('指定图位不在原计划内')
 
     paths = {
         "sources": run / "sources",
@@ -120,13 +299,18 @@ def generate(run, args):
     ledger_path = run / "internal-generation.json"
     ledger = common.load_json(ledger_path) or {}
 
-    unresolved=[key for key in tasks if key in ledger and ledger[key].get('status') not in ('succeeded','rejected')]
-    if unresolved:raise SystemExit('Original image submission unresolved; preserve original ledger/output and do not automatically regenerate')
-
-    pending = [
-        key for key in tasks
-        if (ledger.get(key) or {}).get("status") not in ("succeeded", "rejected")
-    ]
+    for key in chosen:
+        record = ledger.get(key) or {}
+        if record.get('status') == 'succeeded':
+            local = local_output(run, key, record)
+            if local in ('missing','digest-mismatch','unreadable'):
+                ledger[key] = {**record, 'status':'unknown','category':'local-output-unverified','localOutput':local,
+                               'recordedStatus':'succeeded','safeRetry':False}
+                common.save_json(ledger_path, ledger)
+    fresh = [key for key in tasks if key not in ledger or
+             (ledger[key].get('status') == 'not-submitted' and ledger[key].get('attempts') == 0)]
+    retries = [key for key in tasks if can_retry(ledger.get(key) or {})]
+    pending = [*fresh, *retries]
 
     prompt_file = args.image_prompts_file or job.get("imagePromptsFile") or run / "host-prompts.json"
     prompts = common.load_json(Path(prompt_file)) or {}
@@ -151,28 +335,52 @@ def generate(run, args):
         raise ValueError("已按本店偏好完成免费图位准备。收到本次设计要求后用 --design-brief-file 继续原任务")
     if original_prompt is not None and args.image_prompts_file:
         raise ValueError("本批次已冻结商家提示词原文，不能另行覆盖")
-    for key in tasks.keys() - set(pending):
+    for key in chosen & ledger.keys():
         record = ledger[key]
         supplied = original_prompt if original_prompt is not None else (prompts.get(key) if isinstance(prompts, dict) else None)
         if original_prompt is None and isinstance(supplied, str):
             supplied = supplied.strip()
-        if record.get("prompt") and supplied and record["prompt"] != supplied:
+        if record.get("attempts") != 0 and record.get("prompt") and supplied and record["prompt"] != supplied:
             raise ValueError("图片已有原请求回执；修改设计须作为明确的重做任务")
-    if not pending and not args.quote_only and not selected.get('approvedSample'):
+    if not chosen.intersection(pending) and not args.quote_only and not selected.get('approvedSample'):
+        if any(ledger[key]['status'] not in ('succeeded','rejected') for key in chosen):
+            print(json.dumps(generation_status(run, chosen), ensure_ascii=False))
+            raise SystemExit('Original image submission unresolved; preserve original ledger/output')
         sample_comparison(run, plan)
         print("All selected images already have terminal receipts")
         return
     designs = {}
+    previous_quote = common.load_json(run/'image-quote.json') or {}
+    source_gaps = set()
     for key, task in tasks.items():
+        if args.unit and key not in chosen:
+            prior = (previous_quote.get('designs') or {}).get(key)
+            if prior:
+                designs[key] = prior
+            continue
         prompt = original_prompt if original_prompt is not None else host_prompt(prompts, key)
-        reference = source_path(task, paths['sources'])
-        designs[key] = {"prompt": prompt, "sourceSha256": hashlib.sha256(reference.read_bytes()).hexdigest(),
+        try:
+            source_hash = file_sha(source_path(task, paths['sources']))
+        except (SystemExit, OSError):
+            prior = (previous_quote.get('designs') or {}).get(key) or {}
+            source_hash = prior.get('sourceSha256')
+            source_gaps.add(key)
+            if key in fresh:
+                ledger[key] = {'status':'not-submitted','attempts':0,'category':'source-unverified','safeRetry':False}
+            if not source_hash:
+                continue
+        designs[key] = {"prompt": prompt, "sourceSha256": source_hash,
                         "productId": task["productId"], "role": task.get("scope"), "url": task.get("currentUrl"),
                         "size":task.get("size") or paths["size"]}
+        if key in retries and any(ledger[key].get(k) != designs[key][k] for k in ('prompt','size','sourceSha256','productId')):
+            raise ValueError('技术重试的商品、原图、尺寸或设计与原请求不同')
         task["prompt"] = prompt
+    if source_gaps:
+        common.save_json(ledger_path, ledger)
+    pending = [key for key in pending if key in designs and key not in source_gaps]
     if selected.get('approvedSample'):
         sample_key = Path(selected['approvedSample']['file']).stem
-        if not pids or sample_key in tasks:
+        if sample_key in chosen and sample_key in designs and sample_key not in source_gaps:
             import_sample(run, job, designs, ledger)
             common.save_json(ledger_path, ledger)
             pending = [key for key in pending if key not in ledger]
@@ -183,90 +391,94 @@ def generate(run, args):
         context['designSha256'] = hashlib.sha256(json.dumps(designs, sort_keys=True).encode()).hexdigest()
     reused = {k: ledger[k]['reusedSample'] for k in tasks if (ledger.get(k) or {}).get('reusedSample')}
     order = CreativeOrder(run, context, designs, pending, args.fee_approval_file,
-                          reused=reused, models=job.get("imageModels") or MODELS)
+                          reused=reused, models=job.get("imageModels") or MODELS, preserve_quote=bool(args.unit))
     if args.quote_only:
         print(json.dumps(order.quote, ensure_ascii=False))
         return
-    if not pending:
+    if not chosen.intersection(pending):
+        if any((ledger.get(key) or {}).get('status') not in ('succeeded','rejected') for key in chosen):
+            print(json.dumps(generation_status(run, chosen), ensure_ascii=False))
+            raise SystemExit(1)
         sample_comparison(run, plan)
         print("选中成图均已就绪，新增请求 0")
         return
     order.check()
-    pending = [key for key in pending if key in order.selected]
+    if args.unit and not chosen <= set(order.approval['units']):
+        raise ValueError('指定图位不在原费用批准范围内')
+    pending = [key for key in pending if key in order.selected and key in chosen]
     if not pending:
         print(json.dumps({'selectedUnits':[], 'deferredUnits':order.deferred}, ensure_ascii=False))
         if order.deferred:
             raise SystemExit(2)  # Pause the whole-store pipeline before upload/patch.
         return
     paths["order"] = order
+    if not order.remaining_attempts():
+        print(json.dumps(generation_status(run, chosen), ensure_ascii=False))
+        raise SystemExit('原批次的已批请求余额不足。')
     api_key = common.resolve_api_key()
     if not api_key:
         raise SystemExit('merchant LTS4AI Key required; use the masked merchant Key launcher after task/cost approval')
     models = order.models
-    paths.update(ledger=ledger, ledger_path=ledger_path, stop=threading.Event())
+    paths.update(ledger=ledger, ledger_path=ledger_path, run=run, budget_blocked=threading.Event())
     workers = max(1, min(int(job.get('concurrency') or 8), int(job.get('concurrentImageRequests') or 8)))
     per_client = max(1, (workers + len(models) - 1) // len(models))
     clients = {model: PinnedClient(model, api_key, per_client) for model in models}
-    assignments = [(key, clients[model_for(index, models)]) for index, key in enumerate(pending)]
+    check_pause(run, args.resume_stop_id, release=True)
     print("tasks: %d pending: %d" % (len(tasks), len(pending)), flush=True)
-
-    done_in_run = 0
-    started = time.time()
     print("workers: %d, image requests in flight per client: %d" % (workers, per_client), flush=True)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {
-            pool.submit(work, key, tasks[key], client, paths): key
-            for key, client in assignments
-        }
-        for future in as_completed(futures):
-            key = futures[future]
-            record = future.result()
-            if record is None:
-                continue
-            with LOCK:
-                ledger[key] = record
-                try:
-                    common.save_json(ledger_path, ledger)
-                except OSError as exc:  # noqa: PERF203 - keep generating
-                    # A locked ledger must not kill the batch; rebuild_ledger.py
-                    # can recover the files afterwards.
-                    print("ledger save skipped: %s" % str(exc)[:120], flush=True)
-            done_in_run += 1
-            if record["status"] not in ("succeeded", "rejected"):
-                print("failed", key, record.get("error", "")[:120], flush=True)
-            if done_in_run % 20 == 0 or done_in_run == len(assignments):
-                spent = time.time() - started
-                rate = done_in_run / max(spent / 3600, 1e-6)
-                left = len(assignments) - done_in_run
-                eta = (left / rate * 60) if rate else 0
-                print(
-                    "progress %d/%d %.1f%% rate=%.0f/h eta=%.0fmin"
-                    % (done_in_run, len(assignments), 100.0 * done_in_run / max(len(assignments), 1),
-                       rate, eta),
-                    flush=True,
-                )
-
+    lanes = {key:clients[model_for(i,models)] for i,key in enumerate(tasks)}
+    pool = ThreadPoolExecutor(max_workers=workers)
+    signals = threading.current_thread() is threading.main_thread()
+    if signals:
+        old_handler = signal.signal(signal.SIGTERM, interrupted)
     try:
-        common.save_json(ledger_path, ledger)
-    except OSError as exc:  # noqa: PERF203
-        print("final ledger save failed: %s" % str(exc)[:160], flush=True)
-    ok = sum(1 for key in tasks if (ledger.get(key) or {}).get("status") == "succeeded")
-    rejected = [key for key in tasks if (ledger.get(key) or {}).get("status") == "rejected"]
+        first = [pool.submit(work,key,tasks[key],lanes[key],paths) for key in pending if key in fresh]
+        for finished, future in enumerate(as_completed(first),1):
+            future.result()
+            if finished % 20 == 0 or finished == len(first):
+                print(f"first pass {finished}/{len(first)}", flush=True)
+        # Give independent units their initial dispatch before considering any spare-budget retry.
+        candidates = [key for key in pending if can_retry(ledger.get(key) or {})]
+        remaining = order.remaining_attempts() if candidates else 0
+        for key in candidates[:remaining]:
+            record = ledger[key]
+            if (common.load_json(stop_path(run)) or {}).get('active') or paths['budget_blocked'].is_set():
+                break
+            delay = max(0, (record.get('retryNotBefore') or 0) - time.time())
+            if delay > 30:
+                continue
+            if delay > 0:
+                time.sleep(delay)
+            work(key, tasks[key], clients[record['model']], paths, retry_of=record['reservationId'])
+    except KeyboardInterrupt:
+        pause(run, 'operator-interrupt')
+        raise
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+        if signals:
+            signal.signal(signal.SIGTERM, old_handler)
+    if paths['budget_blocked'].is_set():
+        pause(run, 'approval-budget')
+    print(json.dumps(generation_status(run, tasks), ensure_ascii=False), flush=True)
+    ok = sum(1 for key in chosen if (ledger.get(key) or {}).get("status") == "succeeded")
+    rejected = [key for key in chosen if (ledger.get(key) or {}).get("status") == "rejected"]
     failed_keys = [
-        key for key in tasks
+        key for key in chosen
         if key not in order.deferred and (ledger.get(key) or {}).get("status") not in ("succeeded", "rejected")
     ]
     print("done: succeeded=%d rejected=%d failed=%d total=%d"
-          % (ok, len(rejected), len(failed_keys), len(tasks)), flush=True)
+          % (ok, len(rejected), len(failed_keys), len(chosen)), flush=True)
     if rejected:
         print("rejected keys (keep original image): %s" % rejected[:10], flush=True)
     if failed_keys:
         print("failed keys:", failed_keys[:10])
         raise SystemExit(1)
-    if order.deferred:
+    if order.deferred and not args.unit:
         print(json.dumps({'selectedUnits':order.selected, 'deferredUnits':order.deferred,
                           'nextAction':'本次图位已完成；全店流水线等待其余图位分批完成或复用。'}, ensure_ascii=False))
         raise SystemExit(2)
+    if args.unit:
+        print(json.dumps({'selectedUnits':sorted(chosen), 'selectedScopeOnly':True}, ensure_ascii=False))
     sample_comparison(run, plan)
 
 

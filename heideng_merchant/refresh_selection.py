@@ -9,6 +9,11 @@ from .pop_gallery import PUBLIC_GROUP, gallery_owners, gallery_readback, snapsho
 from .refresh_storage import file_sha, read_json, configure_design
 
 
+def register_selection(parser):
+    parser.add_argument('--main-selection', choices=('per-link','all-groups','sku','remaining-colors'),
+                        help='首图范围：每商品一组、所有图组、指定 SKU 或原批其余颜色组')
+
+
 def digest(value):
     return sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
@@ -206,6 +211,83 @@ def prior_slots(spec, live, clean_url):
     return eligible, excluded
 
 
+def _coverage(mode, observed):
+    rows = []
+    sources, keys = set(), set()
+    for pid, total, selected in observed:
+        selected_sources = {url for url, _ in selected.values()}
+        selected_keys = {key for _, key in selected.values()}
+        sources.update(selected_sources)
+        keys.update(selected_keys)
+        rows.append({'productId':pid, 'totalGroups':total, 'selectedGroups':len(selected),
+                     'unselectedGroups':total-len(selected), 'selectedSlots':len(selected),
+                     'distinctSourceImages':len(selected_sources), 'plannedAssets':len(selected_keys)})
+    totals = {k:sum(r[k] for r in rows) for k in ('totalGroups','selectedGroups','unselectedGroups','selectedSlots')}
+    return {**totals, 'distinctSourceImages':len(sources), 'plannedAssets':len(keys), 'mode':mode, 'products':rows}
+
+
+def record_group_coverage(plan, groups_by_pid, clean_url):
+    """Count physical first slots separately from source URLs and planned creative tasks."""
+    if plan.get('positionFilter') != [1] or 'main' not in plan.get('scopes', ['main']):
+        return
+    products = {p['productId']:p for p in plan['products']}
+    observed = []
+    for pid, groups in groups_by_pid.items():
+        product = products.get(pid, {})
+        by_url = {clean_url(s['url']):s['key'] for s in product.get('positions', []) if s['position'] == 1}
+        if 'selectedSlots' in product:
+            selected = {s['group']:(clean_url(s['url']),s['key']) for s in product['selectedSlots']}
+        else:
+            selected = {gid:(clean_url(urls[0]),by_url[clean_url(urls[0])]) for gid, urls in groups.items()
+                        if urls and clean_url(urls[0]) in by_url}
+        observed.append((pid,len(groups),selected))
+        if pid in products:
+            product.update(selectedGroupCount=len(selected), unselectedGroupCount=len(groups)-len(selected))
+    plan['mainGroupCoverage'] = _coverage(plan.get('selectionMode','positions'), observed)
+
+
+def plan_group_coverage(plan):
+    if 'mainGroupCoverage' in plan:
+        return plan['mainGroupCoverage']
+    # Older frozen selections contain both the full group count and each selected physical slot.
+    if not plan.get('selectionMode'):
+        return None
+    observed = []
+    for product in plan.get('products', []):
+        total, slots = product.get('groupCount'), product.get('selectedSlots')
+        if type(total) is not int or not isinstance(slots,list) or total < len(slots):
+            return None
+        selected = {}
+        for s in slots:
+            if not isinstance(s,dict) or s.get('position') != 1 or not all(s.get(k) for k in ('group','url','key')):
+                return None
+            if s['group'] in selected:
+                return None
+            selected[s['group']] = (s['url'], s['key'])
+        observed.append((product['productId'],total,selected))
+    return _coverage(plan['selectionMode'], observed)
+
+
+def group_coverage_text(coverage):
+    text = ('首图覆盖：共 {totalGroups} 套，已选 {selectedGroups} 套，未选 {unselectedGroups} 套；'
+            '实际首图位 {selectedSlots} 个，不同原图 {distinctSourceImages} 张，计划成图任务 {plannedAssets} 个。').format(**coverage)
+    if coverage['mode'] == 'all-groups' and coverage['unselectedGroups']:
+        text += '未选图组缺少原首图。'
+    return text
+
+
+def print_group_coverage(plan):
+    coverage = plan_group_coverage(plan)
+    if coverage is None:
+        return
+    print(group_coverage_text(coverage))
+    if coverage['mode'] == 'per-link':
+        for row in coverage['products']:
+            if row['totalGroups'] > 1 and row['unselectedGroups']:
+                print('商品 {productId} 有 {totalGroups} 套主图，per-link 仅选 {selectedGroups} 套，'
+                      '未覆盖 {unselectedGroups} 套。全部图组首图可另选 all-groups。'.format(**row))
+
+
 def derive(plan, spec, snapshots, listed, clean_url):
     mode = spec['mode']
     exclusions = list(spec['exclusions'])
@@ -216,14 +298,18 @@ def derive(plan, spec, snapshots, listed, clean_url):
         groups_by_pid, pending = prior_slots(spec, snapshots, clean_url)
         exclusions.extend(pending)
     products, tasks, seen_skus = [], {}, set()
+    observed_groups = {}
     wanted_skus = set(spec['skuIds'])
     for product in plan['products']:
         pid = product['productId']
         state = snapshot(snapshots[pid], pid)
         groups = state['groups']
+        observed_groups[pid] = groups
         if mode == 'per-link':
             first = PUBLIC_GROUP if groups.get(PUBLIC_GROUP) else next((g for g, urls in groups.items() if urls), None)
             chosen = [first] if first else []
+        elif mode == 'all-groups':
+            chosen = {gid for gid, urls in groups.items() if urls}
         elif mode == 'sku':
             local = set(state['skus']) & wanted_skus
             if not local:
@@ -236,8 +322,10 @@ def derive(plan, spec, snapshots, listed, clean_url):
             if seen_skus & local:
                 raise ValueError('SKU 归属多个目标商品')
             seen_skus.update(local)
-        else:
+        elif mode == 'remaining-colors':
             chosen = groups_by_pid.get(pid, set())
+        else:
+            raise ValueError('无法识别首图选择范围')
         by_url = {row['url']: row for row in product['positions']}
         slots, assets = [], {}
         for gid, urls in groups.items():
@@ -263,6 +351,7 @@ def derive(plan, spec, snapshots, listed, clean_url):
     plan.update(selectionMode=mode, products=products, tasks=tasks, capped=[], exclusions=exclusions,
                 selectedSlotCount=sum(len(p['selectedSlots']) for p in products),
                 selectionSpecSha256=digest(spec))
+    record_group_coverage(plan, observed_groups, clean_url)
     plan['selectionSha256'] = digest(plan)
     return plan
 
@@ -345,6 +434,7 @@ def build_scoped(common, run, job, args):
     existing = common.load_json(run / "plan-batch.json")
     if existing:
         verify_frozen(job, existing, run)
+        print_group_coverage(existing)
         print("沿用已冻结范围，图片", len(existing["tasks"]), "实际图位", existing["selectedSlotCount"])
         return
     cli = common.connect(job)
@@ -355,6 +445,7 @@ def build_scoped(common, run, job, args):
     plan = common.build_plan(snapshots, prompt_template=job.get("promptTemplate"), image_base=job.get("imageBase"), order=[p for p in pids if p in listed],
                              scopes=["main"], positions=[1])
     derive(plan, spec, snapshots, listed, common.clean_url)
+    print_group_coverage(plan)
     for product in plan["products"]:
         pid = product["productId"]
         common.save_json(run / "products" / str(pid) / "before-apply.json", snapshots[pid])
