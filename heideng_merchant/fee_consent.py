@@ -6,7 +6,8 @@ import re
 import uuid
 from pathlib import Path
 
-from .safety import atomic_json, read_json, safe_join
+from . import require_local
+from .safety import SafetyError, atomic_json, is_linked, read_json, safe_join
 from .state import FileLock, merchant_home
 
 
@@ -192,7 +193,17 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
     anchor = str(Path(quote_path).resolve()) if quote_path else str(output.resolve().parent)
     key = hashlib.sha256(json.dumps([anchor, dict(terms, units=sorted(units))],
                          ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-    index = safe_join(Path(state), 'fee-decisions/' + key + '.json')
+    # Parallel first-time callers may arrive before either directory exists. Resolve from
+    # existing directories so Windows never compares a partially resolved path with a
+    # newly created root (including a redirected or short-name temporary directory).
+    state = Path(state).absolute()
+    require_local(state, parents=True)
+    if is_linked(state):
+        raise SafetyError('linked-root')
+    state.mkdir(parents=True, exist_ok=True)
+    decision_dir = safe_join(state, 'fee-decisions')
+    decision_dir.mkdir(exist_ok=True)
+    index = safe_join(state, 'fee-decisions/' + key + '.json')
     with FileLock(index.with_suffix('.lock')):
         existing = read_json(output, {})
         pointer = read_json(index,{})
