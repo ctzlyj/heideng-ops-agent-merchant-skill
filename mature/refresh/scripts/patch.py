@@ -37,6 +37,9 @@ def main(argv):
     if not plan:
         raise SystemExit("missing plan-batch.json; run build_plan.py first")
     verify_frozen(job, plan, run)
+    expected_sku, product_ids = refresh_selection.expected_sku_argument(argv[2:])
+    if expected_sku is not None:
+        refresh_selection.sku_handoff(job, plan, run, product_ids, common.clean_url, expect_sku_id=expected_sku)
 
     cli = common.connect(job)
     identity = common.verify_identity(cli, job, run)
@@ -46,7 +49,7 @@ def main(argv):
     bodies = run / "patch-bodies"
     bodies.mkdir(exist_ok=True)
     scopes = plan.get("scopes") or ["main"]
-    selected = [item for item in common.plan_products(plan, argv[2:]) if item.get("positions")]
+    selected = [item for item in common.plan_products(plan, product_ids) if item.get("positions")]
     if "main" not in scopes:
         print("plan scope has no main images; use patch_detail.py for detail pages", flush=True)
         return

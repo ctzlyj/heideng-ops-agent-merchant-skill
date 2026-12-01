@@ -196,15 +196,53 @@ class ImageOperations(unittest.TestCase):
 
     def test_integrity_length_digest_json_and_decoded_canvas(self):
         original = self.result
-        for raw in (original+b' ', b' '+original[1:], self.images_json((512,512)),
-                    b'{"data":[{"b64_json":"not-base64"}]}', b'{"data":[{"url":"https://invalid.test"}]}'):
-            self.result = raw
-            if raw not in (original+b' ',b' '+original[1:]):
-                self.status.update(size_bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest())
-            receipt, data = self.recover()
-            self.assertIsNone(data)
-            self.assertEqual(receipt['reason'],'result_integrity_failed')
+        cases = [
+            (original[:-1], original, {'code':'response_length_mismatch',
+                                       'expectedBytes':len(original), 'observedBytes':len(original)-1}),
+            (original+b'  ', original, {'code':'response_length_exceeded',
+                                        'limitBytes':len(original), 'observedBytesAtLeast':len(original)+1}),
+            (b' '+original[1:], original, {'code':'response_sha256_mismatch',
+                                           'observedSha256':hashlib.sha256(b' '+original[1:]).hexdigest()}),
+            (b'fixture-private', None, {'code':'invalid_result_json'}),
+            (b'{"data":[{"url":"https://invalid.test/fixture-private"}]}', None, {'code':'invalid_images_envelope'}),
+            (b'{"data":[{"b64_json":"not-base64"}]}', None, {'code':'invalid_image_base64'}),
+            (b'{"data":[{"b64_json":"YWJj"}]}', None, {'code':'image_decode_failed'}),
+            (self.images_json((512,512)), None, {'code':'image_dimensions_mismatch',
+                                                 'expectedSize':'1024x1024', 'observedSize':'512x512'}),
+        ]
+        for raw, retained, expected in cases:
+            with self.subTest(reason=expected['code']):
+                retained = raw if retained is None else retained
+                self.result = raw
+                self.status.update(size_bytes=len(retained),sha256=hashlib.sha256(retained).hexdigest())
+                receipt, data = self.recover()
+                self.assertIsNone(data)
+                self.assertEqual((receipt['reason'], receipt['localValidation']),
+                                 ('result_integrity_failed', expected))
+                self.assertEqual((receipt['acceptance'], receipt['settlement']), ('accepted', 'settled'))
+                self.assertNotIn('providerReason',receipt)
+                self.assertNotIn('fixture-private',str(receipt))
         self.assertTrue(all(c[0]=='GET' for c in self.calls))
+
+    def test_gateway_integrity_reason_is_distinct_from_a_local_rejection(self):
+        self.get_result = 410
+        self.result = b'{"error":{"code":"result_integrity_failed","message":"fixture-private"}}'
+        receipt, data = self.recover()
+        self.assertIsNone(data)
+        self.assertEqual((receipt['httpStatus'],receipt['reason'],receipt['providerReason']),
+                         (410,'result_integrity_failed','result_integrity_failed'))
+        self.assertNotIn('localValidation',receipt)
+        self.assertNotIn('fixture-private',str(receipt))
+        self.assertEqual([c[0] for c in self.calls],['GET','GET'])
+
+    def test_wrong_size_on_first_response_records_the_actual_canvas_without_another_post(self):
+        self.result = self.images_json((720,960))
+        with self.assertRaises(ImageDeliveryError) as caught:
+            self.client.edit(prompt='test',images=[],operation_id=self.operation)
+        self.assertEqual(caught.exception.diagnostics['localValidation'],{
+            'code':'image_dimensions_mismatch','expectedSize':'1024x1024','observedSize':'720x960'})
+        self.assertFalse(caught.exception.safe_retry)
+        self.assertEqual([c[0] for c in self.calls],['POST'])
 
     def test_status_binding_pending_unavailable_and_missing_evidence(self):
         self.status.update(operation_id="abcd", settlement='settled',charged_quota=9999)

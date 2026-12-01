@@ -49,7 +49,11 @@ def main(argv):
     verify_frozen(job, plan, run)
     replace_changed = "--replace-changed-images" in argv[2:]
     check_only = "--reconcile-uploads" in argv[2:]
-    keys = list(common.plan_tasks(plan, [arg for arg in argv[2:] if arg not in ("--replace-changed-images", "--reconcile-uploads")]))
+    expected_sku, arguments = refresh_selection.expected_sku_argument(argv[2:])
+    product_ids = [arg for arg in arguments if arg not in ("--replace-changed-images", "--reconcile-uploads")]
+    if expected_sku is not None:
+        refresh_selection.sku_handoff(job, plan, run, product_ids, common.clean_url, expect_sku_id=expected_sku)
+    keys = list(common.plan_tasks(plan, product_ids))
     if not keys:
         raise SystemExit("no planned images for the requested products")
     generated = common.load_json(run / "internal-generation.json") or {}

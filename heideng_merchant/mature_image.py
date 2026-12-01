@@ -100,11 +100,14 @@ class MerchantImageClient:
                     recovery_id=info.get('recoveryId'),retry_after=error.retry_after,safe_retry=error.safe_retry,
                     diagnostics={k:info[k] for k in ('providerCode','transportPhase','transportReason','operationTimingMs')
                                  if k in info}) from None
-            except (lts4ai_client.SkillError, OSError, ValueError):
+            except (lts4ai_client.SkillError, OSError, ValueError) as error:
                 info = self.last_receipt()
+                diagnostics = {k:info[k] for k in ('operationTimingMs',) if k in info}
+                if isinstance(error, lts4ai_client.ImageValidationFailure):
+                    diagnostics['localValidation'] = error.validation
                 raise ImageDeliveryError('invalid-result',http_status=info.get('httpStatus'),
                                          request_id=info.get('requestId'),
-                                         diagnostics={k:info[k] for k in ('operationTimingMs',) if k in info}) from None
+                                         diagnostics=diagnostics) from None
 
 
 def _check_image_access():

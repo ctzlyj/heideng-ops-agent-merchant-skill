@@ -349,6 +349,12 @@ class RefreshGenerationRecoveryTests(unittest.TestCase):
         quota = self.central()['attempts']
         gateway.faults.update((operation,key) for key, operation in gateway.slot_ids.items())
         run('--recover-original')
+        with patch('heideng_merchant.mature_image.ENDPOINT', f'http://127.0.0.1:{gateway.port}/v1'), redirect_stdout(StringIO()) as out:
+            self.gen.recover_original(self.run, [], ['wrong-size','wrong-digest','expired'])
+        summary = json.loads(out.getvalue())
+        self.assertEqual(summary['localValidationCounts'], {'image_dimensions_mismatch':1, 'response_sha256_mismatch':1})
+        self.assertEqual(summary['providerReasonCounts'], {'result_expired':1})
+        self.assertEqual((summary['generationPosts'],summary['undelivered']),(0,3))
         self.assertNotIn((gateway.slot_ids['pending'], True), gateway.gets)
         for key in ('wrong-digest','wrong-length','truncated-result','wrong-size','broken-image','expired'):
             self.assertIn((gateway.slot_ids[key], True), gateway.gets)

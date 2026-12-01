@@ -18,6 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import no_window  # noqa: F401
 import _common as common
+from heideng_merchant import refresh_selection
 
 DEFAULT_STEPS = ["build_plan", "download_sources", "generate", "upload", "patch", "verify", "report"]
 QUOTA_BLOCKED = 3
@@ -97,7 +98,14 @@ def main(argv):
         raise SystemExit("usage: run_all.py <run_dir> [--steps ...] [--from STEP] [--retries N]"
                          " [--wait-quota MINUTES] [productId ...]")
     run = Path(argv[1]).resolve()
-    steps, retries, wait_minutes, pids = parse_args(argv)
+    expected_sku, arguments = refresh_selection.expected_sku_argument(argv[2:])
+    steps, retries, wait_minutes, pids = parse_args([*argv[:2], *arguments])
+    if expected_sku is not None:
+        if not steps or set(steps) - {"upload", "patch", "verify", "report"}:
+            raise ValueError("单 SKU 已有样张试发只处理原成图的上传、绑定和回读，请选择发布已有成图")
+        job, plan = common.load_job(run), common.load_json(run / "plan-batch.json") or {}
+        refresh_selection.sku_handoff(job, plan, run, [p for p in pids if p.isdecimal()], common.clean_url,
+                                      expect_sku_id=expected_sku)
     state_path = run / "run-state.json"
     state = common.load_json(state_path) or {}
     print("run: %s" % run)
@@ -108,7 +116,10 @@ def main(argv):
         while True:
             attempts += 1
             print("[%s] attempt %d" % (step, attempts), flush=True)
-            code, elapsed, err = run_step(run, step, pids, wait_minutes)
+            scoped_ids = pids
+            if expected_sku is not None and step in ("upload", "patch"):
+                scoped_ids = [*pids, "--expect-sku-id", expected_sku]
+            code, elapsed, err = run_step(run, step, scoped_ids, wait_minutes)
             state[step] = {"returncode": code, "attempts": attempts, "seconds": elapsed}
             common.save_json(state_path, state)
             if code == 0:

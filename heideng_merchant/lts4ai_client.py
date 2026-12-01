@@ -89,6 +89,14 @@ class SkillError(RuntimeError):
     """A safe, user-facing skill error."""
 
 
+class ImageValidationFailure(SkillError):
+    """Local check with a fixed code and numeric evidence; never copy response text."""
+
+    def __init__(self, code, **facts):
+        super().__init__(code)
+        self.validation = {'code':code, **facts}
+
+
 class TransportFailure(SkillError):
     """A bounded, public receipt. External response bodies never enter task logs."""
 
@@ -163,13 +171,17 @@ def verify_operation_image(raw: bytes, size: str):
     dimensions = tuple(map(int, size.split("x")))
     try:
         with Image.open(io.BytesIO(raw)) as image:
-            if image.size != dimensions or getattr(image, "n_frames", 1) != 1:
-                raise SkillError("The returned image does not match the requested canvas.")
+            if image.size != dimensions:
+                raise ImageValidationFailure("image_dimensions_mismatch", expectedSize=size,
+                                             observedSize=f"{image.width}x{image.height}")
+            if getattr(image, "n_frames", 1) != 1:
+                raise ImageValidationFailure("image_frame_count_mismatch", expectedFrames=1,
+                                             observedFrames=image.n_frames)
             image.verify()
         with Image.open(io.BytesIO(raw)) as image:
             image.load()
     except (OSError, ValueError, SyntaxError, EOFError, struct.error, Image.DecompressionBombError) as exc:
-        raise SkillError("The returned image could not be fully decoded.") from exc
+        raise ImageValidationFailure("image_decode_failed") from exc
 
 
 def resolve_size(
@@ -469,7 +481,12 @@ class SfImage2Client:
     def _save_image_response(self, body, content_type, output_dir, stem, operation_id, size):
         if operation_id is not None and self.last_receipt().get("httpStatus") != 200:
             raise SkillError("Tracked operation requires a read-only status lookup.")
-        payload = extract_image_payload(body, content_type)
+        try:
+            payload = extract_image_payload(body, content_type)
+        except SkillError:
+            if operation_id is not None:
+                raise ImageValidationFailure("no_usable_image_payload") from None
+            raise
         return self._save_payload(payload, Path(output_dir), stem, expected_size=size if operation_id else None)
 
     def _image_headers(self, content_type, operation_id, size):
@@ -494,7 +511,7 @@ class SfImage2Client:
             if (receipt["httpStatus"] != 200 or not isinstance(status, dict) or
                     status.get("operation_id") != operation_id or status.get("acceptance") != "accepted" or
                     status.get("recovery") not in ("accepted", "available", "unavailable")):
-                raise SkillError("Invalid operation status")
+                raise ImageValidationFailure("invalid_status_fields")
             receipt.update(acceptance="accepted", recovery=status["recovery"])
             request_id = status.get("request_id")
             if (isinstance(request_id,str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}',request_id)
@@ -512,26 +529,38 @@ class SfImage2Client:
                     receipt[name] = status[name]
             if isinstance(status.get("reason"),str) and status["reason"] in _OPERATION_ERRORS:
                 receipt["reason"] = status["reason"]
+                receipt["providerReason"] = status["reason"]
             if receipt["recovery"] != "available":
                 return receipt, None
             digest, length = status.get("sha256"), status.get("size_bytes")
             if (not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}', digest)
                     or type(length) is not int or not 0 < length <= _MAX_RETAINED_RESPONSE):
-                raise SkillError("Invalid retained-result metadata")
+                raise ImageValidationFailure("invalid_result_metadata")
             receipt.update(sha256=digest, size_bytes=length)
             body, _ = self._request("GET", url + "/result", None, {}, read_limit=length)
             receipt["httpStatus"] = self.last_receipt().get("httpStatus")
             if receipt["httpStatus"] == 202:
                 receipt["recovery"] = "accepted"
                 return receipt, None
-            if receipt["httpStatus"] != 200 or len(body) != length or hashlib.sha256(body).hexdigest() != digest:
-                raise SkillError("Retained result integrity mismatch")
-            document = json.loads(body)
+            if receipt["httpStatus"] != 200:
+                raise ImageValidationFailure("unexpected_result_http_status")
+            if len(body) != length:
+                raise ImageValidationFailure("response_length_mismatch", expectedBytes=length, observedBytes=len(body))
+            actual_digest = hashlib.sha256(body).hexdigest()
+            if actual_digest != digest:
+                raise ImageValidationFailure("response_sha256_mismatch", observedSha256=actual_digest)
+            try:
+                document = json.loads(body)
+            except (ValueError, UnicodeError, RecursionError):
+                raise ImageValidationFailure("invalid_result_json") from None
             images = document.get("data") if isinstance(document,dict) else None
             if (not isinstance(images,list) or len(images) != 1 or not isinstance(images[0],dict)
                     or "url" in images[0] or not isinstance(images[0].get("b64_json"),str)):
-                raise SkillError("Invalid retained Images result")
-            image_bytes = base64.b64decode(images[0]["b64_json"], validate=True)
+                raise ImageValidationFailure("invalid_images_envelope")
+            try:
+                image_bytes = base64.b64decode(images[0]["b64_json"], validate=True)
+            except ValueError:
+                raise ImageValidationFailure("invalid_image_base64") from None
             verify_operation_image(image_bytes, size)
             return receipt, image_bytes
         except TransportFailure as exc:
@@ -540,11 +569,18 @@ class SfImage2Client:
                         503:'operation_service_unavailable'}.get(http_status, exc.category)
             receipt.update(httpStatus=http_status, recovery="unavailable" if http_status == 410 else "unknown",
                            reason=exc.receipt.get("operationReason", fallback))
+            if exc.receipt.get("operationReason"):
+                receipt["providerReason"] = exc.receipt["operationReason"]
+            for key in ("transportPhase", "transportReason"):
+                if key in exc.receipt:
+                    receipt[key] = exc.receipt[key]
             if exc.retry_after is not None:
                 receipt["retryAfter"] = exc.retry_after
-        except (SkillError, ValueError, UnicodeError, RecursionError):
+        except (SkillError, ValueError, UnicodeError, RecursionError) as exc:
             receipt.update(httpStatus=self.last_receipt().get("httpStatus"), recovery="unknown",
                            reason="result_integrity_failed" if "sha256" in receipt else "invalid_operation_status")
+            receipt["localValidation"] = (exc.validation if isinstance(exc, ImageValidationFailure) else
+                                          {"code":"invalid_status_json"})
         return receipt, None
 
     def list_models(self) -> list[str]:
@@ -591,7 +627,9 @@ class SfImage2Client:
                     data = response.read() if read_limit is None else response.read(read_limit + 1)
                     self._operation_timing('bodyAfterMs')
                     if read_limit is not None and len(data) > read_limit:
-                        raise SkillError("Image operation response exceeded the expected size.")
+                        # The read stops at limit + 1; the actual response could be larger.
+                        raise ImageValidationFailure("response_length_exceeded", limitBytes=read_limit,
+                                                     observedBytesAtLeast=len(data))
                     return data, response.headers.get("Content-Type", "")
             except urllib.error.HTTPError as error:
                 self._operation_timing('headersAfterMs')
@@ -679,6 +717,8 @@ class SfImage2Client:
             raise SkillError("Provider response did not contain image bytes.")
         mime_type = detect_image_mime(payload.data)
         if mime_type is None:
+            if expected_size is not None:
+                raise ImageValidationFailure("image_decode_failed")
             raise SkillError("Provider response was not a valid image.")
         if expected_size is not None:
             verify_operation_image(payload.data, expected_size)

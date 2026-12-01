@@ -39,6 +39,7 @@ def snapshot(detail, pid):
 
 def gallery_owners(state):
     groups, rows = state['groups'], state['skus']
+    group_ids = set(groups)
     owners = {}
     for sid, row in rows.items():
         attrs = row['attributes']
@@ -50,8 +51,8 @@ def gallery_owners(state):
         evidence = {sid}
         for attr in first:
             evidence.add(str(attr.get('attrValues') or ''))
-        candidates = (evidence & set(groups)) - {PUBLIC_GROUP}
-        if not candidates and set(groups) == {PUBLIC_GROUP}:
+        candidates = (evidence & group_ids) - {PUBLIC_GROUP}
+        if not candidates and group_ids == {PUBLIC_GROUP}:
             candidates = {PUBLIC_GROUP}
         if len(candidates) != 1:
             raise ValueError(f'SKU {sid} 的主图归属未能唯一核验，请查同商品编辑回执')
@@ -70,6 +71,37 @@ def pilot_group(state, sku):
     if not state['groups'][gid]:
         raise ValueError('目标图组缺少当前首图')
     return gid
+
+
+def first_image_scope(state, groups, clean_url):
+    """Describe the first slots in edit metadata; source matches alone never establish a SKU write."""
+    groups = set(groups)
+    public = PUBLIC_GROUP in groups
+    result = {'selectedFirstGroups': sorted(groups), 'includesPublicGallery': public,
+              'consumerPageStatus': 'unchecked'}
+    sample_sku = next(iter(state['skus']))
+    result['viewingSku'] = {'skuId':sample_sku, 'buyerUrl':f'https://item.jd.com/{sample_sku}.html'}
+    try:
+        owners = gallery_owners(state)
+    except ValueError:
+        return {**result, 'ownershipStatus': 'unverified', 'mappedSkuIds': None}
+    mapped = sorted(sku for sku, group in owners.items() if group in groups)
+    result.update(ownershipStatus='verified-in-edit-detail', mappedSkuIds=mapped)
+    if len(groups) == 1 and len(mapped) == 1 and (not public or len(owners) == 1):
+        result.update(skuId=mapped[0], buyerUrl=f'https://item.jd.com/{mapped[0]}.html')
+    if public and len(groups) == 1 and state['groups'][PUBLIC_GROUP]:
+        original = clean_url(state['groups'][PUBLIC_GROUP][0])
+        by_group = {}
+        for sku, group in owners.items():
+            by_group.setdefault(group, []).append(sku)
+        candidates = sorted(skus[0] for group, skus in by_group.items()
+                            if group != PUBLIC_GROUP and len(skus) == 1 and state['groups'][group]
+                            and clean_url(state['groups'][group][0]) == original)
+        result['matchingSourceCandidates'] = [
+            {'skuId':sku, 'buyerUrl':f'https://item.jd.com/{sku}.html'} for sku in candidates]
+        if len(candidates) == 1:
+            result['viewingSku'] = result['matchingSourceCandidates'][0]
+    return result
 
 
 def patch_body(pid, state, changes):
@@ -295,6 +327,10 @@ def frozen_patch(cli, read_detail, identity, pid, frozen_detail, mapping, positi
         if used != set(mapping) or (exact is not None and count != len(exact)):
             raise ValueError('上传回执与冻结图位、原图地址无法一一对应')
         _, expected = patch_body(pid, original, changes)
+        first_groups = [group for group, slots in changes.items() if 1 in slots]
+        summary = {'replaced': len(used)}
+        if first_groups:
+            summary['firstImageScope'] = first_image_scope(original, first_groups, clean_url)
         request = {'mode': 'refresh', 'mapping': mapping, 'run': str(Path(body_dir).resolve()),
                    'positions': sorted(positions), 'maxPosition': max_position}
         if exact is not None:
@@ -307,7 +343,7 @@ def frozen_patch(cli, read_detail, identity, pid, frozen_detail, mapping, positi
         evidence = gallery_readback(expected, live)
         if not evidence['problems']:
             return {'productId': pid, 'ok': True, 'status': 'verified-in-edit-detail', 'reconciled': True,
-                    'consumerPageStatus': 'unchecked', 'replaced': len(used), 'changedSlots': count, **evidence}
+                    'consumerPageStatus': 'unchecked', 'changedSlots': count, **summary, **evidence}
         legacy = Path(body_dir) / f'patch_{pid}.json'
         if legacy.exists() and (not current or current['request'] != request):
             raise ValueError('原刷新任务留有提交体，当前图组与原计划尚未完全对上，请先对账：' + str(legacy))
@@ -318,4 +354,4 @@ def frozen_patch(cli, read_detail, identity, pid, frozen_detail, mapping, positi
         if baseline['problems']:
             return {'productId': pid, 'status': 'frozen-state-changed', 'ok': False, 'writes': 0,
                     'consumerPageStatus': 'unchecked', **baseline}
-        return submit(cli, read_detail, root, pid, live, changes, {'replaced': len(used)}, request, identity, body_dir)
+        return submit(cli, read_detail, root, pid, live, changes, summary, request, identity, body_dir)

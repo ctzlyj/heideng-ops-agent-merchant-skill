@@ -16,7 +16,7 @@ if __name__=='__main__':
  except CloudFileUnavailable as error:
   print(json.dumps(error.receipt(),ensure_ascii=False));raise SystemExit(2)
 from heideng_merchant.distribution import install_archive,install_source,rollback
-from heideng_merchant.safety import SafetyError,redact
+from heideng_merchant.safety import SafetyError,atomic_json,redact,safe_join
 from heideng_merchant.state import install_state
 from heideng_merchant.official import OfficialClient
 
@@ -28,15 +28,36 @@ def target_directory(host,home=None,skills_dir=None):
  if host=='codex' and not home and os.environ.get('CODEX_HOME'):return Path(os.environ['CODEX_HOME']).resolve()/'skills'/SKILL_NAME
  return user.joinpath(*HOSTS[host])/SKILL_NAME
 
+
+def write_summary(result, state):
+    """Small receipt for source-install handoffs. Detailed capability status stays at its usual entry."""
+    keys = ('skill','status','version','previousVersion','previousVersionAvailable','target','stateRoot',
+            'sourceCommit','sourceManifestSha256','verifiedFileCount','statusArgv','warnings')
+    summary = {key:result[key] for key in keys if key in result}
+    for component in ('officialCli','runtimeDependencies','cutoutPreparation','automaticUpdates','chatFeeConfirmation'):
+        if component in result:
+            summary[component] = {key:result[component][key] for key in
+                                  ('status','ready','deferred','reason','version','dependencyScope','enabled','server','nextAction')
+                                  if key in result[component]}
+    path = safe_join(state, 'last-install-summary.json')
+    summary['summaryFile'] = str(path)
+    summary['next'] = '安装结果已核实。如已有后续交办，沿用原任务和店铺状态继续。'
+    atomic_json(path, summary)
+    return summary
+
 def main(argv=None):
  for stream in (sys.stdout,sys.stderr):
   if hasattr(stream,'reconfigure'):stream.reconfigure(encoding='utf-8',errors='backslashreplace')
  p=argparse.ArgumentParser(description='黑灯运营智能体商家版单仓库安装；由Agent执行')
  p.add_argument('--host',choices=HOSTS,default='codex');p.add_argument('--home');p.add_argument('--skills-dir');p.add_argument('--archive');p.add_argument('--sha256');p.add_argument('--offline',action='store_true');p.add_argument('--with-official',action='store_true');p.add_argument('--with-runtime',action='store_true');p.add_argument('--with-cutout-runtime',action='store_true',help='兼容保留；标准在线安装已包含神经抠图依赖与Lite权重准备');p.add_argument('--rollback',action='store_true');p.add_argument('--no-auto-update',action='store_true')
  p.add_argument('--state',type=Path,help='商家隔离状态目录')
+ p.add_argument('--expected-commit', help='核验源码是指定的完整 40 位 Git 提交')
+ p.add_argument('--summary',action='store_true',help='输出简短安装回执，并保存在本安装的状态目录')
  args=p.parse_args(argv)
  try:
   if sys.version_info<(3,11):raise SafetyError('python-3.11-or-newer-required-agent-install-official-runtime')
+  if args.expected_commit is not None and (args.archive or args.rollback):
+   raise SafetyError('expected-commit-for-git-source-only')
   if not args.archive and not args.rollback:
    require_local(ROOT,parents=True)
    for name in ('VERSION','package-files.json','SKILL.md'):
@@ -50,7 +71,7 @@ def main(argv=None):
    if not args.sha256:raise SafetyError('downloaded-archive-needs-verified-sha256')
    result=install_archive(Path(args.archive),target,state,expected_sha=args.sha256)
   else:
-   result=install_source(ROOT,target,state)
+   result=install_source(ROOT,target,state,expected_commit=args.expected_commit)
   client=OfficialClient(state)
   result['shopCapability']=client.shop_capability()
   if args.with_official and not args.offline:
@@ -85,9 +106,12 @@ def main(argv=None):
   if args.host=='workbuddy' and target==target_directory('workbuddy',args.home):
    from heideng_merchant.workbuddy_fee_connector import configure as configure_fee_connector
    result['chatFeeConfirmation']=configure_fee_connector(Path(args.home).resolve() if args.home else Path.home(),target,state)
-  result.update(skill=SKILL_NAME,stateRoot=str(state),statusArgv=[sys.executable,str(target/'scripts/merchant.py'),'--state',str(state),'status'],requiresManualCommands=False,employeeDependencies=False,next='可以告诉我店名了。')
-  from heideng_merchant.mature_runtime import status as mature_status
-  result['matureCapabilities']=mature_status()
+  result.update(skill=SKILL_NAME,stateRoot=str(state),statusArgv=[sys.executable,str(target/'scripts/merchant.py'),'--state',str(state),'status'],requiresManualCommands=False,employeeDependencies=False,next='仅交办安装时报告版本和就绪状态；已有后续交办时沿用原任务与店铺状态继续。')
+  if args.summary:
+   result=write_summary(result,state)
+  else:
+   from heideng_merchant.mature_runtime import status as mature_status
+   result['matureCapabilities']=mature_status()
   print(json.dumps(redact(result),ensure_ascii=False));return 0
  except CloudFileUnavailable as error:
   print(json.dumps(error.receipt(),ensure_ascii=False));return 2

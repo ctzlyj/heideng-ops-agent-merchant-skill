@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -154,6 +155,55 @@ class MacPlaceholderTests(unittest.TestCase):
 
 
 class SourceInstallTests(unittest.TestCase):
+    def test_pinned_workbuddy_install_and_idempotent_compact_receipt(self):
+        import install
+        from heideng_merchant.installation_guard import quiesce_mature_connector
+        repo = self.home/'source'
+        repo.mkdir()
+        (repo/'VERSION').write_bytes(b'1.0.0\n')
+        (repo/'SKILL.md').write_bytes(('---\nname: '+SKILL_NAME+'\n---\n').encode())
+        (repo/'package-files.json').write_text(json.dumps({'schemaVersion':1,'files':['VERSION','SKILL.md']}))
+        (repo/'.gitattributes').write_bytes(b'* text=auto eol=lf\nmature/** -text\n')
+        def git(*args):
+            from heideng_merchant.update_catalog import git_environment
+            return subprocess.check_output(['git','-C',str(repo),'-c','user.name=Offline Fixture',
+                                            '-c','user.email=fixture@localhost',*args],env=git_environment(),
+                                           stderr=subprocess.DEVNULL)
+        git('init', '-q')
+        git('add', '.')
+        git('commit', '-qm', 'first fixture')
+        first = git('rev-parse', 'HEAD').decode().strip()
+        command = ['--host','workbuddy','--home',str(self.home),'--state',str(self.state),'--summary','--offline']
+        target = self.home/'.workbuddy/skills'/SKILL_NAME
+        def run(pin):
+            with patch.object(install,'ROOT',repo), redirect_stdout(io.StringIO()) as output:
+                code = install.main([*command,'--expected-commit',pin])
+            return code, json.loads(output.getvalue())
+        with patch('heideng_merchant.mature_runtime.status', side_effect=AssertionError('full status on compact path')):
+            code, receipt = run(first)
+        self.assertEqual((code,receipt['sourceCommit'],receipt['status']),(0,first,'installed'))
+        self.assertEqual(json.loads(Path(receipt['summaryFile']).read_bytes()),receipt)
+        self.assertLess(len(json.dumps(receipt).encode()),3000)
+        installed = json.loads((target/distribution.RECEIPT).read_bytes())
+        self.assertEqual(installed['sourceCommit'], first)
+        self.assertEqual(receipt['verifiedFileCount'], len(installed['files']))
+        self.assertEqual(receipt['sourceManifestSha256'], installed['files'][distribution.MANIFEST])
+        with patch('heideng_merchant.installation_guard.quiesce_mature_connector',
+                   wraps=quiesce_mature_connector) as quiesce:
+            self.assertEqual(run(first)[1]['status'], 'unchanged')
+            quiesce.assert_not_called()
+            (repo/'VERSION').write_bytes(b'1.0.1\n')
+            self.assertEqual(run(first)[1]['error'],'source-package-differs-from-git-commit')
+            self.assertEqual((target/'VERSION').read_bytes(),b'1.0.0\n')
+            git('commit','-qam','second fixture')
+            new = git('rev-parse','HEAD').decode().strip()
+            self.assertEqual(run(first)[1]['error'],'source-checkout-commit-mismatch')
+            code, upgraded = run(new)
+            self.assertEqual((code,upgraded['version'],upgraded['previousVersion'],upgraded['sourceCommit']),
+                             (0,'1.0.1','1.0.0',new))
+            self.assertTrue(upgraded['previousVersionAvailable'])
+            quiesce.assert_called_once()
+
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.state = self.home/'store'

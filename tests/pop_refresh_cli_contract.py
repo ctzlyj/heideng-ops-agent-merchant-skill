@@ -270,8 +270,107 @@ def run(root, job_entry=None, report_entry=None, plan_entry=None):
         assert receipt['unresolvedUploads'] == 1 and receipt['finalVerifiedProducts'] == 0, receipt
         verify_scope(base/'readback', package, scripts, report_entry)
         check_first_groups(base, package, scripts, job_entry, plan_entry, report_entry)
+        check_sku_handoff(base, scripts, job_entry, report_entry)
         print(json.dumps({'targetLinks':len(scope),'samplesReused':1,'unresolvedUploads':1,'verified':0,
                           'verifiedScope':'40/40','protectedLongImageProducts':9,'assets':39}))
+
+
+def check_sku_handoff(base, scripts, job_entry, report_entry):
+    from contextlib import ExitStack
+    from importlib.util import spec_from_file_location, module_from_spec
+    sys.path.insert(0, str(scripts))
+    import _common as common
+    import build_plan
+    # patch is also the mock context manager used elsewhere in this module.
+    def stage(name):
+        spec = spec_from_file_location('fixture_stage_' + name, scripts/(name + '.py'))
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    upload, bind, pipeline = (stage(name) for name in ('upload','patch','run_all'))
+    public = '0000000000'
+    before = product(911, 4, 1)
+    def groups(blue, red):
+        return [{'uuid':gid,'imageInfoList':[{'orderSort':1,'imgUrl':img}]} for gid,img in
+                [(public,'jfs/shared'),('blue',blue),('red',red)]]
+    before['material']['mainImages'] = groups('jfs/shared','jfs/red')
+    before['skuList'] = [{'skuId':sid,'saleAttrs':[{'dim':1,'attrValues':color}],'priceInfo':{'jdPrice':9}}
+                         for sid,color in [(27,'red'),(48,'blue')]]
+    shop = {'profile':'fixture','venderId':1,'shopName':'fixture'}
+    cli = Mock()
+    cli.get.return_value = {'data':[{'productId':911,'productStatus':103}], 'paginationData':{'totalItems':1}}
+    def plan(label, mode, sku=None):
+        run = base/label
+        args = [*job_entry,str(run),'--products','911','--profile','fixture','--shop-name','fixture',
+                '--vender-id','1','--main-selection',mode]
+        if sku:
+            args += ['--sku-id',sku]
+        subprocess.run(args,check=True,capture_output=True,timeout=120)
+        with patch.object(common,'connect',return_value=cli), patch.object(common,'verify_identity',return_value=shop), \
+                patch.object(common,'apply_detail',return_value=before), redirect_stdout(StringIO()):
+            build_plan.main(['build_plan.py',str(run)])
+        return run
+    def read(run, sku=None):
+        query = ['--sku-id', sku] if sku else []
+        out = subprocess.run([*report_entry,str(run),'--sku-handoff',*query],check=True,capture_output=True,timeout=120)
+        return json.loads(out.stdout)['products'][0]
+
+    representative = plan('representative', 'per-link')
+    entry = read(representative)
+    assert entry['includesPublicGallery'] and entry['mappedSkuIds'] == [] and 'buyerUrl' not in entry, entry
+    assert entry['matchingSourceCandidates'] == [{'skuId':'48','buyerUrl':'https://item.jd.com/48.html'}], entry
+    explicit = read(representative, '27')
+    assert explicit['requestedSku'] == {'skuId':'27','buyerUrl':'https://item.jd.com/27.html','firstGroupSelected':False}
+    assert explicit['verifiedSkuId'] is None and explicit['consumerPageStatus'] == 'unchecked'
+    for absent in ('911','93'):
+        response = subprocess.run([*report_entry,str(representative),'--sku-handoff','--sku-id',absent],
+                                  capture_output=True,timeout=120)
+        assert response.returncode != 0 and f'item.jd.com/{absent}.html'.encode() not in response.stdout
+    all_groups = plan('all-first', 'all-groups')
+    only = plan('one-sku','sku','48')
+    entry = read(only)
+    assert entry['buyerUrl'] == 'https://item.jd.com/48.html' and entry['verifiedSkuId'] is None
+    assert entry['consumerPageStatus'] == 'unchecked'
+    report = subprocess.run([*report_entry,str(only),'--progress'],check=True,capture_output=True,timeout=120)
+    assert json.loads(report.stdout)['firstImageSkuScopes'][0]['skuId'] == '48'
+    edit = {'ok':True,'status':'verified-in-edit-detail','changedSlots':1}
+    write(only/'patch-results.json', {'911':edit})
+    assert read(only)['verifiedSkuId'] is None
+    for group, sid, verified in [('blue','27',None),('red','48',None),('blue','48','48')]:
+        write(only/'patch-results.json', {'911':{**edit,'firstImageScope':{'skuId':sid,'selectedFirstGroups':[group]}}})
+        assert read(only)['verifiedSkuId'] == verified
+    write(only/'final-verification.json', {'911':{'ok':True}})
+    subprocess.run([*report_entry,str(only)],check=True,capture_output=True,timeout=120)
+    text = (only/'batch-result.md').read_text(encoding='utf-8-sig')
+    assert 'https://item.jd.com/48.html' in text and 'https://item.jd.com/911.html' not in text
+    workbook = load_workbook(next(only.glob('*.xlsx')))
+    try:
+        sheet = workbook['优化结果']
+        assert sheet['A1'].value == '后台商品ID（SPU）' and sheet['Z2'].hyperlink.target == 'https://item.jd.com/48.html'
+    finally:
+        workbook.close()
+    before['material']['mainImages'] = groups('jfs/shared','jfs/shared')
+    ambiguous = read(plan('same-source','per-link'))
+    assert [row['skuId'] for row in ambiguous['matchingSourceCandidates']] == ['27','48']
+    assert 'buyerUrl' not in ambiguous and ambiguous['verifiedSkuId'] is None
+    before['skuList'][0]['saleAttrs'][0]['attrValues'] = 'blue'
+    shared = plan('shared-color','all-groups')
+    for work, sku in [(representative,'48'),(all_groups,'48'),(only,'27'),(shared,'48')]:
+        with ExitStack() as guard:
+            guard.enter_context(patch.object(common,'connect',side_effect=AssertionError('unexpected store connection')))
+            guard.enter_context(patch.object(pipeline,'run_step',side_effect=AssertionError('unexpected dispatch')))
+            for fn, args in [(upload.main,[]),(bind.main,[]),(pipeline.main,['--steps','upload,patch,verify,report'])]:
+                try:
+                    fn(['stage',str(work),*args,'--expect-sku-id',sku])
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError('original single-SKU scope was broadened')
+    with patch.object(pipeline,'run_step',return_value=(0,0,'')) as send, redirect_stdout(StringIO()):
+        assert pipeline.main(['run_all',str(only),'--steps','upload,patch,verify,report','--expect-sku-id','48']) == 0
+        assert [c.args[1] for c in send.call_args_list] == ['upload','patch','verify','report']
+        assert all(c.args[2] == ['--expect-sku-id','48'] for c in send.call_args_list[:2])
 
 
 if __name__ == '__main__':
