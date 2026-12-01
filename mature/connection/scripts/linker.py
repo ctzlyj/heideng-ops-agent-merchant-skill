@@ -614,11 +614,7 @@ def cmd_ensure_shop(a):
             if snapshot.get('browserProfileDir') and snapshot.get('browserChannel') in ('chrome','msedge','chromium'):
                 updated.update(browserProfileDir=snapshot['browserProfileDir'], browserChannel=snapshot['browserChannel'])
             sl.save_pending(updated)
-    if (result and result.get('status') == 'ready' and 'desktopShortcut' not in result
-            and not getattr(a, 'no_auth', False) and result.get('profile')):
-        identity = result.get('identity') or {name: result.get(name) for name in ('shopName', 'shopId', 'venderId')}
-        result['desktopShortcut'] = sl.ensure_desktop_shortcut(result['profile'], identity)
-    return result
+    return pop_connection.desktop_for_ready(result, sl.ensure_desktop_shortcut, readonly=getattr(a, 'no_auth', False))
 
 
 def cmd_audit(a):

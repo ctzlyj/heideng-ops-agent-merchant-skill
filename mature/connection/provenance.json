@@ -37,8 +37,10 @@
       "adapted": false
     },
     "scripts/linker.py": {
-      "upstreamSha256": "fcc261f757b6de8c3cfdfb76216d54a448777dbd2d37eac54dfdf3b6bb3e74e0",
-      "sha256": "6477971f1a33b3212b4d8ed445df0ea3b6ff791455997678499b236cb3ebb890",
+      "upstreamCommit": "4fc838b960e79a3833e3b58408f161222e2693db",
+      "upstreamPath": "scripts/linker.py",
+      "upstreamSha256": "657c595805a467579e2da7541c713710a72728eef66b765247580ac17ffe862d",
+      "sha256": "e3e0db7eab53ed0612d4c1f3d056a83735d947e04c7c70ed4a2a72d1db2b89b5",
       "adapted": true
     },
     "scripts/browser_bridge.py": {
@@ -62,17 +64,17 @@
       "adapted": true
     },
     "app/profile_registry.py": {
-      "upstreamCommit": "8e925139250d1899bd8331e86c681aa1519b5e9c",
+      "upstreamCommit": "4fc838b960e79a3833e3b58408f161222e2693db",
       "upstreamPath": "app/profile_registry.py",
       "upstreamSha256": "dc19ad77ff78c7c5824164b022c10bd3f5ba0246b7e13cdd58ac1683c6354945",
       "sha256": "dc19ad77ff78c7c5824164b022c10bd3f5ba0246b7e13cdd58ac1683c6354945",
       "adapted": false
     },
     "app/pop_connection.py": {
-      "upstreamCommit": "8e925139250d1899bd8331e86c681aa1519b5e9c",
+      "upstreamCommit": "4fc838b960e79a3833e3b58408f161222e2693db",
       "upstreamPath": "app/pop_connection.py",
-      "upstreamSha256": "06faa34e0e9efc5180fcca001b472f2cfd2dd286debde548fd4ada8cb7d1980b",
-      "sha256": "06faa34e0e9efc5180fcca001b472f2cfd2dd286debde548fd4ada8cb7d1980b",
+      "upstreamSha256": "cf9fdade87510ae7302d1b4f49e332dfa4d1c1bf335a599ec164b85321c3ad28",
+      "sha256": "cf9fdade87510ae7302d1b4f49e332dfa4d1c1bf335a599ec164b85321c3ad28",
       "adapted": false
     }
   },

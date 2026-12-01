@@ -77,23 +77,23 @@
     },
     "materials": {
       "repository": "ctzlyj/jd-material-pop-skill",
-      "commit": "5d02a6dd054c4b62bd916fc6df3015670fb656bb",
+      "commit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
       "files": {
         "mature/materials/scripts/pop_audit_scope.py": {
           "source": "jd-material-pop/scripts/pop_audit_scope.py",
-          "sha256": "0d6ed84fd7ec6281aeaa69c5ced104d80b7f7afa517280a2ad912364f2117b57"
+          "sha256": "5a1895278d77da4e5a6e536fb4467416379a03ebe71e057f7ebac250a146a901"
         },
         "tests/pop_audit_contract.py": {
           "source": "jd-material-pop/tests/pop_audit_contract.py",
-          "sha256": "292670dc06708cbfec80adea782928465c6332fd24a0d091a44b199387f510ff"
+          "sha256": "d2670232671c8e4fee7c071ebfd25abfa4754ee9b28a1a9fe71cbd377809e4a8"
         },
         "mature/materials/scripts/pop_delivery_readback.py": {
           "source": "jd-material-pop/scripts/pop_delivery_readback.py",
-          "sha256": "c10786367e5b0445105e8564874a4488be1936197a89332d4c696492ff424758"
+          "sha256": "099b0f0c07c39db4d82c0bccfbd06611999e129ad2df4c6759ca1e218de95423"
         },
         "mature/materials/scripts/pop_scope.py": {
           "source": "jd-material-pop/scripts/pop_scope.py",
-          "sha256": "d5c473918e05c9ed7814bbd13b13856c1b4bbe8f31de7277eebf453f2c3afdb6"
+          "sha256": "93b1b3560b8382411b0750645631c9005b12a81ee7c19fbab5b1f1292f0424a8"
         },
         "mature/materials/scripts/pop_title_batches.py": {
           "source": "jd-material-pop/scripts/pop_title_batches.py",
@@ -101,11 +101,31 @@
         },
         "mature/materials/scripts/pop_title_dispatch.py": {
           "source": "jd-material-pop/scripts/pop_title_dispatch.py",
-          "sha256": "8212c63565af548eafbeaac09a2795aedc71ca470397d27bad78b1a02024c6a8"
+          "sha256": "305abad3082bf14ca10551fd1353be1996a05cadfe67cd82d69a3f2f29d5b8a2"
         },
         "mature/materials/scripts/pop_title_workflow.py": {
           "source": "jd-material-pop/scripts/pop_title_workflow.py",
           "sha256": "efb724f9e340ca2b411acb11bccdc5e60dad02675cbe63d4aaad990358f87572"
+        },
+        "mature/materials/scripts/pop_binding_checkpoint.py": {
+          "source": "jd-material-pop/scripts/pop_binding_checkpoint.py",
+          "sha256": "d46ba9727108f2fc67e58b606b4d9dd2c757e1a31d001292cd2864c33f05a0d4"
+        },
+        "mature/materials/scripts/pop_binding_plan.py": {
+          "source": "jd-material-pop/scripts/pop_binding_plan.py",
+          "sha256": "4a6b46bd57e7f3285fd496138bff8747ae3a20a7d4c0262f63968f05eb9349e5"
+        },
+        "mature/materials/scripts/pop_title_session.py": {
+          "source": "jd-material-pop/scripts/pop_title_session.py",
+          "sha256": "43ea7828873bb18a02959a4abb5103847cf3d6b93101dfcd9671d2bae791f402"
+        },
+        "tests/test_binding_checkpoint.py": {
+          "source": "jd-material-pop/tests/test_binding_checkpoint.py",
+          "sha256": "f959f620773c4e595a2f2bec340ce47601b4bb34cc557c8d91bcbd1a52381641"
+        },
+        "tests/test_pop_title_session_contract.py": {
+          "source": "jd-material-pop/tests/test_pop_title_session_contract.py",
+          "sha256": "17e941f8f17ab3ca47a01ff97b3de1744a841c2cf7e49faa0c852b464455b44d"
         }
       }
     },
@@ -145,7 +165,7 @@
     },
     "connection": {
       "repository": "ctzlyj/jingmai-cli-linker",
-      "commit": "8e925139250d1899bd8331e86c681aa1519b5e9c",
+      "commit": "4fc838b960e79a3833e3b58408f161222e2693db",
       "files": {
         "mature/connection/app/profile_registry.py": {
           "source": "app/profile_registry.py",
@@ -157,11 +177,11 @@
         },
         "mature/connection/app/pop_connection.py": {
           "source": "app/pop_connection.py",
-          "sha256": "06faa34e0e9efc5180fcca001b472f2cfd2dd286debde548fd4ada8cb7d1980b"
+          "sha256": "cf9fdade87510ae7302d1b4f49e332dfa4d1c1bf335a599ec164b85321c3ad28"
         },
         "tests/connection_contract.py": {
           "source": "tests/connection_contract.py",
-          "sha256": "fa3c6b14e8dd845a93635ebf9c427c4f60d3d41613ed7386a8af6ed659bdd957"
+          "sha256": "60227c8e4f5476e6981fc98d30ef4e2d53539701d1cda4ba75df06f55b4e0825"
         },
         "tests/test_pop_connection.py": {
           "source": "tests/test_pop_connection.py",

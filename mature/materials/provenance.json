@@ -8,8 +8,10 @@
   "upstreamPath": "jd-material-pop",
   "files": {
     "scripts/jd_material_agent.py": {
-      "upstreamSha256": "80cb83c2865958934423eac3479b709c263f718171df45f3b4a7c242378ce4de",
-      "sha256": "3846838ddb8273adbe83fac161a53e7a685f3579def3d2caeae958e03a6bf425",
+      "upstreamCommit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
+      "upstreamPath": "jd-material-pop/scripts/jd_material_agent.py",
+      "upstreamSha256": "c25983be3d6d818bec05d9f8e522d5319477963bdd9d9952e92e63f9e4071b39",
+      "sha256": "124c088c104ba7b933489b39304ef1441fb91bf3ba9047c2dfd666a41c886d3a",
       "adapted": true
     },
     "scripts/jdo_bridge_probe.py": {
@@ -28,8 +30,10 @@
       "adapted": true
     },
     "scripts/pop_browser.py": {
-      "upstreamSha256": "62dea491ea45732c77cde919a296ddb98cbb3e3735135543079d9f3e30b4e719",
-      "sha256": "888754c6ce8768de3e9c07c1ae840354540d7d89f675cb87a852e0bd204e109a",
+      "upstreamCommit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
+      "upstreamPath": "jd-material-pop/scripts/pop_browser.py",
+      "upstreamSha256": "e483f227710ac9faad44b1a8992bd6731f79f79eefc469282c1af2c17fb0827b",
+      "sha256": "2bd2b2e56d524c3c0530d129b250a00928e2d64f7a9add580861ed365646f7ba",
       "adapted": true
     },
     "scripts/pop_cutout.py": {
@@ -38,13 +42,17 @@
       "adapted": false
     },
     "scripts/pop_repair.py": {
-      "upstreamSha256": "6788aa2756e818c62e8d785f782c66106a60414aab661bdea6babb3a7e63fda5",
-      "sha256": "387b125ade255ecba06324ed39f238ce20aa2ef15c2f411c23ca361208fe474b",
+      "upstreamCommit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
+      "upstreamPath": "jd-material-pop/scripts/pop_repair.py",
+      "upstreamSha256": "71a0c4335ddb089520321a20a8e57ee6f9243f82070ce98ec3097684b520bf07",
+      "sha256": "1f376e0a5ac2008ee4e95b6cdff3f50581ffeda9160c9b025c5c772388d662c9",
       "adapted": true
     },
     "scripts/pop_safety.py": {
-      "upstreamSha256": "509a7b3dd91707d137c7dc9ad3bccd5185160411d1eab216b04c6f46d880efa5",
-      "sha256": "0a03578b7888917406a7c506777bad966b70455e75888f446d49e3583f37b683",
+      "upstreamCommit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
+      "upstreamPath": "jd-material-pop/scripts/pop_safety.py",
+      "upstreamSha256": "2b8d4ff50b258b847221c55c41f0c914312d3a572970356a747afd4555688cd2",
+      "sha256": "db1a13a2abe189cda51a2c58bca559710b48da28a18958ccdca46b60c5f604e6",
       "adapted": true
     },
     "scripts/pop_text.py": {
@@ -53,15 +61,17 @@
       "adapted": true
     },
     "scripts/pop_title_batches.py": {
-      "upstreamCommit": "5d02a6dd054c4b62bd916fc6df3015670fb656bb",
+      "upstreamCommit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
       "upstreamPath": "jd-material-pop/scripts/pop_title_batches.py",
       "upstreamSha256": "16345ca45a3085069d886409b92cc317b6917a62fce1f4f5e2bc01d85b19c3e4",
       "sha256": "16345ca45a3085069d886409b92cc317b6917a62fce1f4f5e2bc01d85b19c3e4",
       "adapted": false
     },
     "scripts/pop_workflow.py": {
-      "upstreamSha256": "42d028b27a38c8e92da77ef67c3cb4992e7bb6cfd2e1e252e0ee90f094fe0099",
-      "sha256": "ca433ad46a1c13929cbd160b0d7bae5892361edd9ee30cab6315c63899b0dc6b",
+      "upstreamCommit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
+      "upstreamPath": "jd-material-pop/scripts/pop_workflow.py",
+      "upstreamSha256": "f10da671863170f03fb41768c1ed1ca992dfa104b936ea27be61e93b98dc76ea",
+      "sha256": "44d58727b36768baf0fc01666b3d5e67b25579b8bde6d788172f6de2ef5ae855",
       "adapted": true
     },
     "assets/商品导入短标题模板.xlsx": {
@@ -121,10 +131,10 @@
       "derivedFrom": "requirements.txt; optional original pinned CPU neural cutout dependency"
     },
     "scripts/pop_audit_scope.py": {
-      "upstreamCommit": "5d02a6dd054c4b62bd916fc6df3015670fb656bb",
+      "upstreamCommit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
       "upstreamPath": "jd-material-pop/scripts/pop_audit_scope.py",
-      "upstreamSha256": "0d6ed84fd7ec6281aeaa69c5ced104d80b7f7afa517280a2ad912364f2117b57",
-      "sha256": "0d6ed84fd7ec6281aeaa69c5ced104d80b7f7afa517280a2ad912364f2117b57",
+      "upstreamSha256": "5a1895278d77da4e5a6e536fb4467416379a03ebe71e057f7ebac250a146a901",
+      "sha256": "5a1895278d77da4e5a6e536fb4467416379a03ebe71e057f7ebac250a146a901",
       "adapted": false
     },
     "scripts/pop_title_io.py": {
@@ -133,31 +143,52 @@
       "adapted": true
     },
     "scripts/pop_delivery_readback.py": {
-      "upstreamCommit": "5d02a6dd054c4b62bd916fc6df3015670fb656bb",
+      "upstreamCommit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
       "upstreamPath": "jd-material-pop/scripts/pop_delivery_readback.py",
-      "upstreamSha256": "c10786367e5b0445105e8564874a4488be1936197a89332d4c696492ff424758",
-      "sha256": "c10786367e5b0445105e8564874a4488be1936197a89332d4c696492ff424758",
+      "upstreamSha256": "099b0f0c07c39db4d82c0bccfbd06611999e129ad2df4c6759ca1e218de95423",
+      "sha256": "099b0f0c07c39db4d82c0bccfbd06611999e129ad2df4c6759ca1e218de95423",
       "adapted": false
     },
     "scripts/pop_scope.py": {
-      "upstreamCommit": "5d02a6dd054c4b62bd916fc6df3015670fb656bb",
+      "upstreamCommit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
       "upstreamPath": "jd-material-pop/scripts/pop_scope.py",
-      "upstreamSha256": "d5c473918e05c9ed7814bbd13b13856c1b4bbe8f31de7277eebf453f2c3afdb6",
-      "sha256": "d5c473918e05c9ed7814bbd13b13856c1b4bbe8f31de7277eebf453f2c3afdb6",
+      "upstreamSha256": "93b1b3560b8382411b0750645631c9005b12a81ee7c19fbab5b1f1292f0424a8",
+      "sha256": "93b1b3560b8382411b0750645631c9005b12a81ee7c19fbab5b1f1292f0424a8",
       "adapted": false
     },
     "scripts/pop_title_dispatch.py": {
-      "upstreamCommit": "5d02a6dd054c4b62bd916fc6df3015670fb656bb",
+      "upstreamCommit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
       "upstreamPath": "jd-material-pop/scripts/pop_title_dispatch.py",
-      "upstreamSha256": "8212c63565af548eafbeaac09a2795aedc71ca470397d27bad78b1a02024c6a8",
-      "sha256": "8212c63565af548eafbeaac09a2795aedc71ca470397d27bad78b1a02024c6a8",
+      "upstreamSha256": "305abad3082bf14ca10551fd1353be1996a05cadfe67cd82d69a3f2f29d5b8a2",
+      "sha256": "305abad3082bf14ca10551fd1353be1996a05cadfe67cd82d69a3f2f29d5b8a2",
       "adapted": false
     },
     "scripts/pop_title_workflow.py": {
-      "upstreamCommit": "5d02a6dd054c4b62bd916fc6df3015670fb656bb",
+      "upstreamCommit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
       "upstreamPath": "jd-material-pop/scripts/pop_title_workflow.py",
       "upstreamSha256": "efb724f9e340ca2b411acb11bccdc5e60dad02675cbe63d4aaad990358f87572",
       "sha256": "efb724f9e340ca2b411acb11bccdc5e60dad02675cbe63d4aaad990358f87572",
+      "adapted": false
+    },
+    "scripts/pop_binding_checkpoint.py": {
+      "upstreamCommit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
+      "upstreamPath": "jd-material-pop/scripts/pop_binding_checkpoint.py",
+      "upstreamSha256": "d46ba9727108f2fc67e58b606b4d9dd2c757e1a31d001292cd2864c33f05a0d4",
+      "sha256": "d46ba9727108f2fc67e58b606b4d9dd2c757e1a31d001292cd2864c33f05a0d4",
+      "adapted": false
+    },
+    "scripts/pop_binding_plan.py": {
+      "upstreamCommit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
+      "upstreamPath": "jd-material-pop/scripts/pop_binding_plan.py",
+      "upstreamSha256": "4a6b46bd57e7f3285fd496138bff8747ae3a20a7d4c0262f63968f05eb9349e5",
+      "sha256": "4a6b46bd57e7f3285fd496138bff8747ae3a20a7d4c0262f63968f05eb9349e5",
+      "adapted": false
+    },
+    "scripts/pop_title_session.py": {
+      "upstreamCommit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
+      "upstreamPath": "jd-material-pop/scripts/pop_title_session.py",
+      "upstreamSha256": "43ea7828873bb18a02959a4abb5103847cf3d6b93101dfcd9671d2bae791f402",
+      "sha256": "43ea7828873bb18a02959a4abb5103847cf3d6b93101dfcd9671d2bae791f402",
       "adapted": false
     }
   },

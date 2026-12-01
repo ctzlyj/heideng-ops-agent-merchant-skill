@@ -51,7 +51,12 @@ class AuditHandoffTests(unittest.TestCase):
                 sp=directory/'.state/task.json'; data={'jobs':{}};a._bind_state(data,prepared,sp)
                 data['jobs']['11']['uploaded_urls']={'scene1':'https://img10.360buyimg.com/imgzone/jfs/new.jpg'}
                 a._save_state(sp,data)
-                plan=a.prepare_material_binding_plan(Mock(),prepared,directory)
+                client=Mock()
+                client.sku_materials.side_effect=lambda ids,kinds,scope: [
+                    {'skuId':sku,'materials':[m for m in snapshot[sku] if m['materialType'] in kinds]}
+                    for sku in ids]
+                plan=a.prepare_material_binding_plan(client,prepared,directory)
+                client.sku_materials.assert_called_once_with(list(sku_ids),(32,),1)
                 self.assertFalse(plan.preflight_failures)
                 self.assertEqual(len(plan.requests),1)
                 self.assertEqual(plan.requests[0]['skuIds'],['3'])
@@ -73,13 +78,14 @@ class AuditHandoffTests(unittest.TestCase):
             request={'skuIds':['1'],'materialType':33,'body':{'skuMaterials':[{'skuId':1,'materials':[m]}]}}
             a._save_state(out/'shared-bindings/x.json',{'request':request,'status':'unknown'})
             client=Mock();client.seller_info.return_value=identity
-            with patch.object(a,'_query_binding_materials',return_value={'1':[{**m,'status':4}]}):
-                result=pop_repair.read_repair_status(client,out,a)
+            client.sku_materials.return_value=[{'skuId':'1','materials':[{**m,'status':4}]}]
+            result=pop_repair.read_repair_status(client,out,a)
+            client.sku_materials.assert_called_once_with(['1'],(33,),1)
             self.assertEqual(result['rows'][0]['status'],'approved')
             self.assertFalse(result['writesPerformed']);client.bind_sku_materials.assert_not_called()
             a._save_state(out/'shared/ref/white.request.json',{'status':'intent'})
-            with patch.object(a,'_query_binding_materials',return_value={'1':[]}):
-                self.assertEqual(pop_repair.read_repair_status(client,out,a)['status'],'unknown')
+            client.sku_materials.return_value=[{'skuId':'1','materials':[]}]
+            self.assertEqual(pop_repair.read_repair_status(client,out,a)['status'],'unknown')
             self.assertEqual(task_context(state,'9','10')['tasks'][0]['results']['check-repair-status']['phase'],'needs-reconciliation')
 
     def test_old_false_plan_checked_before_fee_or_generation(self):

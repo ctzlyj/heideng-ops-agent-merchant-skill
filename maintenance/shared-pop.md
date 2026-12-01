@@ -2,7 +2,7 @@
 
 | 一线问题 | 修改与补回归的位置 | 商家来源组 |
 | --- | --- | --- |
-| 续登时核验原 Profile 绑定的店铺身份 | jingmai-cli-linker | connection |
+| 续登核验原店身份、复用专用浏览器并补回已核验店铺的桌面入口 | jingmai-cli-linker | connection |
 | 经营诊断的检查覆盖、部分结果和报告复检 | jd-store-diagnosis-skill | diagnosis |
 | 搬家两端的 SKU 配对、源材料、目标链接、短标题 | jingmai-hot-product-mover-skill | shop-copy |
 | 上新前定位经营类目、核验类目下的授权品牌并交接资质缺口 | jingmai-hot-product-mover-skill | listing-eligibility |
@@ -14,7 +14,7 @@
 | 本地图片制作无声候选 | jd-main-video-batch-skill | video |
 | 搬家批次冻结、暂停、恢复、状态和交付 | jingmai-hot-product-mover-skill | shop-copy-batch |
 | 一个类目的热卖 SKU 聚合草稿 | jingmai-hot-product-mover-skill | top-sku |
-| 限定商品的素材缺口、SKU 读数与覆盖 | jd-material-pop-skill | materials |
+| 按商品与素材类型核实缺口、分块保存绑定回执、从同一网页会话续办原短标题表 | jd-material-pop-skill | materials |
 | 图组、已认可样张、上传恢复、按图位回读、运行中调节整批生图并发 | jingmai-batch-image-refresh-skill | refresh |
 
 1. 在业务仓加入可公开的合成回归，先走真实业务入口记录失败，修复后重跑。在修复 PR 写出源提交、回执字段和复现命令。

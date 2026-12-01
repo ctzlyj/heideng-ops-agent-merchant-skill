@@ -41,6 +41,19 @@ def execute(package, prefix=None, merchant=False):
         spec = importlib.util.spec_from_file_location('dispatch_contract', connector/'app/pop_connection.py')
         shared = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(shared)
+        # Both ready entries use the same eligibility decision; desktop ownership
+        # and format are specific to the host-provided filesystem adapter.
+        ready = {'status':'ready','profile':'fixture','venderId':'99','shopId':'88','shopName':'Fixture POP'}
+        seen = []
+        def desktop(profile, identity):
+            seen.append((profile, identity))
+            return {'status':'created'}
+        assert shared.desktop_for_ready(ready,desktop,readonly=True) is ready
+        assert shared.desktop_for_ready(dict(ready,status='awaiting_auth'),desktop)['status']=='awaiting_auth'
+        assert 'desktopShortcut' not in shared.desktop_for_ready(dict(ready,venderId=''),desktop)
+        complete = shared.desktop_for_ready(ready,desktop)
+        assert shared.desktop_for_ready(complete,desktop) is complete
+        assert seen == [('fixture',{'venderId':'99','shopId':'88','shopName':'Fixture POP'})]
         service = (connector/'app/server.py').read_text(encoding='utf-8')
         version = re.search(r'^SERVER_VERSION\s*=\s*"([^"]+)"',service,re.M).group(1)
         received = []

@@ -197,15 +197,57 @@ def exercise_delivery(state, command, env):
     assert checked['status']=='unknown' and not checked['writesPerformed']
     assert [r['status'] for r in checked['rows']]==['approved','pending','unknown']
 
+    # Only original outstanding receipt pairs are rechecked; a failed text endpoint
+    # cannot invalidate an independent image approval or trigger any new writes.
+    resume = state/'resume'
+    original_dir = resume/'批次001'/'.state'
+    original_dir.mkdir(parents=True)
+    sku = '10010'
+    def receipt(kind, status):
+        mat = {'materialType':kind, 'order':1}
+        if kind == 1002:
+            mat['textMaterial'] = {'contents':['synthetic point']}
+        else:
+            mat['imageMaterial'] = {'skuImages':[{'index':1, 'imgUrl':'jfs/new.png'}]}
+        body = {'skuMaterials':[{'skuId':int(sku), 'materials':[mat]}]}
+        req = {'spuId':'1001', 'skuIds':[sku], 'materialType':kind, 'body':body}
+        return {'status':status,'request':req}
+    frozen = {'shopIdentity':identity, 'prepared':{'jobs':[{'spu_id':'1001'},{'spu_id':'1003'}]}}
+    encoded = json.dumps(frozen, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()
+    frozen['planHash'] = hashlib.sha256(encoded).hexdigest()
+    (resume/'自动维护计划.json').write_text(json.dumps(frozen), encoding='utf-8')
+    bindings = {str(k):receipt(k,s) for k,s in [(31,'pending'),(32,'submitted'),(33,'approved'),(1002,'unknown')]}
+    with (original_dir/'task.json').open('w',encoding='utf-8') as output:
+        json.dump({'version':2, 'jobs':{'1001':{'sku_ids':[sku],'material_bindings':bindings}}},output)
+    result = action(['reconcile-receipts','--profile','synthetic-tail','--output-dir',resume], (2,))
+    checked = json.loads((original_dir/'task.json').read_bytes())['jobs']['1001']['material_bindings']
+    assert {k:v['status'] for k,v in checked.items()} == {'31':'approved','32':'pending','33':'approved','1002':'unknown'}
+    assert checked['33'] == bindings['33'] and checked['1002']['request'] == bindings['1002']['request']
+    assert [(v['spuId'],v['materialType']) for v in result['unresolvedBindings']] == [('1001',1002)]
+    assert result['bindingCoverage'] == {'plannedSpuCount':2, 'spusWithBindingRecords':1,
+            'recordedTypesByStatus':{'approved':2, 'pending':1, 'unknown':1},
+            'plannedSpusWithoutBindingRecords':['1003']}
+
 
 def fixture_cli():
     args = sys.argv[1:]
     def arg(name):
         return args[args.index(name)+1]
-    assert args[0] == 'invoke' and arg('--method') == 'GET' and arg('--profile') in ('synthetic','synthetic-repair')
+    assert args[0] == 'invoke' and arg('--method') == 'GET' and arg('--profile') in ('synthetic','synthetic-repair','synthetic-tail')
     params = json.loads(arg('--params'))
     if arg('--url').endswith('sku-materials'):
         assert {int(s) // 10 for s in params['skuIds']} <= {1001, 1003}
+    if arg('--profile') == 'synthetic-tail' and arg('--url').endswith('sku-materials'):
+        assert arg('--url').endswith('sku-materials') and params['skuIds'] == [10010]
+        kinds = params['materialTypes']
+        if kinds == [1002]:
+            print(json.dumps({'success':False, 'message':'synthetic type unavailable'}))
+            return
+        assert kinds == [31,32], ('unexpected/repeated approved type',kinds)
+        print(json.dumps({'success':True, 'data':[{'skuId':10010,'materials':[
+              {'materialType':k,'order':1,'status':4 if k==31 else 3,
+               'imageMaterial':{'skuImages':[{'index':1,'imgUrl':'jfs/new.png'}]}} for k in kinds]}]}))
+        return
     result=SyntheticShop().get(arg('--skill-id'), arg('--url'), params)
     if arg('--profile')=='synthetic-repair' and arg('--url').endswith('sku-materials') and 31 in params['materialTypes']:
         result={'data':[{'skuId':s,'materials':[{'materialType':31,'order':1,
