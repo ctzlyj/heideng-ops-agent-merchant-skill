@@ -55,6 +55,7 @@ class ImageDeliveryReceipts(unittest.TestCase):
                          ('upstream',504,'unknown',False))
         self.assertEqual((unknown.request_id,unknown.upstream_request_id,unknown.recovery_id),
                          ('req-late','original-abc','existing-1'))
+        self.assertEqual(unknown.diagnostics, {'providerCode':'LTS4AI_IMAGE_OUTCOME_UNKNOWN'})
         limited = self.failure('limited',429,{}, {'Retry-After':'4'})
         self.assertEqual((limited.category,limited.disposition,limited.retry_after,limited.safe_retry),
                          ('rate-limited','unknown',4,False))
@@ -90,8 +91,26 @@ class ImageDeliveryReceipts(unittest.TestCase):
                          ('invalid-result','unknown','original-image'))
 
     def test_connection_phase_distinguishes_no_dispatch_from_response_timeout(self):
-        for cause,disposition,safe in [(socket.gaierror('fixture'),'not-submitted',True),
-                                       (TimeoutError('fixture'),'unknown',False)]:
+        for cause,disposition,safe,reason in [(socket.gaierror('fixture'),'not-submitted',True,'dns'),
+                                       (TimeoutError('fixture'),'unknown',False,'timeout'),
+                                       (ConnectionResetError('fixture'),'unknown',False,'connection-reset')]:
             with patch('urllib.request.OpenerDirector.open',side_effect=urllib.error.URLError(cause)), self.assertRaises(ImageDeliveryError) as exc:
                 self.client.edit(prompt='fixture',images=[])
             self.assertEqual((exc.exception.disposition,exc.exception.safe_retry),(disposition,safe))
+            self.assertEqual(exc.exception.diagnostics, {'transportPhase':'before-response-headers','transportReason':reason})
+
+    def test_incomplete_body_after_200_preserves_original_id_and_never_replays(self):
+        self.responses['truncated'] = 200, {'Content-Length':'99', 'X-Request-Id':'original-reply'}, b'short'
+        with self.assertRaises(ImageDeliveryError) as exc:
+            self.client.edit(prompt='truncated',images=[])
+        error = exc.exception
+        self.assertEqual((error.http_status,error.request_id,error.disposition,error.safe_retry),
+                         (200,'original-reply','unknown',False))
+        self.assertEqual(error.diagnostics, {'transportPhase':'reading-response-body','transportReason':'incomplete-response'})
+        self.assertEqual(self.calls, ['truncated'])
+
+    def test_gateway_retry_after_date_survives_without_granting_a_replay(self):
+        from email.utils import formatdate
+        with patch('heideng_merchant.image_concurrency.time.time',return_value=1700000000):
+            limited = self.failure('date',429,{}, {'Retry-After':formatdate(1700090000,usegmt=True)})
+        self.assertEqual((limited.retry_after,limited.disposition,limited.safe_retry),(90000,'unknown',False))

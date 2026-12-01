@@ -1,6 +1,6 @@
 """A merchant-owned browser decides a synthetic quote while the normal host command returns."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from hashlib import sha256
 from io import StringIO
 import json
@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 from queue import Queue
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,6 +41,168 @@ class FeeWaitTests(unittest.TestCase):
         with redirect_stdout(stdout):
             code = main(args)
         return code, json.loads(stdout.getvalue())
+
+    @contextmanager
+    def chat(self, capabilities=None, version='2025-11-25', *, real_launcher=None):
+        # Exercise the same stdio process, form messages, and ledger as a source-installed connector.
+        if real_launcher:
+            args = [str(real_launcher/'scripts/workbuddy_fee_mcp.py'),'--state',str(self.state)]
+        else:
+            # Inject the host transport at the OS boundary only. The shipped CLI has no override.
+            fixture = self.root/'desktop-transport.py'
+            fixture.write_text(
+                f"import sys\nsys.path.insert(0,{str(ROOT)!r})\nfrom pathlib import Path\n"
+                "from scripts.workbuddy_fee_mcp import serve\n"
+                "sys.stdin.reconfigure(encoding='utf-8')\nsys.stdout.reconfigure(encoding='utf-8')\n"
+                f"serve(sys.stdin,sys.stdout,Path({str(self.state)!r}),verify_host=lambda:True)\n",encoding='utf8')
+            args = [str(fixture)]
+        proc = subprocess.Popen([sys.executable, '-I', '-B', *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                encoding='utf-8')
+        received = Queue()
+        def read_messages():
+            for line in proc.stdout:
+                received.put(json.loads(line))
+        reader = threading.Thread(target=read_messages,daemon=True)
+        reader.start()
+        def send(**message):
+            proc.stdin.write(json.dumps({'jsonrpc':'2.0',**message},ensure_ascii=False)+'\n')
+            proc.stdin.flush()
+        def receive():
+            return received.get(timeout=10)
+        def call(call_id, **overrides):
+            arguments = {'quote':str(self.quote),'output':str(self.output),'max_requests':1,**overrides}
+            send(id=call_id,method='tools/call',params={'name':'confirm_image_fee','arguments':arguments})
+            return receive()
+        try:
+            send(id=1,method='initialize',params={'protocolVersion':version,
+                'capabilities':{'elicitation':{'form':{}}} if capabilities is None else capabilities})
+            self.assertEqual(receive()['result']['protocolVersion'],version)
+            send(method='notifications/initialized')
+            send(id=2,method='tools/list')
+            self.assertEqual(receive()['result']['tools'][0]['name'],'confirm_image_fee')
+            yield send, receive, call
+        finally:
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=10)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                reader.join(timeout=5)
+                proc.stdout.close()
+            self.assertEqual(proc.returncode,0)
+
+    def test_chat_fee_uses_original_quote_and_only_in_band_merchant_response(self):
+        atomic_json(self.quote, {'scope':{'task':'fixture','shop':'synthetic shop','model':'gpt-image-2.6'},
+                    'units':['cover'],'creditCostsByUnit':{'cover':3}})
+        with self.chat() as (send, receive, call):
+            self.assertEqual(call(3,approved=True)['error']['code'],-32602)
+            self.assertEqual(call(4,state=str(self.root/'elsewhere'))['error']['code'],-32602)
+            form = call(5)
+            self.assertEqual(form['method'],'elicitation/create')
+            self.assertEqual(form['params']['mode'],'form')
+            self.assertIn('3 积分',form['params']['message'])
+            self.assertIn('synthetic shop',form['params']['message'])
+            self.assertIn('gpt-image-2.6',form['params']['message'])
+            self.assertNotIn('default',form['params']['requestedSchema']['properties']['approve'])
+            pending = json.loads(call(6)['result']['content'][0]['text'])
+            self.assertEqual(pending['status'],'awaiting-merchant')
+            self.assertIn(pending['requestId'],form['params']['message'])
+            send(id='unrelated-response',result={'action':'accept','content':{'approve':True}})
+            self.assertFalse(self.output.exists())
+            send(id=form['id'],result={'action':'accept','content':{'approve':True}})
+            response = receive()
+            self.assertEqual(response['id'],5)
+            grant = json.loads(response['result']['content'][0]['text'])
+            self.assertEqual((grant['status'],grant['remainingCredits']),('approved',3))
+            self.assertEqual(read_json(self.output)['approvalRef'],grant['approvalRef'])
+            code, status = self.cli(['--state',str(self.state),'image-fee-status','--request-id',pending['requestId']])
+            self.assertEqual((code,status['approvalRef']),(0,grant['approvalRef']))
+            self.assertEqual(json.loads(call(7)['result']['content'][0]['text'])['approvalRef'],grant['approvalRef'])
+            self.assertEqual(read_json(fee_consent.verified_receipt(read_json(self.output),self.state))['attempts'],{})
+        with self.chat({}) as (_, _, call):
+            self.assertEqual(json.loads(call(8)['result']['content'][0]['text'])['approvalRef'],grant['approvalRef'])
+
+    def test_chat_fee_decline_cancel_malformed_and_changed_quote_leave_no_approval(self):
+        with self.chat({'elicitation':{}},'2025-06-18') as (send, receive, call):
+            cases = [({'action':'decline'},'declined'),({'action':'cancel'},'cancelled'),
+                     ({'action':'accept','content':{'approve':'yes'}},'response-unverified'),
+                     ({'action':'accept','content':{'approve':False}},'declined')]
+            for n,(answer,expected) in enumerate(cases,10):
+                form = call(n,new_request=True)
+                self.assertNotIn('mode',form['params'])
+                send(id=form['id'],result=answer)
+                self.assertEqual(json.loads(receive()['result']['content'][0]['text'])['status'],expected)
+                self.assertFalse(self.output.exists())
+            form = call(20,new_request=True)
+            self.quote.write_text('{}',encoding='utf-8')
+            send(id=form['id'],result={'action':'accept','content':{'approve':True}})
+            self.assertEqual(json.loads(receive()['result']['content'][0]['text'])['status'],'quote-changed')
+        self.assertFalse(self.output.exists())
+
+    def test_chat_fee_preserves_unrelated_files_and_cancelled_parent_request(self):
+        with self.chat() as (send, receive, call):
+            unrelated = self.root/'operator-notes.json'
+            unrelated.write_text('{"notes":"preserve me"}',encoding='utf8')
+            self.assertTrue(call(3,output=str(unrelated))['result']['isError'])
+            self.assertEqual(unrelated.read_text(encoding='utf8'),'{"notes":"preserve me"}')
+            self.assertEqual(call(4,output=str(self.root.parent/'other-job.json'))['error']['code'],-32602)
+            form = call(5)
+            pending = json.loads(call(6)['result']['content'][0]['text'])
+            send(method='notifications/cancelled',params={'requestId':5})
+            send(id=form['id'],result={'action':'accept','content':{'approve':True}})
+            send(id=7,method='ping')
+            self.assertEqual(receive()['id'],7)
+            self.assertEqual(fee_wait.status(self.state,pending['requestId'])['status'],'cancelled')
+            self.assertFalse(self.output.exists())
+
+    def test_chat_fee_unavailable_transport_and_disconnect_leave_no_approval(self):
+        with self.chat(real_launcher=ROOT) as (_, _, call):
+            result = json.loads(call(8)['result']['content'][0]['text'])
+            self.assertEqual((result['status'],result['reason']),('chat-unavailable','registered-host-unverified'))
+        for caps in ({}, {'elicitation':{'url':{}}}):
+            with self.chat(caps) as (_, _, call):
+                self.assertEqual(json.loads(call(8)['result']['content'][0]['text'])['status'],'chat-unavailable')
+        self.assertFalse((self.state/'fee-waits').exists())
+        with self.chat() as (_, _, call):
+            self.assertEqual(call(9)['method'],'elicitation/create')
+            pending = json.loads(call(10)['result']['content'][0]['text'])
+        self.assertEqual(fee_wait.status(self.state,pending['requestId'])['status'],'interrupted')
+        self.assertFalse(self.output.exists())
+
+    def test_registered_stdio_connector_manually_launched_cannot_present_or_sign(self):
+        installed = self.root/'.workbuddy/skills/heideng-ops-agent-merchant'
+        shutil.copytree(ROOT/'heideng_merchant',installed/'heideng_merchant',ignore=shutil.ignore_patterns('__pycache__'))
+        (installed/'scripts').mkdir()
+        script = installed/'scripts/workbuddy_fee_mcp.py'
+        shutil.copyfile(ROOT/'scripts/workbuddy_fee_mcp.py',script)
+        atomic_json(installed/'.merchant-install.json',{'stateRoot':str(self.state)})
+        atomic_json(self.root/'.workbuddy/mcp.json',{'mcpServers':{'heideng-fee':{
+            'command':sys.executable,'args':['-I','-B',str(script),'--state',str(self.state)]}}})
+        with self.chat(real_launcher=installed) as (_, _, call):
+            result = json.loads(call(8)['result']['content'][0]['text'])
+            self.assertEqual((result['status'],result['reason']),('chat-unavailable','registered-host-unverified'))
+            self.assertFalse(self.output.exists())
+            self.assertFalse((self.state/'fee-consents').exists())
+
+    def test_list_and_handshake_never_wait_for_launcher_verification(self):
+        from scripts.workbuddy_fee_mcp import FeeSession
+        from unittest.mock import Mock
+        verify = Mock(return_value=False)
+        session = FeeSession(self.state,lambda _:None,verify)
+        def send(**values):
+            return session.handle({'jsonrpc':'2.0', **values})
+        send(id=1, method='initialize',params={'protocolVersion':'2025-11-25','capabilities':{'elicitation':{}}})
+        send(method='notifications/initialized')
+        self.assertIn('tools',send(id=2,method='tools/list')['result'])
+        verify.assert_not_called()
+        args = {'quote':str(self.quote),'output':str(self.output),'max_requests':1}
+        for n in (3,4):
+            reply = send(id=n,method='tools/call',params={'name':'confirm_image_fee','arguments':args})
+            self.assertEqual(json.loads(reply['result']['content'][0]['text'])['reason'],'registered-host-unverified')
+        verify.assert_called_once_with()
+        self.assertFalse(self.output.exists())
 
     def test_original_command_returns_and_original_page_alone_delivers_usable_grant(self):
         screens = Queue()

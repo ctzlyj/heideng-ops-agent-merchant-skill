@@ -7,11 +7,11 @@ import json
 import math
 import os
 import signal
+from statistics import median
 import sys
 import threading
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,6 +22,7 @@ import no_window  # noqa: F401
 import _common as common
 
 from heideng_merchant.mature_image import MerchantImageClient
+from heideng_merchant.image_concurrency import LiveBatch, hard_limit_from, live_progress, set_concurrency, worker_limit
 from heideng_merchant.image_models import MODELS, model_for
 from heideng_merchant.creative_images import CreativeOrder, host_prompt
 from heideng_merchant.image_budget import ExistingImageIntent
@@ -39,12 +40,11 @@ def source_path(task, sources: Path) -> Path:
 
 
 class PinnedClient:
-    def __init__(self, model, api_key, concurrency):
+    def __init__(self, model, api_key):
         if model not in MODELS:
             raise ValueError('merchant-image-model-not-configured')
         self.model = model
         self.client = MerchantImageClient(api_key, model=model)
-        self.slots = threading.BoundedSemaphore(concurrency)
 
     def edit_image(self, *, prompt, images, size):
         return self.client.edit(prompt=prompt, images=images, size=size)
@@ -85,10 +85,35 @@ def generation_status(run, keys=None, *, check_outputs=False):
     if keys is None:
         keys = (common.load_json(run/'plan-batch.json') or {}).get('tasks', {})
     counts, recorded, outputs, examples = {}, {}, {}, []
+    categories, transports, http_statuses, model_stats = {}, {}, {}, {}
+    starts, finishes, successes, rate_limits = [], [], [], []
+    awaiting = 0
     for key in keys:
         row = ledger.get(key) or {}
         state = row.get('status', 'not-started')
         recorded[state] = recorded.get(state, 0) + 1
+        for attempt in row.get('attemptHistory') or [row]:
+            if isinstance(attempt.get('startedAt'), (int, float)):
+                starts.append(attempt['startedAt'])
+            if isinstance(attempt.get('finishedAt'), (int, float)):
+                finishes.append(attempt['finishedAt'])
+            if attempt.get('category') == 'rate-limited':
+                rate_limits.append({'key':key, **{field:attempt[field] for field in
+                    ('model','httpStatus','finishedAt','retryAfter','retryNotBefore','disposition','safeRetry','requestId')
+                    if attempt.get(field) is not None}})
+        if state == 'succeeded' and row.get('finishedAt') is not None:
+            successes.append((row['finishedAt'], key))
+        if state == 'unknown' and row.get('startedAt') is not None and row.get('finishedAt') is None:
+            awaiting += 1
+        for counts_by_field, field in ((categories,'category'), (transports,'transportReason'), (http_statuses,'httpStatus')):
+            value = row.get(field)
+            if value is not None:
+                counts_by_field[value] = counts_by_field.get(value, 0) + 1
+        if row.get('model'):
+            stats = model_stats.setdefault(row['model'], {'outcomes':{}, 'successDurations':[]})
+            stats['outcomes'][state] = stats['outcomes'].get(state, 0) + 1
+            if state == 'succeeded' and isinstance(row.get('elapsed'), (float,int)):
+                stats['successDurations'].append(row['elapsed'])
         local = None
         if check_outputs and state == 'succeeded':
             local = local_output(run, key, row)
@@ -99,11 +124,34 @@ def generation_status(run, keys=None, *, check_outputs=False):
         if state not in ('not-started','succeeded') and len(examples) < 12:
             examples.append({'key':key, 'status':state, **({'recordedStatus':row['status'],'localOutput':local} if local else {}),
                              **{k:row[k] for k in
-                ('category','disposition','httpStatus','requestId','upstreamRequestId','recoveryId','reservationId','attempts')
+                ('category','disposition','httpStatus','providerCode','transportPhase','transportReason',
+                 'requestId','upstreamRequestId','recoveryId','reservationId','attempts','elapsed')
                 if row.get(k) is not None}})
+    job = common.load_json(run/'job.json') or {}
+    quote = common.load_json(run/'image-quote.json') or {}
+    selected = quote.get('selectedUnits')
+    quoted_count = len(set(selected).intersection(keys)) if isinstance(selected, list) else None
+    first_at = min(starts, default=None)
+    first_image = None
+    if successes and first_at is not None:
+        completed, key = min(successes)
+        first_image = {'key':key, 'at':completed, 'secondsFromFirstDispatch':round(completed - first_at, 2)}
+    for stats in model_stats.values():
+        durations = stats.pop('successDurations')
+        stats['timedSuccessCount'] = len(durations)
+        stats['medianSuccessfulSeconds'] = round(median(durations), 2) if durations else None
     return {'scopeCount':len(keys), 'counts':counts, 'pause':common.load_json(stop_path(run)),
             'recordedCounts':recorded, 'localOutputs':outputs, 'receiptExamples':examples,
-            'receiptFile':str(run/'internal-generation.json')}
+            'receiptFile':str(run/'internal-generation.json'),
+            'outcomesByCategory':categories, 'httpStatuses':http_statuses, 'transportReasons':transports,
+            'awaitingFinalReceipt':awaiting, 'firstDispatchAt':first_at,
+            'lastCompletionAt':max(finishes, default=None), 'firstSuccess':first_image,
+            'configuredConcurrency':worker_limit(job, default_request_limit=8),
+            'configuredHardLimit':hard_limit_from(job), 'lastQuoteSelectedInScope':quoted_count,
+            'liveConcurrency':live_progress(run, lock=FileLock),
+            'rateLimitAttemptCount':len(rate_limits),
+            'recentRateLimits':sorted(rate_limits, key=lambda row: row.get('finishedAt',0), reverse=True)[:8],
+            'byModel':model_stats}
 
 
 def check_pause(run, resume_id, release=False):
@@ -126,6 +174,7 @@ def delivery_error(error):
         result = {'category':error.category, 'disposition':error.disposition, 'httpStatus':error.http_status,
                 'requestId':error.request_id, 'upstreamRequestId':error.upstream_request_id, 'recoveryId':error.recovery_id,
                 'retryAfter':error.retry_after, 'safeRetry':error.safe_retry}
+        result.update(error.diagnostics)
         if type(error.retry_after) in (int,float) and math.isfinite(error.retry_after) and error.retry_after > 0:
             result['retryNotBefore'] = time.time() + error.retry_after
         return result
@@ -170,59 +219,60 @@ def work(key, item, client, paths, retry_of=None):
                                          'category':'source-unverified','disposition':'not-submitted'})
             return
 
-        # Acquire the actual model lane before reserving. Jobs waiting for a lane remain unsubmitted.
-        with client.slots:
-            with LOCK, FileLock(stop_path(paths['run']).with_suffix('.lock')):
-                if paths['budget_blocked'].is_set() or (common.load_json(stop_path(paths['run'])) or {}).get('active'):
-                    return
-                try:
-                    reservation = paths['order'].reserve(key, retry_of=retry_of)
-                except ExistingImageIntent:
-                    if not retry_of:
-                        save_record(paths, key, {**design,'status':'unknown','category':'existing-reservation',
-                                                 'safeRetry':False})
-                    return
-                except ValueError:
-                    # A declined budget check made no provider call. Keep any prior attempt intact.
-                    paths['budget_blocked'].set()
-                    return
-                previous = paths['ledger'].get(key) or {}
-                history = previous.get('attemptHistory', [])
-                intent = {'status':'unknown','model':client.model,'reservationId':reservation['reservationId'],
-                          'approvalRef':paths['order'].approval['approvalRef']}
-                record = {**design, **intent, 'attempts':len(history)+1, 'attemptHistory':[*history,intent]}
-                save_record(paths, key, record)
-            started = time.monotonic()
-            try:
-                data = client.edit_image(prompt=item['prompt'], images=[ref], size=design['size'])
-                ack = client.last_receipt() or {}
-            except Exception as error:
-                details = delivery_error(error)
-                details['status'] = ('rejected' if details['category'] == 'content-rejected'
-                                     and details['disposition'] == 'rejected' else details['disposition'])
-                # Only a content refusal may be treated as an intentional retain in later publishing stages.
-                if details['status'] == 'rejected' and details['category'] != 'content-rejected':
-                    details['status'] = 'provider-refused'
-                if details['category'] in ('authentication','quota'):
-                    pause(paths['run'], details['category'])
-                if details['disposition'] == 'not-submitted' and details['safeRetry']:
-                    from heideng_merchant.fee_consent import record_nonacceptance
-                    record_nonacceptance(paths['order'].approval, paths['run'], reservation['reservationId'], key)
-                finish_attempt(paths, key, record, details)
+        with LOCK, FileLock(stop_path(paths['run']).with_suffix('.lock')):
+            if paths['budget_blocked'].is_set() or (common.load_json(stop_path(paths['run'])) or {}).get('active'):
                 return
+            try:
+                reservation = paths['order'].reserve(key, retry_of=retry_of)
+            except ExistingImageIntent:
+                if not retry_of:
+                    save_record(paths, key, {**design,'status':'unknown','category':'existing-reservation',
+                                             'safeRetry':False})
+                return
+            except ValueError:
+                # A declined budget check made no provider call. Keep any prior attempt intact.
+                paths['budget_blocked'].set()
+                return
+            previous = paths['ledger'].get(key) or {}
+            history = previous.get('attemptHistory', [])
+            intent = {'status':'unknown','model':client.model,'reservationId':reservation['reservationId'],
+                      'approvalRef':paths['order'].approval['approvalRef'], 'startedAt':time.time()}
+            record = {**design, **intent, 'attempts':len(history)+1, 'attemptHistory':[*history,intent]}
+            save_record(paths, key, record)
+        started = time.monotonic()
+        try:
+            data = client.edit_image(prompt=item['prompt'], images=[ref], size=design['size'])
+            ack = client.last_receipt() or {}
+        except Exception as error:
+            details = delivery_error(error)
+            details.update(elapsed=round(time.monotonic()-started, 2), finishedAt=time.time())
+            details['status'] = ('rejected' if details['category'] == 'content-rejected'
+                                 and details['disposition'] == 'rejected' else details['disposition'])
+            # Only a content refusal may be treated as an intentional retain in later publishing stages.
+            if details['status'] == 'rejected' and details['category'] != 'content-rejected':
+                details['status'] = 'provider-refused'
+            if details['category'] in ('authentication','quota'):
+                pause(paths['run'], details['category'])
+            if details['disposition'] == 'not-submitted' and details['safeRetry']:
+                from heideng_merchant.fee_consent import record_nonacceptance
+                record_nonacceptance(paths['order'].approval, paths['run'], reservation['reservationId'], key)
+            finish_attempt(paths, key, record, details)
+            return
         out = paths['generated']/(key+'.png')
         staged = out.with_suffix('.'+uuid4().hex+'.tmp')
         try:
             with Image.open(io.BytesIO(data)) as generated:
                 generated.save(staged, format='PNG')
             os.replace(staged, out)
-            details = dict(status='succeeded', elapsed=round(time.monotonic()-started, 1),
-                           bytes=out.stat().st_size, outputSha256=file_sha(out), **ack)
+            details = dict(status='succeeded', bytes=out.stat().st_size, outputSha256=file_sha(out), **ack)
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
             details = {**ack,'status':'unknown','category':'invalid-result','disposition':'unknown','safeRetry':False}
         finally:
             staged.unlink(missing_ok=True)
+        details.update(elapsed=round(time.monotonic()-started, 2), finishedAt=time.time())
         finish_attempt(paths, key, record, details)
+        if details['status'] == 'succeeded':
+            return key
 
 
 def can_retry(row):
@@ -241,13 +291,32 @@ def main(argv):
     parser.add_argument("--fee-approval-file", type=Path)
     parser.add_argument("--quote-only", action="store_true")
     parser.add_argument("--unit", action="append", default=[], help="只继续原报价里指定的图位，可重复")
+    parser.add_argument("--generation-id", help="将调速指令限定到 --progress 返回的这次运行")
+    parser.add_argument("--concurrency", type=int, help="只设本次启动或恢复的并发目标，后续可调")
+    parser.add_argument("--max-concurrency", type=int, help="在启动、恢复或调速时收紧原任务已核实的硬上限")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--status", action="store_true", help="只读查看原批生成回执与剩余项")
+    action.add_argument("--progress", action="store_true", help="只读汇总原任务进度、首张和错误类型，跳过成图文件哈希检查")
+    action.add_argument("--set-concurrency", type=int, help="在原任务不重启的情况下更新后续并发目标")
     action.add_argument("--stop", action="store_true", help="暂停本批后续生图，保留已经派发的请求")
     action.add_argument("--resume-stop-id", help="明确恢复原批时指明原暂停回执编号")
     args = parser.parse_intermixed_args(argv[1:])
     run = args.run_dir.resolve()
-    if args.status or args.stop:
+    if args.set_concurrency is not None:
+        if args.unit or args.product_ids or args.fee_approval_file or args.quote_only or args.image_prompts_file or args.design_brief_file or args.concurrency is not None:
+            parser.error('--set-concurrency applies to the running batch and only changes scheduling')
+        common.load_job(run)
+        print(json.dumps(set_concurrency(run, args.set_concurrency, lock=FileLock,
+                         generation_id=args.generation_id, hard_limit=args.max_concurrency), ensure_ascii=False))
+        return
+    if args.generation_id is not None:
+        parser.error('--generation-id requires --set-concurrency')
+    if args.concurrency is not None or args.max_concurrency is not None:
+        if args.progress or args.status or args.stop or args.quote_only:
+            parser.error('use worker settings when starting or resuming generation')
+        if any(value is not None and value < 1 for value in (args.concurrency,args.max_concurrency)):
+            parser.error('concurrency must be a positive integer')
+    if args.progress or args.status or args.stop:
         common.load_job(run)
         if (args.unit or args.product_ids) and args.stop:
             parser.error('--stop pauses the original batch; omit --unit and product IDs')
@@ -420,41 +489,63 @@ def generate(run, args):
         raise SystemExit('merchant LTS4AI Key required; use the masked merchant Key launcher after task/cost approval')
     models = order.models
     paths.update(ledger=ledger, ledger_path=ledger_path, run=run, budget_blocked=threading.Event())
-    workers = max(1, min(int(job.get('concurrency') or 8), int(job.get('concurrentImageRequests') or 8)))
-    per_client = max(1, (workers + len(models) - 1) // len(models))
-    clients = {model: PinnedClient(model, api_key, per_client) for model in models}
-    check_pause(run, args.resume_stop_id, release=True)
+    workers = args.concurrency if args.concurrency is not None else worker_limit(job, default_request_limit=8)
+    clients = {model: PinnedClient(model, api_key) for model in models}
+    lanes = {key:clients[model_for(i, models)] for i,key in enumerate(tasks)}
     print("tasks: %d pending: %d" % (len(tasks), len(pending)), flush=True)
-    print("workers: %d, image requests in flight per client: %d" % (workers, per_client), flush=True)
-    lanes = {key:clients[model_for(i,models)] for i,key in enumerate(tasks)}
-    pool = ThreadPoolExecutor(max_workers=workers)
+
+    def stopped():
+        return paths['budget_blocked'].is_set() or bool((common.load_json(stop_path(run)) or {}).get('active'))
+
+    def dispatch(key, client, retry_of=None):
+        previous = ledger.get(key)
+        ready = work(key, tasks[key], client, paths, retry_of=retry_of)
+        row = ledger.get(key)
+        if not row or row is previous:
+            return ready, {}
+        receipt = {name:row[name] for name in ('status','category','httpStatus','disposition','elapsed','retryAfter')
+                   if row.get(name) is not None}
+        receipt['attempts'] = row.get('attempts',0)
+        return ready, receipt
+
+    def send(key):
+        return dispatch(key, lanes[key])
+
+    def retry(key):
+        previous = ledger[key]
+        delay = max(0, (previous.get('retryNotBefore') or 0) - time.time())
+        if delay > 30:
+            return None, {}
+        if delay > 0:
+            time.sleep(delay)
+        return dispatch(key, clients[previous['model']], retry_of=previous['reservationId'])
+
     signals = threading.current_thread() is threading.main_thread()
     if signals:
         old_handler = signal.signal(signal.SIGTERM, interrupted)
     try:
-        first = [pool.submit(work,key,tasks[key],lanes[key],paths) for key in pending if key in fresh]
-        for finished, future in enumerate(as_completed(first),1):
-            future.result()
-            if finished % 20 == 0 or finished == len(first):
-                print(f"first pass {finished}/{len(first)}", flush=True)
-        # Give independent units their initial dispatch before considering any spare-budget retry.
-        candidates = [key for key in pending if can_retry(ledger.get(key) or {})]
-        remaining = order.remaining_attempts() if candidates else 0
-        for key in candidates[:remaining]:
-            record = ledger[key]
-            if (common.load_json(stop_path(run)) or {}).get('active') or paths['budget_blocked'].is_set():
-                break
-            delay = max(0, (record.get('retryNotBefore') or 0) - time.time())
-            if delay > 30:
-                continue
-            if delay > 0:
-                time.sleep(delay)
-            work(key, tasks[key], clients[record['model']], paths, retry_of=record['reservationId'])
+        with LiveBatch(run, initial=workers, total=len(pending), lock=FileLock, hard_limit=hard_limit_from(job),
+                       tighten_to=args.max_concurrency) as batch:
+            check_pause(run, args.resume_stop_id, release=True)
+            first = [key for key in pending if key in fresh]
+            first_success = None
+            for finished, (_unit, (ready, _row)) in enumerate(batch.map(first, send, receipt=lambda _,r:r[1], stop=stopped),1):
+                if first_success is None and ready is not None:
+                    first_success = ready
+                    print(json.dumps({'event':'first-image-ready', 'key':ready,
+                                      'file':str(paths['generated']/(ready+'.png'))}), flush=True)
+                if finished == 1 or finished % 20 == 0 or finished == len(first):
+                    print(f"first pass {finished}/{len(first)}", flush=True)
+            # Only spare approved attempts with proof of nonacceptance are eligible to run again.
+            candidates = [key for key in pending if can_retry(ledger.get(key) or {})
+                          and (ledger[key].get('retryNotBefore') or 0) - time.time() <= 30]
+            remaining = order.remaining_attempts() if candidates else 0
+            for _unit, _result in batch.map(candidates[:remaining], retry, receipt=lambda _,r:r[1], stop=stopped):
+                pass
     except KeyboardInterrupt:
         pause(run, 'operator-interrupt')
         raise
     finally:
-        pool.shutdown(wait=True, cancel_futures=True)
         if signals:
             signal.signal(signal.SIGTERM, old_handler)
     if paths['budget_blocked'].is_set():

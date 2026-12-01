@@ -17,6 +17,41 @@ from scripts.audit_release import audit_payload
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class WorkBuddyFeeRegistrationTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.target = self.home/'.workbuddy/skills'/SKILL_NAME
+        self.script = self.target/'scripts/workbuddy_fee_mcp.py'
+        self.script.parent.mkdir(parents=True)
+        self.script.touch()
+        self.config = self.home/'.workbuddy/mcp.json'
+
+    def configure(self):
+        from heideng_merchant.workbuddy_fee_connector import configure
+        return configure(self.home, self.target, self.home/'state')
+
+    def test_registration_preserves_user_config_and_invalid_documents(self):
+        for document in ('{invalid', '[]', '{"mcpServers": null}',
+                         '{"mcpServers":{"heideng-fee":{"command":"existing"}}}'):
+            self.config.write_text(document, encoding='utf-8')
+            self.assertIn('review', self.configure()['status'])
+            self.assertEqual(self.config.read_text(encoding='utf-8'), document)
+
+    def test_reinstall_and_rollback(self):
+        self.assertEqual(self.configure()['status'], 'registered')
+        before = self.config.read_bytes()
+        self.assertEqual(self.configure()['status'], 'registered')
+        self.assertEqual(self.config.read_bytes(), before)
+        document = json.loads(before)
+        document['mcpServers']['heideng-fee']['disabled'] = True
+        self.config.write_text(json.dumps(document), encoding='utf-8')
+        self.assertEqual(self.configure()['status'], 'disabled-by-host')
+        self.config.write_bytes(before)
+        self.script.unlink()
+        self.assertEqual(self.configure()['status'], 'removed-on-rollback')
+        self.assertNotIn('heideng-fee', json.loads(self.config.read_bytes())['mcpServers'])
+
+
 @contextmanager
 def mac_placeholder(path):
     """Inject Darwin metadata only; catch any premature read on any CI host."""

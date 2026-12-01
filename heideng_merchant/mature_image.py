@@ -22,7 +22,7 @@ class ImageDeliveryError(SafetyError):
     }
 
     def __init__(self, category, disposition='unknown', *, http_status=None, request_id=None,
-                 upstream_request_id=None, recovery_id=None, retry_after=None, safe_retry=False):
+                 upstream_request_id=None, recovery_id=None, retry_after=None, safe_retry=False, diagnostics=None):
         self.category = category
         self.disposition = disposition
         self.http_status = http_status
@@ -31,6 +31,7 @@ class ImageDeliveryError(SafetyError):
         self.recovery_id = recovery_id
         self.retry_after = retry_after
         self.safe_retry = bool(safe_retry and disposition == 'not-submitted')
+        self.diagnostics = dict(diagnostics or {})
         message = self.labels.get(category,self.labels['unknown'])
         if http_status is not None:
             message += f' (HTTP {http_status})'
@@ -83,7 +84,8 @@ class MerchantImageClient:
                 info = error.receipt
                 raise ImageDeliveryError(error.category,error.disposition,http_status=info.get('httpStatus'),
                     request_id=info.get('requestId'),upstream_request_id=info.get('upstreamRequestId'),
-                    recovery_id=info.get('recoveryId'),retry_after=error.retry_after,safe_retry=error.safe_retry) from None
+                    recovery_id=info.get('recoveryId'),retry_after=error.retry_after,safe_retry=error.safe_retry,
+                    diagnostics={k:info[k] for k in ('providerCode','transportPhase','transportReason') if k in info}) from None
             except (lts4ai_client.SkillError, OSError, ValueError):
                 info = self.last_receipt()
                 raise ImageDeliveryError('invalid-result',http_status=info.get('httpStatus'),

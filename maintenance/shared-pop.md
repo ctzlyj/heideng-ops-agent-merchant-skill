@@ -15,7 +15,7 @@
 | 搬家批次冻结、暂停、恢复、状态和交付 | jingmai-hot-product-mover-skill | shop-copy-batch |
 | 一个类目的热卖 SKU 聚合草稿 | jingmai-hot-product-mover-skill | top-sku |
 | 限定商品的素材缺口、SKU 读数与覆盖 | jd-material-pop-skill | materials |
-| 图组、已认可样张、上传恢复、按图位回读 | jingmai-batch-image-refresh-skill | refresh |
+| 图组、已认可样张、上传恢复、按图位回读、运行中调节整批生图并发 | jingmai-batch-image-refresh-skill | refresh |
 
 1. 在业务仓加入可公开的合成回归，先走真实业务入口记录失败，修复后重跑。在修复 PR 写出源提交、回执字段和复现命令。
 2. 采销入口登记验证过的业务仓提交。商家在本仓执行下列命令，从本地业务仓的 Git 对象复制来源组内的文件和共用测试。一组以外的来源继续使用原提交。

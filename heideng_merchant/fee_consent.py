@@ -109,7 +109,8 @@ def _ask_merchant(message):
 
 
 def confirm_fee(quote, state, output, *, max_requests, billing='requests', price=None, selected_units=None,
-                quote_path=None, quote_digest=None, mode='native', new_request=False, wait_seconds=300):
+                quote_path=None, quote_digest=None, mode='native', new_request=False, wait_seconds=300,
+                present_chat=None):
     from .image_budget import validate_terms
     from .image_models import TIER_CREDITS
     from . import fee_wait
@@ -177,6 +178,9 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
     products = scope.get('products') or scope.get('sourceProduct')
     if products:
         lines.insert(1, '商品：' + str(products)[:240])
+    models = scope.get('models') or scope.get('model')
+    if models:
+        lines.append('模型：' + ('、'.join(map(str,models)) if isinstance(models,list) else str(models)))
     if deferred:
         lines.append(f'其余 {len(deferred)} 张暂缓。若交付需整套图片，须补齐或复用后才能发布。')
     if scope.get('possibleDuplicateCharge'):
@@ -236,9 +240,16 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
                          "这是新增的费用额度，原预占及未明请求仍保留。")
         wait, proof = fee_wait.begin_locked(state, index, approval, lines, quote_path, quote_digest, output,
                                            mode=mode, new_request=new_request, seconds=wait_seconds,
-                                           prior_approval=previous)
+                                           prior_approval=previous,can_present=mode != 'chat' or callable(present_chat))
+    if wait is None:
+        return {'status':'chat-unavailable','businessExecuted':False,
+                'nextAction':'当前连接未提供会话费用表单。对同一报价调用 confirm-image-fee 使用本机确认页。'}
     if not proof or mode == 'page':
         return fee_wait.status(state, wait)
+    if mode == 'chat':
+        receipt = fee_wait.status(state, wait)
+        present_chat(wait, proof, '\n\n'.join(lines), receipt['expiresAt'])
+        return receipt
     try:
         accepted = _ask_merchant('\n\n'.join(lines))
     except (OSError, RuntimeError, ValueError):

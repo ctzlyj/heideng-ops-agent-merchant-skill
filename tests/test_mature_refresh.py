@@ -37,7 +37,7 @@ class MatureRefreshTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    sources=Path(d);(sources/'fixture.img').write_bytes(b'not-opened-by-fixture')
    with patch.object(MerchantImageClient,'edit',side_effect=SafetyError('unknown-image-response')) as edit:
-    client=gen.PinnedClient('gpt-image-2.5','offline-fixture-not-a-secret',1)
+    client=gen.PinnedClient('gpt-image-2.5','offline-fixture-not-a-secret')
     with self.assertRaises(SafetyError):
      client.edit_image(prompt='fixture',images=[sources/'fixture.img'],size='1024x1024')
   self.assertEqual(edit.call_count,1)
