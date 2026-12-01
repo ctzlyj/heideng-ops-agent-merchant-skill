@@ -88,10 +88,14 @@ class FieldMaterialTests(unittest.TestCase):
         client=Mock();client.bind_sku_materials.return_value={'success':True}
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);state={'jobs':{'11':{'uploaded_urls':{'white':url}}}};a._bind_state(state,prepared,root/'.state/task.json')
-            with patch.object(a,'_query_binding_materials',return_value={'1':[]}):plan=a.prepare_material_binding_plan(client,prepared,root)
-            actual={'1':[{**a._binding_material(31,1,url,'1'),'status':3}]}
-            with patch.object(a,'_query_binding_materials',return_value=actual),redirect_stdout(io.StringIO()) as out:
+            client.sku_materials.return_value=[{'skuId':'1','materials':[]}]
+            plan=a.prepare_material_binding_plan(client,prepared,root)
+            client.sku_materials.assert_called_once_with(['1'],(31,),1)
+            client.sku_materials.reset_mock()
+            client.sku_materials.return_value=[{'skuId':'1','materials':[{**a._binding_material(31,1,url,'1'),'status':3}]}]
+            with redirect_stdout(io.StringIO()) as out:
                 result=a.execute_material_binding_plan(client,plan)
+            client.sku_materials.assert_called_once_with(['1'],(31,),1)
         events=[json.loads(line) for line in out.getvalue().splitlines()]
         self.assertEqual([e['event'] for e in events],['binding-submitted','binding-readback'])
         self.assertEqual(events[0]['skuCount'],1);self.assertEqual(result.pending_spus,1)

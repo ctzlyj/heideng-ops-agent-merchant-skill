@@ -86,13 +86,20 @@ class MaterialPageIdentityTests(unittest.TestCase):
         profile = str(self.home/'profile')
         options = {'receipt_path':receipt,'expected_shop_name':self.shop['shopName'],
                    'expected_shop_id':self.shop['shopId'],'wait_ms':0}
-        args = (Mock(),profile,self.home/'titles.xlsx',b'synthetic',receipt,{}, {'rowCount':1,'sha256':'0'*64},
-                0,False,self.shop['shopName'],self.shop['shopId'],0)
-        for action in (lambda:self.b._visit_title_batch(*args),lambda:self.b.submit_batch_cutout(profile,**options),
-                       lambda:self.b.submit_jingmai_repair_batch(profile,{'11':['22']},'white-main',**options)):
+        workbook = self.home/'titles.xlsx'
+        agent = fixtures.MatureMaterialsTests.agent(self)
+        workbook.write_bytes(agent._short_title_workbook_bytes([('22','家用实用陶瓷花瓶')]))
+        from pop_title_session import BrowserWait
+        for action, kind in ((lambda:self.b.import_short_titles(profile,str(workbook),**options),BrowserWait),
+                             (lambda:self.b.submit_batch_cutout(profile,**options),RuntimeError),
+                             (lambda:self.b.submit_jingmai_repair_batch(profile,{'11':['22']},'white-main',**options),RuntimeError)):
             self.events.clear()
-            with self.assertRaisesRegex(RuntimeError,'identity'):
+            with self.assertRaises(kind) as blocked:
                 action()
+            if kind is BrowserWait:
+                self.assertEqual(blocked.exception.status,'browser-shop-mismatch')
+            else:
+                self.assertIn('identity',str(blocked.exception))
             self.page.locator.assert_not_called()
             self.page.expect_response.assert_not_called()
             self.page.evaluate.assert_not_called()

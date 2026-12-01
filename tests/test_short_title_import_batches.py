@@ -62,9 +62,12 @@ class LocalImportPage:
         self.page.expect_response.side_effect = self.expect_response
         self.drawer.locator.return_value.first.set_input_files.side_effect = self.upload
         context = Mock(pages=[self.page])
+        def open_context(playwright, profile, *, interactive):
+            test.assertTrue(interactive)
+            return context
         for name,replacement in (
                 ('_playwright',lambda:lambda:nullcontext(object())),
-                ('_open',lambda *args:context),
+                ('_open',open_context),
                 ('_observe_identity',lambda *args: {'id':True,'name':True}),
                 ('_open_short_titles',self.open_drawer),
                 ('_task_rows',self.task_rows)):
