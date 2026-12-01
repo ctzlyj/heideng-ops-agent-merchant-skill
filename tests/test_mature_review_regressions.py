@@ -1,7 +1,7 @@
 """Concrete review regressions: original upgrade guard and installed boundaries."""
 import io, json, subprocess, sys, tarfile, tempfile, unittest
 from pathlib import Path
-from heideng_merchant.distribution import build_bundle,install_archive
+from heideng_merchant.distribution import build_bundle,install_archive,install_source
 from heideng_merchant.safety import SafetyError,file_sha
 from heideng_merchant.mature_runtime import child_environment
 ROOT=Path(__file__).resolve().parents[1]
@@ -30,14 +30,15 @@ class ReviewRegressions(unittest.TestCase):
 
     def test_signed_url_result_is_downloadable_from_actual_installed_core(self):
         with tempfile.TemporaryDirectory() as d:
-            base=Path(d);bundle=build_bundle(ROOT,base/'new.zip',(ROOT/'VERSION').read_text().strip())
+            base=Path(d)
             target=base/'skills'/'heideng-ops-agent-merchant'
-            install_archive(bundle,target,base/'state',expected_sha=file_sha(bundle))
+            install_source(ROOT,target,base/'state')
             # Synthetic transport; original URL-result path and relative imports are real.
             code=r"""import sys,io,json;from pathlib import Path
 sys.path.insert(0,sys.argv[1]);from heideng_merchant import lts4ai_client as c
 calls=[]
 class Response(io.BytesIO):
+ status=200
  def __init__(self,data,mime):super().__init__(data);self.headers={'Content-Type':mime}
 class Opener:
  def open(self,request,timeout=None):

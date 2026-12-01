@@ -1,11 +1,13 @@
 """Paid refresh dispatch with synthetic images, real local consent ledgers and a fake provider."""
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO, StringIO
+import base64
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -15,11 +17,102 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+from uuid import UUID
 
 from PIL import Image
 
 from tests.fee_consent import signed_fixture
 from tests.test_mature_refresh import load, SOURCE
+
+
+class OperationGateway:
+    """Loopback operation service with independent submission, billing, retention and delivery."""
+
+    def __init__(self, test):
+        self.posts = []
+        self.charges = []
+        self.gets = []
+        self.raw_results = {}
+        self.slot_ids = {}
+        self.faults = {}
+        gateway = self
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def reply(self, status, body, *, truncate=False):
+                if isinstance(body, dict):
+                    body = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body[:19] if truncate else body)
+                self.close_connection = True
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                form = BytesParser(policy=policy.default).parsebytes(
+                    b'Content-Type: ' + self.headers['Content-Type'].encode() + b'\r\n\r\n' + body)
+                fields = {part.get_param('name', header='content-disposition'): part.get_content()
+                          for part in form.iter_parts()}
+                key = fields['prompt']
+                operation = self.headers.get('X-LTS4AI-Operation-ID')
+                before = test.ledger()[key]
+                gateway.posts.append((key, operation, before, fields['model']))
+                if operation and operation in gateway.raw_results:
+                    return self.reply(409, {'error': {'code': 'operation_request_conflict'}})
+                gateway.charges.append(key)
+                png = BytesIO()
+                # Separate slot content makes a cross-slot result mixup observable.
+                color = (test.keys.index(key) * 20, 90, 200)
+                image_size = (50, 50) if key == 'wrong-size' else (1024, 1024)
+                Image.new('RGB', image_size, color).save(png, format='PNG')
+                embedded = b'broken' if key == 'broken-image' else png.getvalue()
+                raw = json.dumps({'data': [{'b64_json': base64.b64encode(embedded).decode()}]}).encode()
+                if operation:
+                    gateway.slot_ids[key] = operation
+                    gateway.raw_results[operation] = raw
+                if key == 'before-headers':
+                    self.close_connection = True
+                    return
+                if key == 'unaccepted':
+                    self.send_response(429)
+                    self.send_header('X-Lts4ai-Upstream-Submission', 'not_submitted')
+                    self.end_headers()
+                    gateway.charges.remove(key)
+                    gateway.raw_results.pop(operation, None)
+                    return
+                self.reply(200, raw, truncate=key != 'delivered')
+
+            def do_GET(self):
+                parts = self.path.strip('/').split('/')
+                is_result = parts[-1] == 'result'
+                operation = parts[-2 if is_result else -1]
+                gateway.gets.append((operation, is_result))
+                if (parts[:3] != ['v1','images','operations'] or len(parts) != 4 + int(is_result)
+                        or self.headers.get('Authorization') != 'Bearer fixture-only'
+                        or operation not in gateway.raw_results):
+                    return self.reply(404, {'error': {'code': 'operation_not_found'}})
+                raw = gateway.raw_results[operation]
+                fault = gateway.faults.get(operation)
+                if is_result:
+                    if fault == 'expired':
+                        return self.reply(410, {'error': {'code': 'result_expired'}})
+                    return self.reply(200, raw, truncate=fault == 'truncated-result')
+                from time import time
+                self.reply(200, {'operation_id': operation, 'request_id': 'trace-' + operation,
+                    'acceptance': 'accepted', 'settlement': 'settled', 'charged_quota': 30000,
+                    'client_received': 'unknown', 'recovery': 'accepted' if fault == 'pending' else 'available',
+                    'reason': '', 'created_at': int(time()), 'expires_at': int(time()) + 86400,
+                    'size_bytes': len(raw) + int(fault == 'wrong-length'),
+                    'sha256': '0' * 64 if fault == 'wrong-digest' else sha256(raw).hexdigest()})
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.port = server.server_port
+        test.addCleanup(server.server_close)
+        test.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
 class RefreshGenerationRecoveryTests(unittest.TestCase):
@@ -127,7 +220,8 @@ class RefreshGenerationRecoveryTests(unittest.TestCase):
                         '--skills-dir',str(skills),'--state',str(self.state)], check=True,capture_output=True)
         return skills/'heideng-ops-agent-merchant'
 
-    def run_installed(self, installed, port, *flags):
+    @contextmanager
+    def installed_gateway(self, installed, port):
         from heideng_merchant import mature_runtime
         from scripts.merchant import main as merchant
         original_run = subprocess.run
@@ -141,8 +235,129 @@ class RefreshGenerationRecoveryTests(unittest.TestCase):
                 cmd = [*cmd[:3],'-c',setup,*cmd[3:]]
             return original_run(cmd, **options)
         with patch.object(mature_runtime,'PACKAGE_ROOT',installed), patch.object(subprocess,'run',side_effect=local_provider):
-            return merchant(['--state',str(self.state),'run','--entry','scripts/generate.py','image-refresh',
-                             '--',str(self.run),*flags])
+            def run(*flags):
+                return merchant(['--state',str(self.state),'run','--entry','scripts/generate.py','image-refresh',
+                                 '--',str(self.run),*flags])
+            yield run
+
+    def run_installed(self, installed, port, *flags):
+        with self.installed_gateway(installed, port) as invoke:
+            return invoke(*flags)
+
+    def test_installed_recovery_gets_original_after_disconnect_or_local_loss_without_rebilling(self):
+        installed = self.install_source()
+        self.prepare(['legacy', 'delivered', 'after-headers', 'before-headers'], 4)
+        gateway = OperationGateway(self)
+        def run(*flags):
+            return self.run_installed(installed, gateway.port, *flags)
+
+        # The current production gateway may silently ignore an unknown header.
+        self.assertNotEqual(run('--unit','legacy'), 0)
+        self.assertIsNone(gateway.posts[0][1])
+        self.assertNotEqual(run('--operation-recovery'), 0)
+        self.assertEqual(len(gateway.slot_ids), 3)
+        self.assertEqual(len(set(gateway.slot_ids.values())), 3)
+        for key, operation, before, model in gateway.posts[1:]:
+            self.assertEqual(str(UUID(operation)), operation)
+            self.assertEqual(before['operationId'], operation)
+            self.assertEqual(before['attemptHistory'][-1]['operationId'], operation)
+            self.assertEqual(before['model'], model)
+            self.assertEqual(before['size'], '1024x1024')
+            self.assertEqual(before['approvalRef'], self.approval['approvalRef'])
+            reservation = self.central()['attempts'][before['reservationId']]
+            self.assertEqual(reservation['operation']['id'], operation)
+        self.assertEqual(gateway.gets, [])
+        ledger = self.ledger()
+        self.assertEqual(ledger['delivered']['status'], 'succeeded')
+        for key in ('legacy', 'after-headers', 'before-headers'):
+            self.assertEqual(ledger[key]['status'], 'unknown')
+        # A killed host leaves this exact pre-POST intent, without an error category or final receipt.
+        ledger['before-headers'] = next(before for key, _, before, _ in gateway.posts if key == 'before-headers')
+        self.common.save_json(self.run/'internal-generation.json', ledger)
+        self.assertNotEqual(run('--operation-recovery'), 0)
+        self.assertCountEqual([key for key, *_ in gateway.posts], self.keys)
+
+        # Verify the full recovered result even when an earlier local PNG had been marked delivered.
+        good = self.run/'generated'/'delivered.png'
+        with Image.open(good) as image:
+            original_pixels = image.tobytes()
+        good.write_bytes(b'truncated local artifact')
+        quota = self.central()['attempts']
+        self.assertEqual(len(quota), 4)
+        run('--stop')
+        original_ledger = (self.run/'internal-generation.json').read_bytes()
+        misplaced = self.ledger()
+        wrong = gateway.slot_ids['before-headers']
+        misplaced['after-headers']['operationId'] = wrong
+        misplaced['after-headers']['attemptHistory'][-1]['operationId'] = wrong
+        self.common.save_json(self.run/'internal-generation.json', misplaced)
+        run('--recover-original','--unit','after-headers')
+        self.assertEqual(gateway.gets, [])
+        (self.run/'internal-generation.json').write_bytes(original_ledger)
+        with patch.dict(os.environ, {'HEIDENG_MERCHANT_LTS4AI_API_KEY': 'fixture-different-key'}):
+            run('--recover-original','--unit','after-headers')
+        self.assertEqual(self.ledger()['after-headers']['status'], 'unknown')
+        self.assertFalse((self.run/'generated'/'after-headers.png').exists())
+        self.assertNotIn((gateway.slot_ids['after-headers'], True), gateway.gets)
+
+        with self.installed_gateway(installed, gateway.port) as recover, ThreadPoolExecutor(max_workers=2) as pool:
+            competing = [pool.submit(recover, '--recover-original','--unit','before-headers') for _ in range(2)]
+            self.assertIn(0, [f.result(timeout=45) for f in competing])
+        self.assertEqual(gateway.gets.count((gateway.slot_ids['before-headers'], True)), 1)
+        run('--recover-original')
+        recovered = self.ledger()
+        self.assertNotIn('operationId', recovered['legacy'])
+        self.assertEqual(recovered['legacy']['status'], 'unknown')
+        self.assertTrue(self.gen.generation_status(self.run)['pause']['active'])
+        for key, operation in gateway.slot_ids.items():
+            target = self.run/'generated'/(key+'.png')
+            row = recovered[key]
+            self.assertEqual(row['status'], 'succeeded', key)
+            self.assertEqual(row['outputSha256'], sha256(target.read_bytes()).hexdigest())
+            self.assertEqual(row['operationRecovery']['sha256'], sha256(gateway.raw_results[operation]).hexdigest())
+            self.assertEqual(row['operationRecovery']['size_bytes'], len(gateway.raw_results[operation]))
+            with Image.open(target) as image:
+                image.load()
+                self.assertEqual(image.size, (1024, 1024))
+                if key == 'delivered':
+                    self.assertEqual(image.tobytes(), original_pixels)
+                else:
+                    expected = (self.keys.index(key) * 20, 90, 200)
+                    self.assertEqual(image.getpixel((50,50))[:3], expected)
+        gets = list(gateway.gets)
+        run('--recover-original')
+        with redirect_stdout(StringIO()) as output:
+            self.gen.recover_original(self.run, [], [])
+        summary = json.loads(output.getvalue())
+        self.assertEqual((summary['deliveryStatus'], summary['delivered'], summary['undelivered'],
+                          summary['generationPosts']), ('partial', 3, 1, 0))
+        self.assertEqual(gateway.gets, gets)
+        self.assertCountEqual([key for key, *_ in gateway.posts], self.keys)
+        self.assertCountEqual(gateway.charges, self.keys)
+        self.assertEqual(self.central()['attempts'], quota)
+
+    def test_recovery_verifies_original_body_and_never_reposts_even_with_spare_budget(self):
+        self.prepare(['wrong-digest','wrong-length','truncated-result','wrong-size','broken-image',
+                      'expired','pending','unaccepted'], 12)
+        gateway = OperationGateway(self)
+        installed = self.install_source()
+        def run(*flags):
+            return self.run_installed(installed, gateway.port, *flags)
+
+        self.assertNotEqual(run('--operation-recovery'), 0)
+        self.assertCountEqual([key for key, *_ in gateway.posts], self.keys)
+        quota = self.central()['attempts']
+        gateway.faults.update((operation,key) for key, operation in gateway.slot_ids.items())
+        run('--recover-original')
+        self.assertNotIn((gateway.slot_ids['pending'], True), gateway.gets)
+        for key in ('wrong-digest','wrong-length','truncated-result','wrong-size','broken-image','expired'):
+            self.assertIn((gateway.slot_ids[key], True), gateway.gets)
+        for key in self.keys:
+            self.assertNotEqual(self.ledger()[key]['status'], 'succeeded', key)
+            self.assertFalse((self.run/'generated'/(key+'.png')).exists(), key)
+        self.assertNotEqual(run('--operation-recovery'), 0)
+        self.assertCountEqual([key for key, *_ in gateway.posts], self.keys)
+        self.assertEqual(self.central()['attempts'], quota)
 
     def test_shared_capacity_contract_through_merchant_generation(self):
         from tests.pop_image_concurrency_contract import check_capacity

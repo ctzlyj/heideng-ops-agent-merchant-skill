@@ -28,7 +28,7 @@ from heideng_merchant.creative_images import CreativeOrder, host_prompt
 from heideng_merchant.image_budget import ExistingImageIntent
 from heideng_merchant.refresh_selection import digest, import_sample, verify_frozen
 from heideng_merchant.safety import file_sha
-from heideng_merchant.safety import atomic_json
+from heideng_merchant.safety import atomic_json, safe_join
 from heideng_merchant.state import FileLock
 LOCK = threading.RLock()
 def source_path(task, sources: Path) -> Path:
@@ -46,8 +46,8 @@ class PinnedClient:
         self.model = model
         self.client = MerchantImageClient(api_key, model=model)
 
-    def edit_image(self, *, prompt, images, size):
-        return self.client.edit(prompt=prompt, images=images, size=size)
+    def edit_image(self, *, prompt, images, size, **options):
+        return self.client.edit(prompt=prompt, images=images, size=size, **options)
 
     def last_receipt(self):
         return self.client.last_receipt()
@@ -112,7 +112,7 @@ def generation_status(run, keys=None, *, check_outputs=False):
         if row.get('model'):
             stats = model_stats.setdefault(row['model'], {'outcomes':{}, 'successDurations':[]})
             stats['outcomes'][state] = stats['outcomes'].get(state, 0) + 1
-            if state == 'succeeded' and isinstance(row.get('elapsed'), (float,int)):
+            if state == 'succeeded' and row.get('disposition') != 'recovered' and isinstance(row.get('elapsed'), (float,int)):
                 stats['successDurations'].append(row['elapsed'])
         local = None
         if check_outputs and state == 'succeeded':
@@ -125,8 +125,8 @@ def generation_status(run, keys=None, *, check_outputs=False):
             examples.append({'key':key, 'status':state, **({'recordedStatus':row['status'],'localOutput':local} if local else {}),
                              **{k:row[k] for k in
                 ('category','disposition','httpStatus','providerCode','transportPhase','transportReason',
-                 'requestId','upstreamRequestId','recoveryId','reservationId','attempts','elapsed')
-                if row.get(k) is not None}})
+                 'requestId','upstreamRequestId','recoveryId','operationId','recoveryStatus',
+                 'reservationId','attempts','elapsed') if row.get(k) is not None}})
     job = common.load_json(run/'job.json') or {}
     quote = common.load_json(run/'image-quote.json') or {}
     selected = quote.get('selectedUnits')
@@ -182,10 +182,23 @@ def delivery_error(error):
     return {'category':category, 'disposition':'unknown', 'safeRetry':False}
 
 
+def save_generation_ledger(path, ledger):
+    # File scanners on Windows can briefly keep the destination open. Never truncate
+    # the existing ledger to work around a sharing violation.
+    for attempt in range(8):
+        try:
+            atomic_json(path, ledger)
+            return
+        except PermissionError:
+            if os.name != 'nt' or attempt == 7:
+                raise
+            time.sleep(.15 * (attempt + 1))
+
+
 def save_record(paths, key, row):
     with LOCK:
         paths['ledger'][key] = row
-        common.save_json(paths['ledger_path'], paths['ledger'])
+        save_generation_ledger(paths['ledger_path'], paths['ledger'])
 
 
 def finish_attempt(paths, key, row, details):
@@ -197,6 +210,23 @@ def finish_attempt(paths, key, row, details):
 
 def interrupted(_signum, _frame):
     raise KeyboardInterrupt()
+
+
+def save_png(run, key, data, expected_size=None):
+    out = safe_join(run/'generated', key+'.png')
+    out.parent.mkdir(parents=True, exist_ok=True)
+    staged = out.with_suffix('.'+uuid4().hex+'.tmp')
+    try:
+        with Image.open(io.BytesIO(data)) as generated:
+            generated.load()
+            if expected_size not in (None, 'auto') and generated.size != tuple(map(int, expected_size.split('x'))):
+                raise ValueError('原图尺寸与报价不符')
+            generated.save(staged, format='PNG')
+        result = {'bytes':staged.stat().st_size, 'outputSha256':file_sha(staged)}
+        os.replace(staged, out)
+        return result
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def work(key, item, client, paths, retry_of=None):
@@ -223,7 +253,11 @@ def work(key, item, client, paths, retry_of=None):
             if paths['budget_blocked'].is_set() or (common.load_json(stop_path(paths['run'])) or {}).get('active'):
                 return
             try:
-                reservation = paths['order'].reserve(key, retry_of=retry_of)
+                operation = {}
+                if paths.get('useOperationRecovery') and not retry_of:
+                    operation = {'operation':{'model':client.model, 'size':design['size'],
+                                              'productId':str(design['productId'])}}
+                reservation = paths['order'].reserve(key, retry_of=retry_of, **operation)
             except ExistingImageIntent:
                 if not retry_of:
                     save_record(paths, key, {**design,'status':'unknown','category':'existing-reservation',
@@ -237,11 +271,15 @@ def work(key, item, client, paths, retry_of=None):
             history = previous.get('attemptHistory', [])
             intent = {'status':'unknown','model':client.model,'reservationId':reservation['reservationId'],
                       'approvalRef':paths['order'].approval['approvalRef'], 'startedAt':time.time()}
+            operation_id = reservation.get('operationId')
+            if operation_id:
+                intent['operationId'] = operation_id
             record = {**design, **intent, 'attempts':len(history)+1, 'attemptHistory':[*history,intent]}
             save_record(paths, key, record)
         started = time.monotonic()
         try:
-            data = client.edit_image(prompt=item['prompt'], images=[ref], size=design['size'])
+            data = client.edit_image(prompt=item['prompt'], images=[ref], size=design['size'],
+                                     **({'operation_id':operation_id} if operation_id else {}))
             ack = client.last_receipt() or {}
         except Exception as error:
             details = delivery_error(error)
@@ -256,19 +294,15 @@ def work(key, item, client, paths, retry_of=None):
             if details['disposition'] == 'not-submitted' and details['safeRetry']:
                 from heideng_merchant.fee_consent import record_nonacceptance
                 record_nonacceptance(paths['order'].approval, paths['run'], reservation['reservationId'], key)
+            if operation_id:
+                details['safeRetry'] = False  # Reconcile a numbered operation only via its GET endpoints.
             finish_attempt(paths, key, record, details)
             return
-        out = paths['generated']/(key+'.png')
-        staged = out.with_suffix('.'+uuid4().hex+'.tmp')
         try:
-            with Image.open(io.BytesIO(data)) as generated:
-                generated.save(staged, format='PNG')
-            os.replace(staged, out)
-            details = dict(status='succeeded', bytes=out.stat().st_size, outputSha256=file_sha(out), **ack)
+            output = save_png(paths['run'], key, data, design['size'] if operation_id else None)
+            details = dict(status='succeeded', **output, **ack)
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
             details = {**ack,'status':'unknown','category':'invalid-result','disposition':'unknown','safeRetry':False}
-        finally:
-            staged.unlink(missing_ok=True)
         details.update(elapsed=round(time.monotonic()-started, 2), finishedAt=time.time())
         finish_attempt(paths, key, record, details)
         if details['status'] == 'succeeded':
@@ -276,9 +310,76 @@ def work(key, item, client, paths, retry_of=None):
 
 
 def can_retry(row):
-    return (row.get('status') == 'not-submitted' and row.get('safeRetry') is True
+    return (not row.get('operationId') and row.get('status') == 'not-submitted' and row.get('safeRetry') is True
             and row.get('attempts') == 1 and bool(row.get('reservationId'))
             and row.get('category') in ('transport','upstream','rate-limited','model-unavailable','local-before-send'))
+
+
+def recover_original(run, product_ids, units):
+    """Retrieve the original operation. This path never opens a CreativeOrder or reserves a POST."""
+    from heideng_merchant.fee_consent import verify_image_operation
+    from heideng_merchant.mature_image import merchant_key
+
+    job = common.load_job(run)
+    plan = common.load_json(run/'plan-batch.json')
+    if not plan or not isinstance(plan.get('tasks'),dict):
+        raise ValueError('原批图位计划缺失')
+    verify_frozen(job, plan, run)
+    tasks = common.plan_tasks(plan, product_ids)
+    if set(product_ids) - {str(item['productId']) for item in tasks.values()} or set(units) - tasks.keys():
+        raise ValueError('指定商品或图位不在原计划内')
+    shop = {name:job[name] for name in ('profile','venderId','shopName')}
+    path = run/'internal-generation.json'
+    ledger = common.load_json(path) or {}
+    counts, clients = {}, {}
+    for key in dict.fromkeys(units or tasks):
+        row = ledger.get(key) or {}
+        if row.get('status') == 'succeeded' and local_output(run, key, row) == 'verified':
+            result = 'already-delivered'
+        elif not row.get('operationId'):
+            result = 'no-original-operation' if row else 'not-started'
+        else:
+            try:
+                verify_image_operation(run, key, row, shop, tasks[key]['productId'])
+            except ValueError:
+                counts['original-binding-unverified'] = counts.get('original-binding-unverified',0) + 1
+                continue
+            model = row['model']
+            if model not in clients:
+                clients[model] = MerchantImageClient(merchant_key(), model=model, recovery_only=True)
+            receipt, image = clients[model].recover(row['operationId'], size=row['size'])
+            result = receipt.get('reason') or receipt.get('recovery') or 'unknown'
+            updated = {**row, 'operationRecovery':receipt, 'recoveryCheckedAt':time.time()}
+            if row.get('status') == 'succeeded':
+                updated.update(status='unknown', category='local-output-unverified', recordedStatus='succeeded',
+                               safeRetry=False)
+            if image is not None:
+                try:
+                    output = save_png(run, key, image, row['size'])
+                except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+                    result = 'local-save-failed'
+                else:
+                    # Preserve the original POST and its timings in attemptHistory.
+                    for field in ('category','httpStatus','providerCode','transportPhase','transportReason',
+                                  'retryAfter','retryNotBefore','localOutput','elapsed'):
+                        updated.pop(field, None)
+                    updated.update(status='succeeded', disposition='recovered', finishedAt=time.time(),
+                                   safeRetry=False, **output)
+                    result = 'recovered'
+            updated['recoveryStatus'] = result
+            ledger[key] = updated
+            save_generation_ledger(path, ledger)
+        counts[result] = counts.get(result,0) + 1
+    total = len(set(units or tasks))
+    delivered = counts.get('already-delivered', 0) + counts.get('recovered', 0)
+    delivery_status = 'unresolved'
+    if total and delivered == total:
+        delivery_status = 'delivered'
+    elif delivered:
+        delivery_status = 'partial'
+    print(json.dumps({'scopeCount':total, 'delivered':delivered, 'undelivered':total-delivered,
+                      'deliveryStatus':delivery_status, 'recoveryCounts':counts, 'generationPosts':0,
+                      'receiptFile':str(path)}, ensure_ascii=False))
 
 
 def main(argv):
@@ -290,6 +391,8 @@ def main(argv):
     parser.add_argument("--design-brief-file", type=Path, help="为已完成盘点的本批次交付商家设计要求原文")
     parser.add_argument("--fee-approval-file", type=Path)
     parser.add_argument("--quote-only", action="store_true")
+    parser.add_argument("--operation-recovery", action="store_true",
+                        help="仅在 LTS4AI 确认生产已启用操作号后，为新派图位在首次 POST 前持久化操作号")
     parser.add_argument("--unit", action="append", default=[], help="只继续原报价里指定的图位，可重复")
     parser.add_argument("--generation-id", help="将调速指令限定到 --progress 返回的这次运行")
     parser.add_argument("--concurrency", type=int, help="只设本次启动或恢复的并发目标，后续可调")
@@ -297,11 +400,18 @@ def main(argv):
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--status", action="store_true", help="只读查看原批生成回执与剩余项")
     action.add_argument("--progress", action="store_true", help="只读汇总原任务进度、首张和错误类型，跳过成图文件哈希检查")
+    action.add_argument("--recover-original", action="store_true", help="按原图位的操作号免费查单和取图，不发起生成")
     action.add_argument("--set-concurrency", type=int, help="在原任务不重启的情况下更新后续并发目标")
     action.add_argument("--stop", action="store_true", help="暂停本批后续生图，保留已经派发的请求")
     action.add_argument("--resume-stop-id", help="明确恢复原批时指明原暂停回执编号")
     args = parser.parse_intermixed_args(argv[1:])
     run = args.run_dir.resolve()
+    if args.recover_original:
+        if (args.operation_recovery or args.quote_only or args.concurrency is not None or args.max_concurrency is not None
+                or args.generation_id or args.image_prompts_file or args.design_brief_file or args.fee_approval_file):
+            parser.error('--recover-original uses the original operation, scope and grant; use --unit or product IDs to select')
+        with FileLock(run/'.state'/'refresh-generation.lock'):
+            return recover_original(run, args.product_ids, args.unit)
     if args.set_concurrency is not None:
         if args.unit or args.product_ids or args.fee_approval_file or args.quote_only or args.image_prompts_file or args.design_brief_file or args.concurrency is not None:
             parser.error('--set-concurrency applies to the running batch and only changes scheduling')
@@ -375,7 +485,7 @@ def generate(run, args):
             if local in ('missing','digest-mismatch','unreadable'):
                 ledger[key] = {**record, 'status':'unknown','category':'local-output-unverified','localOutput':local,
                                'recordedStatus':'succeeded','safeRetry':False}
-                common.save_json(ledger_path, ledger)
+                save_generation_ledger(ledger_path, ledger)
     fresh = [key for key in tasks if key not in ledger or
              (ledger[key].get('status') == 'not-submitted' and ledger[key].get('attempts') == 0)]
     retries = [key for key in tasks if can_retry(ledger.get(key) or {})]
@@ -445,13 +555,13 @@ def generate(run, args):
             raise ValueError('技术重试的商品、原图、尺寸或设计与原请求不同')
         task["prompt"] = prompt
     if source_gaps:
-        common.save_json(ledger_path, ledger)
+        save_generation_ledger(ledger_path, ledger)
     pending = [key for key in pending if key in designs and key not in source_gaps]
     if selected.get('approvedSample'):
         sample_key = Path(selected['approvedSample']['file']).stem
         if sample_key in chosen and sample_key in designs and sample_key not in source_gaps:
             import_sample(run, job, designs, ledger)
-            common.save_json(ledger_path, ledger)
+            save_generation_ledger(ledger_path, ledger)
             pending = [key for key in pending if key not in ledger]
     context = {"kind": "image-refresh", "shop": {k: job[k] for k in ("profile", "venderId", "shopName")},
                "products": sorted({str(v["productId"]) for v in tasks.values()})}
@@ -480,6 +590,14 @@ def generate(run, args):
         if order.deferred:
             raise SystemExit(2)  # Pause the whole-store pipeline before upload/patch.
         return
+    if args.operation_recovery:
+        from heideng_merchant.lts4ai_client import validate_resolution
+        for key in pending:
+            if key in fresh:
+                size = designs[key]['size']
+                if size == 'auto':
+                    raise ValueError('使用操作号的图位需要明确原批准尺寸，才能完整核验找回的图片')
+                validate_resolution(size)
     paths["order"] = order
     if not order.remaining_attempts():
         print(json.dumps(generation_status(run, chosen), ensure_ascii=False))
@@ -488,7 +606,8 @@ def generate(run, args):
     if not api_key:
         raise SystemExit('merchant LTS4AI Key required; use the masked merchant Key launcher after task/cost approval')
     models = order.models
-    paths.update(ledger=ledger, ledger_path=ledger_path, run=run, budget_blocked=threading.Event())
+    paths.update(ledger=ledger, ledger_path=ledger_path, run=run, budget_blocked=threading.Event(),
+                 useOperationRecovery=args.operation_recovery)
     workers = args.concurrency if args.concurrency is not None else worker_limit(job, default_request_limit=8)
     clients = {model: PinnedClient(model, api_key) for model in models}
     lanes = {key:clients[model_for(i, models)] for i,key in enumerate(tasks)}

@@ -79,7 +79,7 @@ def validate_approval(approval, *, scope, units):
 
 
 def reserve_request(directory, approval, *, scope, units, request_id, previous_receipt=None,
-                    unresolved_reservation=None, retry_of=None):
+                    unresolved_reservation=None, retry_of=None, operation=None):
     """Keep uncertain attempts reserved across crashes, overlapping workers and reruns."""
     validate_approval(approval, scope=scope, units=units)
     if request_id not in approval['units']:
@@ -123,6 +123,14 @@ def reserve_request(directory, approval, *, scope, units, request_id, previous_r
         data['approvals'][reference] = digest
         entry = previous or {'approvalRef': reference, 'unit': request_id, 'state': 'reserving',
                              'intent': uuid.uuid4().hex}
+        if operation is not None:
+            # Keep the gateway operation separate from the private local fee intent.
+            stored = entry.get('operation') or {}
+            operation = {**operation, 'id':stored.get('id') or str(uuid.uuid4())}
+        if previous and previous.get('operation') != operation:
+            raise ValueError('原预占的操作号或图位不一致，保留原单')
+        if operation is not None:
+            entry['operation'] = operation
         data['requests'][fingerprint] = entry
         if unresolved_reservation is not None:
             entry['replacesUnknown'] = unresolved_reservation
@@ -131,6 +139,7 @@ def reserve_request(directory, approval, *, scope, units, request_id, previous_r
         atomic_json(ledger, data)
         try:
             charge_attempt(approval, directory=directory, fingerprint=fingerprint, intent=entry['intent'], unit=request_id,
+                           **({'operation':operation} if operation is not None else {}),
                            **({'retry_of':retry_of, 'original_ref':parent['approvalRef']} if retry_of is not None else {}))
         except ValueError:
             # The central receipt declined this reservation. No dispatch has been authorized.
@@ -140,4 +149,4 @@ def reserve_request(directory, approval, *, scope, units, request_id, previous_r
         entry['state'] = 'reserved'
         atomic_json(ledger, data)
         return {'reserved': used + (0 if previous else 1), 'limit': approval['maxRequests'], 'requestId': request_id,
-                'reservationId': fingerprint}
+                'reservationId': fingerprint, **({'operationId':operation['id']} if operation is not None else {})}

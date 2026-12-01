@@ -7,7 +7,9 @@ import argparse
 import base64
 import concurrent.futures
 import getpass
+import hashlib
 import http.client
+import io
 import json
 import math
 import os
@@ -137,6 +139,37 @@ class ImagePayload:
     data: bytes | None = None
     mime_type: str | None = None
     url: str | None = None
+
+
+_OPERATION_ERRORS = {
+    "operation_not_found", "operation_storage_unavailable", "result_expired", "no_result_retained",
+    "producer_outcome_unknown", "result_not_retainable", "result_storage_failed", "result_integrity_failed",
+    "result_not_retained",
+}
+_MAX_RETAINED_RESPONSE = 128 << 20
+
+
+def validate_image_operation(operation_id: str, size: str):
+    if not isinstance(operation_id, str) or not re.fullmatch(
+            r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', operation_id):
+        raise SkillError("Image recovery requires the original lowercase operation UUID.")
+    validate_resolution(size)
+    if size == "auto":
+        raise SkillError("A tracked image needs a concrete size for delivery verification.")
+
+
+def verify_operation_image(raw: bytes, size: str):
+    from PIL import Image
+    dimensions = tuple(map(int, size.split("x")))
+    try:
+        with Image.open(io.BytesIO(raw)) as image:
+            if image.size != dimensions or getattr(image, "n_frames", 1) != 1:
+                raise SkillError("The returned image does not match the requested canvas.")
+            image.verify()
+        with Image.open(io.BytesIO(raw)) as image:
+            image.load()
+    except (OSError, ValueError, SyntaxError, EOFError, struct.error, Image.DecompressionBombError) as exc:
+        raise SkillError("The returned image could not be fully decoded.") from exc
 
 
 def resolve_size(
@@ -371,12 +404,18 @@ class SfImage2Client:
         self._local.receipt = record
         return record
 
+    def _operation_timing(self, stage):
+        if getattr(self._local, 'operation_started', None) is not None:
+            self._local.operation_timing[stage] = round((time.monotonic() - self._local.operation_started) * 1000, 2)
+            self._local.receipt['operationTimingMs'] = dict(self._local.operation_timing)
+
     def generate(
         self,
         prompt: str,
         size: str,
         output_dir: Path,
         stem: str = "generated",
+        *, operation_id: str | None = None,
     ) -> OutputImage:
         cleaned_prompt = _require_prompt(prompt)
         body = json.dumps(
@@ -392,10 +431,9 @@ class SfImage2Client:
             "POST",
             f"{self.api_root}/images/generations",
             body,
-            {"Content-Type": "application/json"},
+            self._image_headers("application/json", operation_id, size),
         )
-        payload = extract_image_payload(response_body, content_type)
-        return self._save_payload(payload, Path(output_dir), stem)
+        return self._save_image_response(response_body, content_type, output_dir, stem, operation_id, size)
 
     def edit(
         self,
@@ -404,6 +442,7 @@ class SfImage2Client:
         size: str,
         output_dir: Path,
         stem: str = "edited",
+        *, operation_id: str | None = None,
     ) -> OutputImage:
         cleaned_prompt = _require_prompt(prompt)
         if not images:
@@ -423,10 +462,90 @@ class SfImage2Client:
             "POST",
             f"{self.api_root}/images/edits",
             body,
-            {"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            self._image_headers(f"multipart/form-data; boundary={boundary}", operation_id, size),
         )
-        payload = extract_image_payload(response_body, content_type)
-        return self._save_payload(payload, Path(output_dir), stem)
+        return self._save_image_response(response_body, content_type, output_dir, stem, operation_id, size)
+
+    def _save_image_response(self, body, content_type, output_dir, stem, operation_id, size):
+        if operation_id is not None and self.last_receipt().get("httpStatus") != 200:
+            raise SkillError("Tracked operation requires a read-only status lookup.")
+        payload = extract_image_payload(body, content_type)
+        return self._save_payload(payload, Path(output_dir), stem, expected_size=size if operation_id else None)
+
+    def _image_headers(self, content_type, operation_id, size):
+        headers = {"Content-Type": content_type}
+        if operation_id is not None:
+            validate_image_operation(operation_id, size)
+            if self.model not in ("gpt-image-2.5", "gpt-image-2.6"):
+                raise SkillError("This model does not support tracked image operations.")
+            headers["X-LTS4AI-Operation-ID"] = operation_id
+        return headers
+
+    def recover_operation(self, operation_id, *, size):
+        """Read the original operation and, when available, verify the exact retained Images response."""
+        validate_image_operation(operation_id, size)
+        url = f"{self.api_root}/images/operations/{operation_id}"
+        receipt = {"operation_id": operation_id, "acceptance": "unknown", "settlement": "unknown",
+                   "recovery": "unknown"}
+        try:
+            body, _ = self._request("GET", url, None, {}, read_limit=65536)
+            receipt["httpStatus"] = self.last_receipt().get("httpStatus")
+            status = json.loads(body)
+            if (receipt["httpStatus"] != 200 or not isinstance(status, dict) or
+                    status.get("operation_id") != operation_id or status.get("acceptance") != "accepted" or
+                    status.get("recovery") not in ("accepted", "available", "unavailable")):
+                raise SkillError("Invalid operation status")
+            receipt.update(acceptance="accepted", recovery=status["recovery"])
+            request_id = status.get("request_id")
+            if (isinstance(request_id,str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}',request_id)
+                    and not request_id.lower().startswith(('sk-', 'bearer','api_key')) and self.api_key not in request_id):
+                receipt["request_id"] = request_id
+            if status.get("client_received") == "unknown":
+                receipt["client_received"] = "unknown"
+            if status.get("settlement") in ("reserved","dispatching","submitted","uncertain","settled","refunded"):
+                receipt["settlement"] = status["settlement"]
+            charge = status.get("charged_quota")
+            if receipt["settlement"] in ("settled", "refunded") and type(charge) is int and charge >= 0:
+                receipt["charged_quota"] = charge
+            for name in ("created_at", "expires_at"):
+                if type(status.get(name)) is int:
+                    receipt[name] = status[name]
+            if isinstance(status.get("reason"),str) and status["reason"] in _OPERATION_ERRORS:
+                receipt["reason"] = status["reason"]
+            if receipt["recovery"] != "available":
+                return receipt, None
+            digest, length = status.get("sha256"), status.get("size_bytes")
+            if (not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}', digest)
+                    or type(length) is not int or not 0 < length <= _MAX_RETAINED_RESPONSE):
+                raise SkillError("Invalid retained-result metadata")
+            receipt.update(sha256=digest, size_bytes=length)
+            body, _ = self._request("GET", url + "/result", None, {}, read_limit=length)
+            receipt["httpStatus"] = self.last_receipt().get("httpStatus")
+            if receipt["httpStatus"] == 202:
+                receipt["recovery"] = "accepted"
+                return receipt, None
+            if receipt["httpStatus"] != 200 or len(body) != length or hashlib.sha256(body).hexdigest() != digest:
+                raise SkillError("Retained result integrity mismatch")
+            document = json.loads(body)
+            images = document.get("data") if isinstance(document,dict) else None
+            if (not isinstance(images,list) or len(images) != 1 or not isinstance(images[0],dict)
+                    or "url" in images[0] or not isinstance(images[0].get("b64_json"),str)):
+                raise SkillError("Invalid retained Images result")
+            image_bytes = base64.b64decode(images[0]["b64_json"], validate=True)
+            verify_operation_image(image_bytes, size)
+            return receipt, image_bytes
+        except TransportFailure as exc:
+            http_status = exc.receipt.get("httpStatus")
+            fallback = {404:'operation_not_found', 410:'result_unavailable',
+                        503:'operation_service_unavailable'}.get(http_status, exc.category)
+            receipt.update(httpStatus=http_status, recovery="unavailable" if http_status == 410 else "unknown",
+                           reason=exc.receipt.get("operationReason", fallback))
+            if exc.retry_after is not None:
+                receipt["retryAfter"] = exc.retry_after
+        except (SkillError, ValueError, UnicodeError, RecursionError):
+            receipt.update(httpStatus=self.last_receipt().get("httpStatus"), recovery="unknown",
+                           reason="result_integrity_failed" if "sha256" in receipt else "invalid_operation_status")
+        return receipt, None
 
     def list_models(self) -> list[str]:
         response_body, content_type = self._request(
@@ -455,8 +574,12 @@ class SfImage2Client:
         url: str,
         body: bytes | None,
         headers: dict[str, str],
+        *, read_limit: int | None = None,
     ) -> tuple[bytes, str]:
         self._local.receipt = {}
+        tracked = method == 'POST' and 'X-LTS4AI-Operation-ID' in headers
+        self._local.operation_started = time.monotonic() if tracked else None
+        self._local.operation_timing = {}
         request_headers = {"Authorization": f"Bearer {self.api_key}",
                            "Accept":"application/json, text/event-stream, image/*", **headers}
         for attempt in range(self.retries + 1):
@@ -464,10 +587,17 @@ class SfImage2Client:
             try:
                 with urllib.request.build_opener(_NoRedirect()).open(request, timeout=self.timeout) as response:
                     self._capture_receipt(response.status, response.headers)
-                    return response.read(), response.headers.get("Content-Type", "")
+                    self._operation_timing('headersAfterMs')
+                    data = response.read() if read_limit is None else response.read(read_limit + 1)
+                    self._operation_timing('bodyAfterMs')
+                    if read_limit is not None and len(data) > read_limit:
+                        raise SkillError("Image operation response exceeded the expected size.")
+                    return data, response.headers.get("Content-Type", "")
             except urllib.error.HTTPError as error:
+                self._operation_timing('headersAfterMs')
                 try:
                     body_bytes = error.read(65536)
+                    self._operation_timing('bodyAfterMs')
                 except (http.client.HTTPException, OSError):
                     body_bytes = b""
                 finally:
@@ -475,7 +605,10 @@ class SfImage2Client:
                 if method == "GET" and attempt < self.retries and (error.code == 429 or error.code >= 500):
                     self.sleep(_retry_delay(attempt))
                     continue
-                raise self._http_error(error.code, body_bytes, error.headers or {}) from None
+                failure = self._http_error(error.code, body_bytes, error.headers or {})
+                if tracked:
+                    failure.receipt['operationTimingMs'] = dict(self._local.operation_timing)
+                raise failure from None
             except (http.client.HTTPException, OSError) as error:
                 reason = getattr(error, 'reason', error)
                 receipt = self.last_receipt()
@@ -491,6 +624,9 @@ class SfImage2Client:
                         break
                 else:
                     receipt['transportReason'] = 'other-network-error'
+                if tracked:
+                    self._operation_timing('interruptedAfterMs')
+                    receipt['operationTimingMs'] = dict(self._local.operation_timing)
                 raise TransportFailure('transport', 'not-submitted' if not_sent else 'unknown', receipt,
                                        safe_retry=not_sent) from None
         raise SkillError("LTS4AI request failed after retries.")
@@ -503,6 +639,8 @@ class SfImage2Client:
         err = payload.get('error') if isinstance(payload, dict) else None
         err = err if isinstance(err,dict) else {}
         receipt = self._capture_receipt(status, headers, err)
+        if isinstance(err.get("code"), str) and err["code"] in _OPERATION_ERRORS:
+            receipt["operationReason"] = err["code"]
         code = str(err.get('code','')).upper()
         category = _IMAGE_ERROR_CATEGORIES.get(code)
         if category is not None:
@@ -533,7 +671,7 @@ class SfImage2Client:
         retry_after = retry_after_seconds(headers.get('Retry-After'))
         return TransportFailure(category, disposition, receipt, safe_retry=safe_retry, retry_after=retry_after)
 
-    def _save_payload(self, payload: ImagePayload, output_dir: Path, stem: str) -> OutputImage:
+    def _save_payload(self, payload: ImagePayload, output_dir: Path, stem: str, *, expected_size=None) -> OutputImage:
         if payload.url is not None:
             data, content_type = download_remote_image(payload.url, self.timeout)
             payload = ImagePayload(data=data, mime_type=content_type)
@@ -542,6 +680,9 @@ class SfImage2Client:
         mime_type = detect_image_mime(payload.data)
         if mime_type is None:
             raise SkillError("Provider response was not a valid image.")
+        if expected_size is not None:
+            verify_operation_image(payload.data, expected_size)
+            self._operation_timing('decodedAfterMs')
         extension = extension_for_mime(mime_type)
         output_dir.mkdir(parents=True, exist_ok=True)
         destination = available_output_path(output_dir, sanitize_stem(stem), extension)

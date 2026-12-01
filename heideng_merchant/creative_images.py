@@ -83,9 +83,9 @@ class CreativeOrder:
         if not self.preserve_quote:
             atomic_json(self.directory / 'image-quote.json', self.quote)
 
-    def reserve(self, key, *, retry_of=None):
+    def reserve(self, key, *, retry_of=None, operation=None):
         return reserve_request(self.directory, self.approval, scope=self.scope, units=self.approval['units'],
-                               request_id=key, retry_of=retry_of)
+                               request_id=key, retry_of=retry_of, operation=operation)
 
     def remaining_attempts(self):
         from .fee_consent import verified_receipt
