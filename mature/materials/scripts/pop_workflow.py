@@ -24,7 +24,7 @@ def finish_external_images(args,handoff,seller,client,agent):
     ids=sorted({str(s) for e in handoff for s in e['skuIds']})
     if not getattr(args,'profile_dir',None):
         return {'status':'blocked-external-images','tasks':[],'blocked':[{'reason':'Own verified --profile-dir required for exact batch fallback; no browser write was attempted'}]}
-    try: current=agent._query_binding_materials(client,ids)
+    try: current=agent._query_binding_materials(client,ids,material_types=(31,36))
     except Exception as error:
         return {'status':'blocked-external-images','tasks':[],'blocked':[{'reason':'Complete platform readback unavailable; no fallback submission','failureClass':type(error).__name__}]}
     eligible=[];blocked=[]

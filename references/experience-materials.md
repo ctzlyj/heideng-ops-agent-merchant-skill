@@ -21,6 +21,10 @@
 
 ## 工具与完成证据
 
+恢复大店已有任务时，先按原店、商品、SKU 和素材类型对账。已审核的同一请求保留原回执。卖点查询暂不可用时，把相应的卖点列为待核，继续处理能逐图位核实的图片。按阶段记录耗时，区分本地保存、接口回读、平台审核和等待网页身份。
+
+短标题已导出时，可在原导入目录使用 `resume-short-title-import`，通过重复的 `--workbook` 传入原表。先核对原文件、原批次及已派发记录；在已授权的导入范围内继续未提交部分。多份表复用同一店铺专用网页会话，在登录后落到京麦工作台时继续核对当前店铺。CLI 可用、桌面快捷方式存在、网页上已登录目标店，三者各自需要对应回执。网页真实过期时只处理本店网页授权。签收任务和审核通过分别交付。
+
 - `run materials -- plan-auto-maintain|auto-maintain|repair-rejected ...`；`run short-title -- deliver-short-titles|validate-short-titles ...`；具体原参数从登记脚本读取。
 - 短标题校验分别说明能否留档、能否直接作为一批提交。自动导入会保留原始工作簿，按每批最多 5,000 条和实际 XLSX 不超过 5 MiB 准备提交文件。只有平台失败明细中可核对、且已修正的行才进入一次返修，同样逐批提交。某批结果未知时先查原回执。商家无需手工拆表或重传整表。
 - 自动导入来自 [pop_workflow](../mature/materials/scripts/pop_workflow.py)、[pop_browser](../mature/materials/scripts/pop_browser.py)，不是旧builtin。

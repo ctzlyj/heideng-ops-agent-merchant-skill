@@ -724,9 +724,11 @@ def build_material_binding_requests(job: SpuJob, state_item: dict[str, Any]) -> 
 
 READ_CONCURRENCY = 8
 
-def _query_binding_materials(client: Any, sku_ids: Iterable[str], *, read_gaps=None) -> dict[str, list[dict[str, Any]]]:
-    return read_materials(client, (cell_text(sku) for sku in sku_ids), JdoError,
-                          read_gaps=read_gaps, workers=READ_CONCURRENCY)
+def _query_binding_materials(client: Any, sku_ids: Iterable[str], *, read_gaps=None, material_types=None) -> dict[str, list[dict[str, Any]]]:
+    identifiers = [cell_text(sku) for sku in sku_ids]
+    requirements = dict.fromkeys(identifiers, material_types) if material_types is not None else None
+    return read_materials(client, identifiers, JdoError, read_gaps=read_gaps, workers=READ_CONCURRENCY,
+                          requirements=requirements, unavailable_errors=(JdoUnavailableError,))
 
 def prepare_rejected_slot_request(spu_id: str, full_sku_ids: Iterable[str], original: dict[str, list[dict[str, Any]]], current: dict[str, list[dict[str, Any]]], kind: str, new_url: str, *, allow_white_scene_repair: bool=False, allow_manual_appeal_repair: bool=False) -> dict[str, Any]:
     if kind in {'white', 'scene1', 'scene2', 'transparent'} and not (allow_manual_appeal_repair or (kind != 'transparent' and allow_white_scene_repair)):
@@ -778,11 +780,11 @@ def _evaluate_binding_request(request: dict[str, Any], materials_by_sku: dict[st
     rejected_reasons = []
     material_type = int(request['materialType'])
     expected_by_sku = {cell_text(item['skuId']): item['materials'] for item in request['body']['skuMaterials']}
+    preserved_by_sku = request.get('preservedMaterialsBySku')
+    if preserved_by_sku is not None and set(preserved_by_sku) != set(map(cell_text, request['skuIds'])):
+        return ('mismatch', 'preserved material scope mismatch')
     for sku_id in request['skuIds']:
         targets = expected_by_sku[cell_text(sku_id)]
-        preserved_by_sku = request.get('preservedMaterialsBySku')
-        if preserved_by_sku is not None and set(preserved_by_sku) != set(map(cell_text, request['skuIds'])):
-            return ('mismatch', 'preserved material scope mismatch')
         preserved = (preserved_by_sku or {}).get(cell_text(sku_id), [])
         expected = targets + preserved
         orders = [int(item['order']) for item in expected]
@@ -1898,7 +1900,8 @@ def _load_state(path: Path) -> dict:
         raise ValueError('task state unreadable; preserve the original and recover before running') from error
     if not isinstance(payload, dict) or not isinstance(payload.get('jobs'), dict):
         raise ValueError('invalid task state; never reset receipts to an empty task')
-    return payload
+    from pop_binding_checkpoint import materialize
+    return materialize(path, payload)
 
 def _save_state(path: Path, state: dict) -> None:
     # Large shops reach tens of MB of state; compact JSON keeps each durable save fast.
@@ -2163,94 +2166,22 @@ def _bind_state(state: dict, prepared: PreparedSource, state_path: Path) -> None
 
 @measured_stage('binding-preflight-readback', 'output_dir')
 def prepare_material_binding_plan(client: Any, prepared: PreparedSource, output_dir: str | Path, *, excluded_bindings: frozenset[tuple[str, int]]=frozenset()) -> MaterialBindingPlan:
-    output = Path(output_dir)
-    state_path = output / '.state' / 'task.json'
-    state = _load_state(state_path)
-    _bind_state(state, prepared, state_path)
-    material_jobs = [job for job in prepared.jobs if _has_material_work(job)]
-    sku_ids = [sku_id for job in material_jobs for sku_id in job.sku_ids]
-    materials_by_sku = _query_binding_materials(client, sku_ids) if sku_ids else {}
-    requests: list[dict[str, Any]] = []
-    authorization_requests: list[dict[str, Any]] = []
-    preflight_failures: list[dict[str, str]] = []
-    for job in material_jobs:
-        state_item = state['jobs'].setdefault(job.spu_id, {})
-        binding_state = state_item.setdefault('material_bindings', {})
-        try:
-            binding_job=job
-            if job.needs_selling_points:
-                try:binding_selling_points(job.spu_id,state_item.get('selling_points') or [],state_item)
-                except ValueError as error:
-                    previous_text=(binding_state.get('1002') or {}).get('status')
-                    if previous_text in ('intent','unknown','submitted'):raise JdoWriteUncertainError('原卖点提交须先核对，未覆盖回执')
-                    preflight_failures.append({'spuId':job.spu_id,'materialType':1002,'reason':str(error)})
-                    state_item['selling_point_issue']={'status':'blocked-local','reason':str(error)}
-                    binding_job=replace(job,needs_selling_points=False)
-            desired = build_material_binding_requests(binding_job, state_item)
-            from pop_safety import missing_only_requests
-            fresh = []
-            for request in desired:
-                saved = binding_state.get(str(request['materialType'])) or {}
-                if (job.spu_id, int(request['materialType'])) in excluded_bindings:
-                    fresh.append(request)
-                elif saved.get('status') == 'failed' and saved.get('fingerprint') != request['fingerprint']:
-                    fresh.extend(missing_only_requests([request], materials_by_sku))
-                elif saved.get('status') not in {None, 'planned', 'mismatch'}:
-                    from pop_safety import receipt_request
-                    original_request = receipt_request(job.spu_id, request['materialType'], saved)
-                    if not original_request:
-                        raise JdoWriteUncertainError('Original binding request unavailable; reconcile before replay')
-                    fresh.append(original_request)
-                else:
-                    fresh.extend(missing_only_requests([request], materials_by_sku))
-            desired = fresh
-        except Exception as error:
-            if any(item.get('status') not in {None, 'planned', 'mismatch', 'rejected'} for key, item in binding_state.items() if key != 'preflight'):
-                raise JdoWriteUncertainError('original binding inputs missing; preserve receipts and reconcile before generation') from None
-            preflight_failures.append({'spuId': job.spu_id, 'reason': str(error)})
-            binding_state['preflight'] = {'status': 'failed', 'reason': str(error), 'updatedAt': int(time.time())}
-            continue
-        binding_state.pop('preflight', None)
-        authorization_requests.extend((request for request in desired if (job.spu_id, int(request['materialType'])) not in excluded_bindings))
-        for request in desired:
-            key = str(request['materialType'])
-            previous = binding_state.get(key) or {}
-            if (job.spu_id, int(request['materialType'])) in excluded_bindings:
-                if previous.get('status') not in {None, 'excluded-appeal'}:
-                    raise ValueError(f"SPU {job.spu_id} type {key} 已有执行回执，不能用 --exclude-binding 覆盖，请先对账")
-                binding_state[key] = {'status': 'excluded-appeal', 'reason': '人工申诉接管，本槽不重绑', 'updatedAt': int(time.time())}
-                continue
-            has_receipt = previous.get('status') not in {None, 'planned', 'mismatch'}
-            if has_receipt and previous.get('status') == 'failed' and previous.get('fingerprint') != request['fingerprint']:
-                # A definite platform failure is not an unknown write: a new image means a new request.
-                has_receipt = False
-                previous = {**previous, 'status': 'planned'}
-                binding_state[key] = previous
-            if has_receipt and previous.get('fingerprint') != request['fingerprint']:
-                raise JdoWriteUncertainError('binding fingerprint changed; preserve and reconcile the original request')
-            status, reason = _evaluate_binding_request(request, materials_by_sku)
-            current = {**previous, 'request': request, 'fingerprint': request['fingerprint'], 'status': status, 'reason': reason, 'updatedAt': int(time.time())}
-            if status in {'approved', 'pending'}:
-                if previous.get('status') in {'intent', 'unknown', 'submitted', 'failed'}:
-                    current['reconciliation'] = {'previousStatus': previous['status'], 'previousReason': previous.get('reason'), 'verifiedAt': int(time.time())}
-                binding_state[key] = current
-                continue
-            if previous.get('status') == 'rejected':
-                continue
-            if has_receipt:
-                if status == 'failed':
-                    binding_state[key] = {**current, 'status': 'rejected'}
-                    continue
-                raise JdoWriteUncertainError(f'SPU {job.spu_id} type {key}: exact readback unresolved; do not replay')
-            binding_state[key] = {**current, 'status': 'planned'}
-            requests.append(request)
-    _save_state(state_path, state)
-    targets = []
-    for job in prepared.jobs:
-        material_types = sorted({int(request['materialType']) for request in requests if request['spuId'] == job.spu_id})
-        if material_types:
-            targets.append({'spuId': job.spu_id, 'skuCount': job.sku_count, 'materialTypes': material_types, 'overwrite': True})
-    return MaterialBindingPlan(prepared, output, tuple(requests), tuple(authorization_requests), tuple(targets), tuple(preflight_failures))
+    from pop_binding_plan import prepare
+
+    def build_requests(job, state_item, preflight_failures):
+        binding_job=job
+        if job.needs_selling_points:
+            try:binding_selling_points(job.spu_id,state_item.get('selling_points') or [],state_item)
+            except ValueError as error:
+                previous_text=((state_item.get('material_bindings') or {}).get('1002') or {}).get('status')
+                if previous_text in ('intent','unknown','submitted'):raise JdoWriteUncertainError('原卖点提交须先核对，未覆盖回执')
+                preflight_failures.append({'spuId':job.spu_id,'materialType':1002,'reason':str(error)})
+                state_item['selling_point_issue']={'status':'blocked-local','reason':str(error)}
+                binding_job=replace(job,needs_selling_points=False)
+        return build_material_binding_requests(binding_job, state_item)
+
+    return prepare(client, prepared, output_dir, agent=sys.modules[__name__], build_requests=build_requests,
+                   excluded_bindings=excluded_bindings)
 
 def _write_binding_workbook(path: Path, title: str, jobs: Iterable[SpuJob], reasons: dict[str, str]) -> Path | None:
     selected = list(jobs)
@@ -2275,112 +2206,19 @@ def _write_binding_workbook(path: Path, title: str, jobs: Iterable[SpuJob], reas
 
 @measured_stage('binding-and-readback', 'plan')
 def execute_material_binding_plan(client: Any, plan: MaterialBindingPlan) -> MaterialBindingResult:
-    state_path = plan.output_dir / '.state' / 'task.json'
-    state = _load_state(state_path)
-    _bind_state(state, plan.prepared, state_path)
-    request_errors: dict[tuple[str, int], str] = {}
-    requests_by_spu: dict[str, list[dict[str, Any]]] = {}
-    for request in plan.authorization_requests:
-        requests_by_spu.setdefault(request['spuId'], []).append(request)
-    browser_required = False
-    submitted = 0
-    for request in plan.requests:
-        spu_id = request['spuId']
-        material_type = int(request['materialType'])
-        binding_state = state['jobs'].setdefault(spu_id, {}).setdefault('material_bindings', {})
-        previous = binding_state.get(str(material_type)) or {}
-        digest = hashlib.sha256(json.dumps(request['body'], ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
-        if digest != request['fingerprint'] or previous.get('fingerprint') not in {None, digest}:
-            raise JdoWriteUncertainError('binding request changed after planning')
-        if previous.get('status') not in {None, 'planned'}:
-            raise JdoWriteUncertainError('stale binding plan; reconcile receipts before execution')
-        record = {'request': request, 'fingerprint': digest, 'status': 'intent', 'chunks': [], 'updatedAt': int(time.time())}
-        binding_state[str(material_type)] = record
-        try:
-            for group in _chunks(request['body']['skuMaterials'], 50):
-                chunk = {'body': {**request['body'], 'skuMaterials': list(group)}, 'status': 'intent'}
-                record['chunks'].append(chunk)
-                _save_state(state_path, state)
-                receipt = client.bind_sku_materials(chunk['body'])
-                chunk.update({'status': 'accepted', 'receipt': receipt})
-                _save_state(state_path, state)
-            record.update({'status': 'submitted', 'reason': 'submitted'})
-            submitted += 1
-            print(json.dumps({'event':'binding-submitted','spuId':spu_id,'materialType':material_type,'skuCount':len(request['body']['skuMaterials']),'submittedTypeCount':submitted,'message':'本类型绑定已受理；尚待平台回读和审核。'},ensure_ascii=False),flush=True)
-        except JdoPermissionError as error:
-            record.update({'status': 'rejected', 'reason': 'official permission denied'})
-            browser_required = True
-            for remaining in plan.requests:
-                key = (remaining['spuId'], int(remaining['materialType']))
-                request_errors[key] = 'official permission denied'
-            break
-        except (JdoUnavailableError, JdoWriteUncertainError):
-            record.update({'status': 'unknown', 'reason': 'transport result unknown'})
-            raise JdoWriteUncertainError('binding result unknown; stop and reconcile exact request') from None
-        except JdoError:
-            request_errors[spu_id, material_type] = 'official request rejected'
-            record.update({'status': 'rejected', 'reason': 'official request rejected'})
-        except Exception as error:
-            record.update({'status': 'unknown', 'reason': 'transport result unknown'})
-            raise JdoWriteUncertainError('binding result unknown; stop and reconcile exact request') from None
-        finally:
-            _save_state(state_path, state)
-    materials_by_sku = {}
-    print(json.dumps({'event':'binding-readback','submittedTypeCount':submitted,'message':'正在核对原绑定回执；不重提已受理的请求。'},ensure_ascii=False),flush=True)
-    if not browser_required:
-        sku_ids = [sku_id for job in plan.prepared.jobs for sku_id in job.sku_ids if job.spu_id in requests_by_spu]
-        try:
-            materials_by_sku = _query_binding_materials(client, sku_ids) if sku_ids else {}
-        except Exception as error:
-            raise JdoWriteUncertainError('binding readback unavailable; preserved receipts must be reconciled') from None
-    for request in plan.authorization_requests:
-        spu_id = request['spuId']
-        material_type = int(request['materialType'])
-        key = (spu_id, material_type)
-        binding_state = state['jobs'].setdefault(spu_id, {}).setdefault('material_bindings', {})
-        previous = binding_state.get(str(material_type)) or {}
-        if key in request_errors:
-            status, reason = ('rejected', request_errors[key])
-        elif previous.get('status') == 'rejected':
-            status, reason = ('rejected', previous.get('reason', 'official request rejected'))
-        elif materials_by_sku:
-            status, reason = _evaluate_binding_request(request, materials_by_sku)
-            if status == 'mismatch':
-                raise JdoWriteUncertainError('binding readback does not yet match; do not replay accepted writes')
-            if status == 'failed':
-                status = 'rejected'
-        else:
-            current = binding_state.get(str(material_type)) or {}
-            status, reason = (current.get('status', 'failed'), current.get('reason', 'verification unavailable'))
-        binding_state[str(material_type)] = {**previous, 'fingerprint': request['fingerprint'], 'status': status, 'reason': reason, 'updatedAt': int(time.time())}
-    _save_state(state_path, state)
-    approved_jobs = []
-    pending_jobs = []
-    failed_jobs = []
-    reasons: dict[str, str] = {item['spuId']: item['reason'] for item in plan.preflight_failures}
-    for job in plan.prepared.jobs:
-        bindings = state['jobs'].setdefault(job.spu_id, {}).get('material_bindings') or {}
-        statuses = [bindings.get(str(item['materialType']), {}) for item in requests_by_spu.get(job.spu_id, [])]
-        if not statuses and job.spu_id not in reasons:
-            continue
-        if job.spu_id in reasons or any((item.get('status') in {'failed', 'rejected'} for item in statuses)):
-            failed_jobs.append(job)
-            details = [item.get('reason') for item in statuses if item.get('status') in {'failed', 'rejected'}]
-            reasons[job.spu_id] = reasons.get(job.spu_id) or '；'.join(dict.fromkeys(filter(None, details))) or 'binding failed'
-        elif any((item.get('status') in {'pending', 'submitted'} for item in statuses)):
-            pending_jobs.append(job)
-            reasons[job.spu_id] = 'waiting for audit status 4'
-        elif all((item.get('status') == 'approved' for item in statuses)):
-            approved_jobs.append(job)
-            reasons[job.spu_id] = 'all planned materials approved'
-        else:
-            failed_jobs.append(job)
-            reasons[job.spu_id] = 'binding state is incomplete'
-    success_path = _write_binding_workbook(plan.output_dir / '素材绑定成功清单.xlsx', '绑定成功SPU', approved_jobs, reasons)
-    pending_path = _write_binding_workbook(plan.output_dir / '素材绑定审核中清单.xlsx', '审核中SPU', pending_jobs, reasons)
-    failure_path = _write_binding_workbook(plan.output_dir / '素材绑定失败SPU清单.xlsx', '绑定失败SPU', failed_jobs, reasons)
-    failures = tuple((f'SPU {job.spu_id}: {reasons[job.spu_id]}' for job in failed_jobs))
-    return MaterialBindingResult(submitted, len(approved_jobs), len(pending_jobs), len(failed_jobs), browser_required, False, None, success_path, pending_path, failure_path, failures)
+    from pop_binding_plan import execute
+
+    def on_submitted(request, submitted):
+        print(json.dumps({'event':'binding-submitted','spuId':request['spuId'],'materialType':request['materialType'],
+                          'skuCount':len(request['body']['skuMaterials']), 'submittedTypeCount':submitted},
+                         ensure_ascii=False),flush=True)
+
+    def on_readback_start(submitted):
+        print(json.dumps({'event':'binding-readback','submittedTypeCount':submitted,
+                          'message':'正在核对原绑定回执；不重提已受理的请求。'}, ensure_ascii=False),flush=True)
+
+    return execute(client, plan, agent=sys.modules[__name__], on_submitted=on_submitted,
+                   on_readback_start=on_readback_start)
 
 def _model_kinds(job: SpuJob) -> list[str]:
     kinds = []
@@ -3195,7 +3033,8 @@ def reconcile_run_receipts(client: Any, output_dir: str | Path) -> dict[str, Any
     if not output.is_dir() or not any(output.glob('批次*/.state/task.json')):
         raise ValueError('对账目录必须是原任务根目录（包含批次*/.state/task.json），不能指定批次或.state目录')
     from pop_safety import reconcile
-    return reconcile(client, output_dir, sys.modules[__name__])
+    with pop_execution_lock(output):
+        return reconcile(client, output_dir, sys.modules[__name__])
 
 def _parse_excluded_bindings(values: Iterable[str], prepared: PreparedSource) -> frozenset[tuple[str, int]]:
     known_spus = {job.spu_id for job in prepared.jobs}
@@ -3769,7 +3608,7 @@ def run_bind_external_cutouts(args) -> dict[str, Any]:
     category_id = client.resolve_category()
     handoff_by_spu = {cell_text(entry['spuId']): entry for entry in handoff}
     all_skus = sorted({cell_text(sku_id) for entry in handoff for sku_id in entry['skuIds']})
-    current_materials = _query_binding_materials(client, all_skus)
+    current_materials = _query_binding_materials(client, all_skus, material_types=(31,36))
     slot_results: list[dict[str, Any]] = []
     failures: list[str] = []
     skipped: list[dict[str, Any]] = []
@@ -3902,7 +3741,7 @@ def run_bind_external_cutouts(args) -> dict[str, Any]:
             _save_upload_ledger(ledger_path, ledger)
         finally:
             pass
-    readback = _query_binding_materials(client, all_skus)
+    readback = _query_binding_materials(client, all_skus, material_types=(31,36))
     pending_slots = 0
     approved_slots = 0
     missing_slots: list[dict[str, Any]] = []
@@ -4285,6 +4124,8 @@ def build_parser() -> argparse.ArgumentParser:
     cutouts.add_argument('--confirm', required=True)
     for command in (generate, generate_auto, auto):
         command.add_argument('--fee-approval-file', type=Path, help='本次新增信息分素材的商家费用批准回执')
+    from pop_title_session import add_resume_command
+    add_resume_command(sub)
     sub.add_parser('provider-info')
     return parser
 
@@ -4341,6 +4182,12 @@ def merchant_result_summary(payload, output_dir, command):
 
 def main(argv: list[str] | None=None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == 'resume-short-title-import':
+        from heideng_merchant.mature_runtime import registered_browser_profile
+        from pop_title_session import resume
+        result = resume(args, sys.modules[__name__], resolve_profile=registered_browser_profile)
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result['status'] in ('ready-for-import','import-completed-awaiting-review') else 2
     if getattr(args, 'batch_image_handoff', False):
         args.model_cutout_images = False
     if args.command == 'prepare-cutout':

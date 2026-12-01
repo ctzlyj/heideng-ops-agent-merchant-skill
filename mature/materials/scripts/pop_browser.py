@@ -34,12 +34,12 @@ def browser_profile_lock(profile_dir):
     return FileLock(merchant_home() / 'browser-locks' / f'{identity}.lock', timeout=45)
 
 
-def _open(playwright, profile_dir: str, viewport=(1600, 950)):
+def _open(playwright, profile_dir: str, viewport=(1600, 950), *, interactive=False):
     from heideng_merchant.mature_runtime import browser_profile_channel
     channel = browser_profile_channel(profile_dir)
     return playwright.chromium.launch_persistent_context(
         profile_dir, channel=channel, headless=False,
-        args=['--profile-directory=Default', '--no-first-run', '--start-minimized'],
+        args=['--profile-directory=Default', '--no-first-run'] + ([] if interactive else ['--start-minimized']),
         viewport={'width': viewport[0], 'height': viewport[1]},
     )
 
@@ -240,10 +240,8 @@ def _observe_identity(page, expected_shop_name, expected_shop_id):
 
 
 def _open_short_titles(page, evidence, wait_ms):
-    page.goto(WARE_LIST_URL, wait_until='domcontentloaded', timeout=90000)
-    page.wait_for_timeout(wait_ms)
-    if not _has_shop_identity(page,evidence):
-        raise RuntimeError('Target shop browser identity/login could not be verified; no submission')
+    from pop_title_session import navigate_and_verify
+    navigate_and_verify(sys.modules[__name__], page, evidence, wait_ms)
     page.locator('.batch-dropdown-link').hover()
     with page.expect_response(lambda r: 'batchJobService.queryByPage' in r.url, timeout=20000) as loaded:
         page.get_by_text('批量设置短标题', exact=True).filter(visible=True).first.click()

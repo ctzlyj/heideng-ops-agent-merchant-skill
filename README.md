@@ -1,6 +1,8 @@
-# 黑灯运营智能体商家版 0.4.35 · GitHub 源码内测
+# 黑灯运营智能体商家版 0.4.36 · GitHub 源码内测
 
 此源码用于 WorkBuddy 的 jdo-cli 版本。京麦 App 本地 Agent 由京麦团队按 bpcli 适配并独立发布，两端沿用相同的业务判定和回执。
+
+信息分维护可从原图位和原短标题工作簿继续。批量绑定按分块保留意向与回执；短标题多表共用本店已核实的专用浏览器会话。登录或审核仍在等待时，宿主可以继续已获授权的独立工作。
 
 上新前可以直接说“帮我查当前店能不能卖这个商品”。宿主根据商品事实查本店可发末级类目和对应品牌授权；无法确认时保留商品资料，给出具体待核项和资质办理交接。[上新资格与申请说明](references/experience-listing.md)
 
@@ -18,7 +20,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 将下面这句话发给 WorkBuddy 即可安装。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/codex/lts4ai-operation-recovery 安装黑灯运营智能体商家版，按这个链接的源码安装到 WorkBuddy，装好告诉我。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/codex/info-maintenance-resume 安装黑灯运营智能体商家版，按这个链接的源码安装到 WorkBuddy，装好告诉我。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -34,7 +36,7 @@ Mac 上已有连接的商家，继续使用原安装回执绑定的状态目录�
 
 ## 给宿主 Agent 的安装入口
 
-宿主从给定的 GitHub tree 链接解析分支或提交。分支链接先解析为 40 位提交号；在临时目录 Git 检出该提交，核对 `git rev-parse HEAD` 与 `VERSION`，再运行根目录 `install.py`。公开源码可匿名读取。为仅取得源码，可用 `git clone --filter=blob:none --no-checkout --single-branch --branch codex/lts4ai-operation-recovery <仓库URL> <临时目录>`，在该目录执行 `git sparse-checkout set --no-cone "/*" "!/updates/artifacts/"` 和 `git checkout --detach <所选提交>`。宿主遇到分支更新也以商家链接指定的提交为准。
+宿主从给定的 GitHub tree 链接解析分支或提交。分支链接先解析为 40 位提交号；在临时目录 Git 检出该提交，核对 `git rev-parse HEAD` 与 `VERSION`，再运行根目录 `install.py`。公开源码可匿名读取。为仅取得源码，可用 `git clone --filter=blob:none --no-checkout --single-branch --branch codex/info-maintenance-resume <仓库URL> <临时目录>`，在该目录执行 `git sparse-checkout set --no-cone "/*" "!/updates/artifacts/"` 和 `git checkout --detach <所选提交>`。宿主遇到分支更新也以商家链接指定的提交为准。
 
 ```text
 python install.py --host workbuddy --with-runtime --with-official --no-auto-update

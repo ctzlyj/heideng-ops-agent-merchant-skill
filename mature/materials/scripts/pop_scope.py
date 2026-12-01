@@ -296,7 +296,7 @@ def legacy_report(scope, directories, *, agent):
     for directory in directories:
         path = Path(directory)/'.state/task.json'
         if not path.is_file():continue
-        state = json.loads(path.read_text(encoding='utf-8'))
+        state = agent._load_state(path)
         warnings.add('legacy-coverage-unverified')
         for item in (state.get('jobs') or {}).values():
             for record in (item.get('material_bindings') or {}).values():

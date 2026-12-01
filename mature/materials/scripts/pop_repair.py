@@ -362,7 +362,7 @@ def run_rejected_repairs(args,agent=None):
             sku_rows=[];groups=list(agent._chunks(products,10))
             with ThreadPoolExecutor(max_workers=1 if len(groups)<=2 else agent.READ_CONCURRENCY) as reader:
                 for found in reader.map(client.skus,groups):sku_rows.extend(found)
-            originals=agent._query_binding_materials(client,[r['skuId'] for r in rows])
+            originals=agent._query_binding_materials(client,[r['skuId'] for r in rows],material_types=(31,32,33,36))
             scope={'shopIdentity':identity,'rows':rows,'skuSources':{str(r['skuId']):{'logo':r.get('skuImage') or r.get('logo'),'skuName':r.get('skuName')} for r in sku_rows},'originals':originals}
             scope['referenceGranularity'] = getattr(args, 'reference_granularity', None) or 'reference'
             _save(freeze,scope)
@@ -606,8 +606,8 @@ def run_rejected_repairs(args,agent=None):
                 active={str(row['skuId']) for row in fresh}
                 return results+[{'skuId':sku,'kind':kind,'status':record['status'],'receiptReused':True} for sku in saved['request']['skuIds'] if str(sku) in active]
             # Frozen rejection is not proof of a current rejection. Read before paying for a new asset.
-            live=agent._query_binding_materials(client,[str(r['skuId']) for r in fresh]);still_rejected=[]
             slot_type,slot_order=agent.JDO_MATERIAL_SLOTS[kind]
+            live=agent._query_binding_materials(client,[str(r['skuId']) for r in fresh],material_types=(slot_type,));still_rejected=[]
             for row in fresh:
                 sku=str(row['skuId'])
                 found=[m for m in live[sku] if int(m.get('materialType') or 0)==slot_type and int(m.get('order') or 0)==slot_order]
@@ -651,7 +651,7 @@ def run_rejected_repairs(args,agent=None):
                     if resp.get('imgName')!=upload_file.name or not resp.get('imgUrl'):
                         upload['status']='unknown';_save(upload_path,upload);cancel_event.set();raise agent.JdoWriteUncertainError('Repair upload response cannot identify original file')
                     upload.update(status='accepted',url=agent._jd_image_url(resp['imgUrl']));_save(upload_path,upload)
-                ids=[row['skuId'] for row in fresh];current=agent._query_binding_materials(client,ids)
+                ids=[row['skuId'] for row in fresh];current=agent._query_binding_materials(client,ids,material_types=(slot[0],))
                 selected=[]
                 for sku in ids:
                     latest=[m for m in current[sku] if (int(m['materialType']),int(m['order']))==slot]

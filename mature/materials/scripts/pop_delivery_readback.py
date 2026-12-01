@@ -49,7 +49,6 @@ def read_repair_status(client, directory, agent):
     receipt_paths = sorted((directory / 'shared-bindings').glob('*.json'))
     receipt_paths += sorted(directory.glob('*/*-binding.json'))
     requests = []
-    identifiers = set()
     for path in receipt_paths:
         saved = read_json(path, {})
         request = saved.get('request', {})
@@ -57,13 +56,16 @@ def read_repair_status(client, directory, agent):
         if not sku_ids or len(set(sku_ids)) != len(sku_ids) or not set(sku_ids).issubset(scope['originals']):
             raise ValueError('绑定回执超出原维修范围')
         requests.append((path, request, sku_ids))
-        identifiers.update(sku_ids)
-    read_gaps = {}
-    reads = agent._query_binding_materials(client, sorted(identifiers), read_gaps=read_gaps)
+    from pop_audit_scope import read_request_materials
+    reads, read_gaps = read_request_materials(client, (r for _,r,_ in requests), agent.JdoError,
+                                             workers=agent.READ_CONCURRENCY, unavailable_errors=(agent.JdoUnavailableError,))
     rows = []
     for path, request, sku_ids in requests:
+        body_by_sku = {str(row['skuId']):row for row in request['body']['skuMaterials']}
+        if set(sku_ids) != set(body_by_sku) or len(body_by_sku) != len(request['body']['skuMaterials']):
+            raise ValueError('绑定回执 SKU 与原请求不符')
         for sku in sku_ids:
-            single = {**request, 'skuIds':[sku]}
+            single = {**request, 'skuIds':[sku], 'body':{'skuMaterials':[body_by_sku[sku]]}}
             if 'preservedMaterialsBySku' in request:
                 single['preservedMaterialsBySku'] = {sku:request['preservedMaterialsBySku'].get(sku, [])}
             if int(request['materialType']) in read_gaps.get(sku, ()):

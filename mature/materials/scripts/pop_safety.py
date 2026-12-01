@@ -74,10 +74,15 @@ def _zone_image_match(client,name,entry,file,agent):
 def reconcile(client, output_dir, agent):
     output=agent.Path(output_dir);uploads=[];bindings=[];unknown_uploads=[];unknown_bindings=[]
     plan=output/agent.AUTO_MAINTAIN_PLAN_NAME
+    planned_spus = None
+    recorded_spus, status_counts = set(), {}
     if plan.exists():
         frozen=json.loads(plan.read_text(encoding='utf-8'))
         if frozen.get('planHash')!=agent._auto_maintain_plan_hash(frozen):raise ValueError('Frozen reconciliation plan changed')
         if frozen.get('shopIdentity')!=agent._shop_identity(client.seller_info()):raise ValueError('Reconciliation shop does not match the frozen run')
+        jobs = (frozen.get('prepared') or {}).get('jobs')
+        if isinstance(jobs, list):
+            planned_spus = {str(job['spu_id']) for job in jobs}
     for batch in sorted(output.glob('批次*')):
         state_path=batch/'.state/task.json';ledger_path=batch/'.state/upload-ledger.json'
         if not state_path.is_file():continue
@@ -104,32 +109,22 @@ def reconcile(client, output_dir, agent):
             else:
                 entry['status']='unknown';unknown_uploads.append(name)
         agent._save_upload_ledger(ledger_path,ledger)
-        for spu,item in state.get('jobs',{}).items():
-            for kind,receipt in (item.get('material_bindings') or {}).items():
-                if not kind.isdigit() or receipt.get('status') not in {'intent','unknown','submitted'}:continue
-                request=receipt_request(spu,kind,receipt)
-                reason='Original exact request unavailable'
-                status='unknown'
-                if request:
-                    if request.get('fingerprint') and request['fingerprint']!=fingerprint(request['body']):
-                        reason='Saved request fingerprint mismatch'
-                    else:
-                        ids=request['skuIds'];scope=2 if int(kind)==1002 else 1
-                        try:
-                            # Platform readback returns at most50 SKUs per request.
-                            rows=[row for start in range(0,len(ids),50) for row in client.sku_materials(ids[start:start+50],[int(kind)],scope)]
-                            returned=[str(r.get('skuId')) for r in rows]
-                            if len(returned)!=len(ids) or set(returned)!=set(ids):raise ValueError('Incomplete exact SKU readback')
-                            status,reason=agent._evaluate_binding_request(request,{str(r['skuId']):r.get('materials',[]) for r in rows})
-                            if status=='mismatch':status='unknown'
-                            elif status=='failed':status='rejected'
-                        except Exception:
-                            status='unknown';reason='Exact platform readback unavailable or incomplete'
-                receipt.update(status=status,reason=reason,reconciledAt=int(agent.time.time()))
-                if status=='unknown':unknown_bindings.append({'spuId':spu,'materialType':int(kind),'reason':reason})
-                else:bindings.append({'spuId':spu,'materialType':int(kind),'status':status})
+        from pop_audit_scope import reconcile_binding_receipts
+        verified, unresolved = reconcile_binding_receipts(client, state, agent)
+        bindings.extend(verified)
+        unknown_bindings.extend(unresolved)
+        for spu, item in state.get('jobs',{}).items():
+            for kind, record in (item.get('material_bindings') or {}).items():
+                if kind.isdigit():
+                    status = record.get('status') or 'unknown'
+                    status_counts[status] = status_counts.get(status,0) + 1
+                    recorded_spus.add(str(spu))
         agent._save_state(state_path,state)
-    return {'reconciledUploads':uploads,'reconciledBindings':bindings,'unresolvedUploads':unknown_uploads,'unresolvedBindings':unknown_bindings}
+    coverage = {'plannedSpuCount':len(planned_spus) if planned_spus is not None else None,
+                'spusWithBindingRecords':len(recorded_spus), 'recordedTypesByStatus':status_counts,
+                'plannedSpusWithoutBindingRecords':sorted(planned_spus-recorded_spus) if planned_spus is not None else None}
+    return {'reconciledUploads':uploads,'reconciledBindings':bindings,'unresolvedUploads':unknown_uploads,
+            'unresolvedBindings':unknown_bindings,'bindingCoverage':coverage}
 
 
 def atomic_json(path,value,*,compact=False):

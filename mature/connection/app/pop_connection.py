@@ -292,6 +292,17 @@ def finish_pending(home, pending):
             path.unlink()
 
 
+def desktop_for_ready(result, ensure_shortcut, *, readonly=False):
+    """Only a verified, ordinary connection may repair its existing desktop binding."""
+    if (readonly or not result or result.get('status') != 'ready' or not result.get('profile')
+            or 'desktopShortcut' in result):
+        return result
+    identity = result.get('identity') or {k:result.get(k) for k in ('shopName','shopId','venderId')}
+    if not identity.get('venderId') or not identity.get('shopName'):
+        return result
+    return {**result, 'desktopShortcut': ensure_shortcut(result['profile'], identity)}
+
+
 def settle_ready(sl, result, query, requested_profile):
     """A fresh verified identity resolves a prior request, including a lost service response."""
     profile = result.get('profile')

@@ -5,6 +5,7 @@ import time
 import hashlib
 from pathlib import Path
 from pop_safety import atomic_json as _save_receipt
+from pop_title_session import BrowserWait, current_session, title_session
 
 
 def batch_receipt_path(workbook, digest):
@@ -56,6 +57,8 @@ def submit_title_batches(profile_dir, batches, importer, options, *, ledger_path
                 receipt['nextAction']='宿主恢复本店专用浏览器与原文件导入入口，再继续本批；尚无上传请求。'
             else:
                 receipt['nextAction']='先读原批上传或创建任务的回执，核对真实导入任务；结果不明时仅回查。'
+            if isinstance(error, BrowserWait):
+                receipt.update(status=error.status, nextAction=str(error), reason=str(error))
         receipt={**receipt,**batch}
         imports.append(receipt)
         done=completed_batch(receipt,batch['rowCount'])
@@ -138,7 +141,15 @@ def submit_title_source(profile_dir,batches,importer,options,requested=None):
         return submit_title_batches(profile_dir,batches,importer,options,ledger_path=original)
 
 def import_workbook(importer, profile_dir, workbook, *, wait_ms=12000, dry_run=False, expected_shop_name=None,
-                        expected_shop_id=None, receipt_path=None, poll_seconds=60, expected_sha256=None):
+                        expected_shop_id=None, receipt_path=None, poll_seconds=60, expected_sha256=None, expected_source_sha256=None):
+    with title_session(profile_dir, expected_shop_name, expected_shop_id,
+                       Path(workbook).parent/'.state'/'title-browser-session.json'):
+        return _import_workbook(importer,profile_dir,workbook,wait_ms=wait_ms,dry_run=dry_run,
+            expected_shop_name=expected_shop_name,expected_shop_id=expected_shop_id,receipt_path=receipt_path,
+            poll_seconds=poll_seconds,expected_sha256=expected_sha256,expected_source_sha256=expected_source_sha256)
+
+def _import_workbook(importer, profile_dir, workbook, *, wait_ms, dry_run, expected_shop_name,
+                     expected_shop_id, receipt_path, poll_seconds, expected_sha256, expected_source_sha256):
     from pop_title_batches import prepare_import_batches, PriorImportReceipt
     path=Path(workbook)
     options=dict(wait_ms=wait_ms,dry_run=dry_run,expected_shop_name=expected_shop_name,
@@ -155,7 +166,8 @@ def import_workbook(importer, profile_dir, workbook, *, wait_ms=12000, dry_run=F
         except (ValueError,UnicodeError):
             raise ValueError('指定的回执位置已有其他文件或锁，未提交：'+str(receipt_path)) from None
         if old.get('kind') not in ('short-title-import-batches','short-title-ledger-reference'):
-            return importer(profile_dir,workbook,**options,receipt_path=receipt_path,reconcile_only=True)
+            return importer(profile_dir,workbook,**options,receipt_path=receipt_path,reconcile_only=True,
+                            expected_sha256=expected_source_sha256)
     try:
         batches=prepare_import_batches([path],path.parent)
     except PriorImportReceipt as original:
@@ -164,6 +176,8 @@ def import_workbook(importer, profile_dir, workbook, *, wait_ms=12000, dry_run=F
         if Path(original.workbook_path).resolve() != path.resolve():
             return {'status':'prior-batch-reconciliation','originalBatch':result,'receiptPath':str(original.receipt_path)}
         return result
+    if expected_source_sha256 is not None and any(b['sourceSha256']!=expected_source_sha256 for b in batches):
+        raise ValueError('原表在本次续导核对期间已变化，未提交')
     if len(batches)==1 and Path(batches[0]['path']).resolve()==path.resolve():
         batch=batches[0]
         target=receipt_path or batch_receipt_path(path,batch['sha256'])
@@ -173,18 +187,16 @@ def import_workbook(importer, profile_dir, workbook, *, wait_ms=12000, dry_run=F
 
 def visit_title_batch(adapter, playwright,profile_dir,path,content,receipt_path,saved,validation,wait_ms,dry_run,
                        expected_shop_name,expected_shop_id,poll_seconds):
-    context = adapter._open(playwright, profile_dir)
+    page, evidence = current_session().use(adapter, playwright)
+    backend_rows=[]
+    def task_response(resp):
+        if 'batchJobService.queryByPage' not in resp.url:return
+        try:
+            data=resp.json().get('data') or {}
+            backend_rows[:] = data.get('batchJobRecordDtoList') or []
+        except Exception:pass
+    page.on('response',task_response)
     try:
-        page = context.pages[0] if context.pages else context.new_page()
-        backend_rows=[]
-        def task_response(resp):
-            if 'batchJobService.queryByPage' not in resp.url:return
-            try:
-                data=resp.json().get('data') or {}
-                backend_rows[:] = data.get('batchJobRecordDtoList') or []
-            except Exception:pass
-        page.on('response',task_response)
-        evidence = adapter._observe_identity(page, expected_shop_name, expected_shop_id)
         drawer = adapter._open_short_titles(page, evidence, wait_ms)
         if dry_run: return {'status': 'dry-run', 'identityVerified': True}
         task_id = saved.get('taskId')
@@ -267,7 +279,7 @@ def visit_title_batch(adapter, playwright,profile_dir,path,content,receipt_path,
         _save_receipt(receipt_path, saved)
         return saved
     finally:
-        context.close()
+        page.remove_listener('response', task_response)
 
 def import_short_title_batch(adapter, profile_dir: str, workbook: str, *, wait_ms: int=12000, dry_run: bool=False,
                               expected_shop_name=None, expected_shop_id=None, receipt_path=None,
@@ -289,7 +301,7 @@ def import_short_title_batch(adapter, profile_dir: str, workbook: str, *, wait_m
         raise ValueError('Planned short-title workbook changed; no upload')
     receipt_path = Path(receipt_path or batch_receipt_path(path, digest))
     from pop_title_io import FileLock
-    with FileLock(Path(str(receipt_path)+'.lock'), timeout=45), adapter.browser_profile_lock(profile_dir):
+    with title_session(profile_dir,expected_shop_name,expected_shop_id,receipt_path.with_suffix('.browser.json')) as session, FileLock(Path(str(receipt_path)+'.lock'), timeout=45):
         saved = json.loads(receipt_path.read_text(encoding='utf-8')) if receipt_path.exists() else {}
         if (receipt_path.exists() and (not saved or saved.get('sha256') != digest or saved.get('shopName') != expected_shop_name
                                        or str(saved.get('shopId')) != str(expected_shop_id))):
@@ -303,16 +315,21 @@ def import_short_title_batch(adapter, profile_dir: str, workbook: str, *, wait_m
         content = path.read_bytes()
         if hashlib.sha256(content).hexdigest() != digest:
             raise ValueError('Workbook changed since validation; no upload')
-        sync_playwright = adapter._playwright()
-        with sync_playwright() as playwright:
+        playwright = session.playwright(adapter)
+        with adapter.browser_profile_lock(profile_dir):
             return adapter._visit_title_batch(playwright,profile_dir,path,content,receipt_path,saved,validation,wait_ms,dry_run,
-                                      expected_shop_name,expected_shop_id,poll_seconds)
+                                              expected_shop_name,expected_shop_id,poll_seconds)
 
 def _import_options(args, seller):
     return {'expected_shop_name':seller['shopName'],'expected_shop_id':seller['shopId'],
             'poll_seconds':getattr(args,'title_poll_seconds',60)}
 
 def import_delivery(args, files, seller, agent, export_reports=()):
+    with title_session(args.profile_dir, seller['shopName'], seller['shopId'],
+                       Path(args.output_dir)/'.state'/'title-browser-session.json'):
+        return _import_delivery(args,files,seller,agent,export_reports)
+
+def _import_delivery(args, files, seller, agent, export_reports):
     from itertools import groupby
     from pop_title_io import file_sha
     from pop_browser import import_short_titles, submit_title_source, completed_batch, _import_short_title_batch
