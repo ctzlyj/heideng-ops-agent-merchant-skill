@@ -28,7 +28,8 @@ def parse_args(argv):
     parser.add_argument("--image-prompts-file", "--prompt-file", help="宿主逐图设计 JSON，按 plan-batch.json 的图片 key 保存完整提示词")
     parser.add_argument("--lnk", default="")
     parser.add_argument("--max-position", type=int, default=common.DEFAULT_MAX_POSITION)
-    parser.add_argument("--concurrency", type=int, default=8)
+    parser.add_argument("--concurrency", type=int, default=8, help="生图启动时的并发目标，可在原任务运行中调整")
+    parser.add_argument("--max-concurrency", type=int, help="商家或上游明确给出的并发硬上限")
     parser.add_argument("--scope", help="main / detail / both")
     parser.add_argument("--main-positions", default="", help="comma separated, e.g. 1")
     parser.add_argument("--detail-size", default="")
@@ -47,6 +48,8 @@ def parse_args(argv):
 
 def main(argv):
     args = parse_args(argv)
+    if args.concurrency < 1 or (args.max_concurrency is not None and args.max_concurrency < 1):
+        raise ValueError("生图并发与上限需为正整数")
     run = Path(args.run_dir).resolve()
     run.mkdir(parents=True, exist_ok=True)
     for folder in ("products", "sources", "generated", "patch-bodies"):
@@ -66,6 +69,7 @@ def main(argv):
         "size": "1024x1024",
         "maxPosition": args.max_position,
         "concurrency": args.concurrency,
+        "concurrentImageRequests": args.concurrency,
         "scope": args.scope or "both",
         "mainPositions": [
             int(part) for part in str(args.main_positions).replace("，", ",").split(",") if part.strip()
@@ -75,6 +79,8 @@ def main(argv):
         "browserShortcut": args.lnk,
     }
     path = run / "job.json"
+    if args.max_concurrency is not None:
+        job["imageConcurrencyHardLimit"] = args.max_concurrency
     if path.exists():
         raise SystemExit("%s already exists; edit it instead of re-scaffolding" % path)
     configure(job, args)

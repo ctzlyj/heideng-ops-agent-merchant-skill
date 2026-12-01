@@ -56,13 +56,14 @@ def error(call_id, code, message):
 
 
 class FeeSession:
-    def __init__(self, state, send, host_verified):
+    def __init__(self, state, send, verify_host):
         self.state = state
         self.send = send
         self.version = None
         self.ready = False
         self.can_ask = False
-        self.host_verified = host_verified
+        self.verify_host = verify_host
+        self.host_verified = None
         self.pending = {}
 
     def open_form(self, caller, request_id, proof, summary, expires_at):
@@ -123,17 +124,19 @@ class FeeSession:
                  if billing == 'amount' else None)
         def present(request_id, proof, summary, expires_at):
             self.open_form(call_id,request_id,proof,summary,expires_at)
+        if self.can_ask and self.host_verified is None:
+            self.host_verified = self.verify_host() is True
         result = fee_consent.confirm_fee(json.loads(data.decode('utf-8-sig')),self.state,output,
             max_requests=args['max_requests'], billing=billing, price=price, selected_units=args.get('units'),
             new_request=args.get('new_request',False),quote_path=quote, quote_digest=sha256(data).hexdigest(),
-            mode='chat',present_chat=present if self.can_ask else None)
+            mode='chat',present_chat=present if self.can_ask and self.host_verified else None)
         if any(form.caller == call_id for form in self.pending.values()):
             return None
         if 'units' in result:
             result = {'status':'approved','approvalRef':result['approvalRef'],'output':str(output),
                       **fee_consent.budget_balance(result,self.state),'businessExecuted':False}
         if result.get('status') == 'chat-unavailable':
-            result['reason'] = 'host-form-unavailable' if self.host_verified else 'registered-host-unverified'
+            result['reason'] = 'registered-host-unverified' if self.can_ask else 'host-form-unavailable'
         return tool_result(call_id,result)
 
     def handle(self, message):
@@ -163,7 +166,7 @@ class FeeSession:
                 return error(call_id,-32602,'Invalid initialize')
             self.version = requested if requested in VERSIONS else VERSIONS[0]
             elicitation = caps.get('elicitation')
-            self.can_ask = (self.host_verified and self.version in VERSIONS[:2] and isinstance(elicitation,dict) and
+            self.can_ask = (self.version in VERSIONS[:2] and isinstance(elicitation,dict) and
                             (not elicitation or isinstance(elicitation.get('form'),dict)))
             result = {'protocolVersion':self.version,'capabilities':{'tools':{}},
                       'serverInfo':{'name':'heideng-fee','version':VERSION}}
@@ -182,11 +185,11 @@ class FeeSession:
         return {'jsonrpc':'2.0','id':call_id,'result':result}
 
 
-def serve(source, destination, state, *, host_verified):
+def serve(source, destination, state, *, verify_host):
     def send(message):
         destination.write(json.dumps(message,ensure_ascii=False,allow_nan=False)+'\n')
         destination.flush()
-    session = FeeSession(state,send,host_verified)
+    session = FeeSession(state,send,verify_host)
     incoming = queue.Queue()
     def read():
         try:
@@ -235,4 +238,4 @@ if __name__ == '__main__':
     sys.stdin.reconfigure(encoding='utf-8')
     sys.stdout.reconfigure(encoding='utf-8')
     state = args.state or installed_state(ROOT)
-    serve(sys.stdin,sys.stdout,state,host_verified=trusted_launcher(ROOT,state))
+    serve(sys.stdin,sys.stdout,state,verify_host=lambda:trusted_launcher(ROOT,state))

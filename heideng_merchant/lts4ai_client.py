@@ -529,8 +529,8 @@ class SfImage2Client:
         safe_retry = (known_unsent and category in ('rate-limited', 'upstream')
                       and err.get('retryable') is not False)
         # A completed POST is never retried by the HTTP client, including a gateway 429.
-        raw = str(headers.get('Retry-After', ''))
-        retry_after = min(int(raw),86400) if re.fullmatch(r'[0-9]{1,9}',raw) else None
+        from .image_concurrency import retry_after_seconds
+        retry_after = retry_after_seconds(headers.get('Retry-After'))
         return TransportFailure(category, disposition, receipt, safe_retry=safe_retry, retry_after=retry_after)
 
     def _save_payload(self, payload: ImagePayload, output_dir: Path, stem: str) -> OutputImage:

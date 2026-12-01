@@ -25,6 +25,40 @@ def _windows_args(command):
         kernel.LocalFree(address)
 
 
+def _possible_windows_launcher():
+    """Cheap negative filter before launching signature verification. Never establishes trust."""
+    from ctypes import wintypes
+    class Entry(ctypes.Structure):
+        _fields_ = [('size',wintypes.DWORD),('usage',wintypes.DWORD),('pid',wintypes.DWORD),
+                    ('heap',ctypes.c_size_t),('module',wintypes.DWORD),('threads',wintypes.DWORD),
+                    ('parent',wintypes.DWORD),('priority',wintypes.LONG),('flags',wintypes.DWORD),
+                    ('name',wintypes.WCHAR*260)]
+    kernel = ctypes.WinDLL('kernel32',use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD,wintypes.DWORD)
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel.Process32FirstW.argtypes = kernel.Process32NextW.argtypes = (wintypes.HANDLE,ctypes.POINTER(Entry))
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel.CreateToolhelp32Snapshot(2,0)
+    if handle == wintypes.HANDLE(-1).value:
+        return False
+    parents = {}
+    try:
+        entry = Entry()
+        entry.size = ctypes.sizeof(entry)
+        more = kernel.Process32FirstW(handle,ctypes.byref(entry))
+        while more:
+            parents[entry.pid] = (entry.name.casefold(), entry.parent)
+            more = kernel.Process32NextW(handle,ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(handle)
+    name, parent = parents.get(os.getppid(),('',0))
+    if name in ('python.exe','pythonw.exe'):
+        name, parent = parents.get(parent,('',0))
+    if name == 'node.exe':
+        name, _ = parents.get(parent,('',0))
+    return name == 'workbuddy.exe'
+
+
 def _windows_parents():
     # Fetch only the short, direct launch chain. Command lines stay in memory for entrypoint comparison.
     system_dir = ctypes.create_unicode_buffer(32768)
@@ -168,7 +202,7 @@ def trusted_launcher(package, state):
                 or not Path(entry['command']).samefile(sys.executable)):
             return False
         if os.name == 'nt':
-            return _windows_host(_windows_parents(),launch,directory.parent)
+            return _possible_windows_launcher() and _windows_host(_windows_parents(),launch,directory.parent)
         if sys.platform == 'darwin':
             return _mac_host()
     except (AttributeError,OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):

@@ -1,6 +1,7 @@
 """Paid refresh dispatch with synthetic images, real local consent ledgers and a fake provider."""
 from contextlib import redirect_stdout
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -119,17 +120,34 @@ class RefreshGenerationRecoveryTests(unittest.TestCase):
         self.assertEqual(self.ledger()['a']['status'],'not-submitted')
         self.assertEqual(len(self.central()['attempts']),2)
 
-    def test_shared_capacity_contract_through_merchant_generation(self):
-        from tests.pop_image_concurrency_contract import check_capacity
-        from heideng_merchant import mature_runtime
-        from scripts.merchant import main as merchant
-        root = self.run.parent
-        skills = root/'skills'
+    def install_source(self):
+        skills = self.run.parent/'skills'
         repo = Path(__file__).resolve().parents[1]
         subprocess.run([sys.executable,str(repo/'install.py'),'--offline','--no-auto-update',
                         '--skills-dir',str(skills),'--state',str(self.state)], check=True,capture_output=True)
-        installed = skills/'heideng-ops-agent-merchant'
+        return skills/'heideng-ops-agent-merchant'
+
+    def run_installed(self, installed, port, *flags):
+        from heideng_merchant import mature_runtime
+        from scripts.merchant import main as merchant
         original_run = subprocess.run
+        def local_provider(cmd, **options):
+            # Bind only the installed worker's remote SDK origin to the loopback fixture.
+            if len(cmd) > 4 and Path(cmd[3]).name == 'mature_entry.py':
+                setup = ("import runpy,sys;sys.argv=sys.argv[1:];"
+                         f"sys.path.insert(0,{str(installed)!r});from heideng_merchant import mature_image;"
+                         f"mature_image.ENDPOINT='http://127.0.0.1:{port}/v1';"
+                         "runpy.run_path(sys.argv[0],run_name='__main__')")
+                cmd = [*cmd[:3],'-c',setup,*cmd[3:]]
+            return original_run(cmd, **options)
+        with patch.object(mature_runtime,'PACKAGE_ROOT',installed), patch.object(subprocess,'run',side_effect=local_provider):
+            return merchant(['--state',str(self.state),'run','--entry','scripts/generate.py','image-refresh',
+                             '--',str(self.run),*flags])
+
+    def test_shared_capacity_contract_through_merchant_generation(self):
+        from tests.pop_image_concurrency_contract import check_capacity
+        root = self.run.parent
+        installed = self.install_source()
 
         def run_case(limits, expected_peak):
             self.run = root/f'capacity-{expected_peak}'
@@ -172,23 +190,70 @@ class RefreshGenerationRecoveryTests(unittest.TestCase):
             self.addCleanup(server.server_close)
             self.addCleanup(server.shutdown)
             threading.Thread(target=server.serve_forever,daemon=True).start()
-            def local_provider(cmd, **options):
-                # Keep the installed dispatcher, child environment and ledger. Bind only the SDK origin to the fixture.
-                if len(cmd) > 4 and Path(cmd[3]).name == 'mature_entry.py':
-                    setup = ("import runpy,sys;sys.argv=sys.argv[1:];"
-                             f"sys.path.insert(0,{str(installed)!r});from heideng_merchant import mature_image;"
-                             f"mature_image.ENDPOINT='http://127.0.0.1:{server.server_port}/v1';"
-                             "runpy.run_path(sys.argv[0],run_name='__main__')")
-                    cmd = [*cmd[:3],'-c',setup,*cmd[3:]]
-                return original_run(cmd, **options)
-            with patch.object(mature_runtime,'PACKAGE_ROOT',installed), patch.object(subprocess,'run',side_effect=local_provider):
-                code = merchant(['--state',str(self.state),'run','--entry','scripts/generate.py','image-refresh',
-                                 '--',str(self.run),*(arg for key in keys[::2] for arg in ('--unit',key))])
-                self.assertEqual(code,0)
+            flags = [arg for key in keys[::2] for arg in ('--unit',key)]
+            self.assertEqual(self.run_installed(installed, server.server_port, *flags),0)
             self.assertEqual(len(self.central()['attempts']),calls)
             return peak,calls
 
         check_capacity(run_case)
+
+    def test_live_host_changes_the_original_installed_batch_without_extra_attempts(self):
+        from tests.pop_live_concurrency_contract import exercise_live
+        installed = self.install_source()
+        keys = [f'live-{n}' for n in range(8)]
+        self.prepare(keys,len(keys))
+        job = self.common.load_json(self.run/'job.json')
+        self.common.save_json(self.run/'job.json',{**job,'concurrency':2,'concurrentImageRequests':2})
+        permits, png, calls = threading.Semaphore(0), self.image, []
+        class HeldImages(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                envelope = b'Content-Type: '+self.headers['Content-Type'].encode()+b'\r\n\r\n'+body
+                form = BytesParser(policy=policy.default).parsebytes(envelope)
+                key = next(part.get_content() for part in form.iter_parts()
+                           if part.get_param('name', header='content-disposition') == 'prompt')
+                calls.append(key)
+                if not permits.acquire(timeout=120):
+                    self.send_error(503)
+                    return
+                self.send_response(200)
+                self.send_header('Content-Type','image/png')
+                self.end_headers()
+                self.wfile.write(png)
+
+        server = ThreadingHTTPServer(('127.0.0.1',0),HeldImages)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        direct = subprocess.run
+        def control(*flags):
+            cmd = [sys.executable,str(installed/'scripts/merchant.py'),'--state',str(self.state),'run',
+                   '--entry','scripts/generate.py','image-refresh','--',str(self.run),*flags]
+            res = direct(cmd, capture_output=True, encoding='utf-8', timeout=45)
+            self.assertEqual(res.returncode,0,res.stdout[-900:])
+            return json.loads(res.stdout.strip().splitlines()[-1])
+        def set_limit(n, *, generation_id=None, hard_limit=None):
+            flags = ['--set-concurrency',str(n)]
+            if generation_id is not None:
+                flags += ['--generation-id',generation_id]
+            if hard_limit is not None:
+                flags += ['--max-concurrency',str(hard_limit)]
+            return control(*flags)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            live = executor.submit(self.run_installed, installed, server.server_port)
+            try:
+                exercise_live(lambda:control('--progress')['liveConcurrency'],set_limit,permits.release,
+                              lambda:self.assertEqual(live.result(timeout=120),0),initial=2,raised=4)
+            finally:
+                permits.release(16)
+        self.assertCountEqual(calls,keys)
+        self.assertEqual(len(self.central()['attempts']),8)
+        self.assertEqual(self.run_installed(installed, server.server_port),0)
+        self.assertCountEqual(calls,keys)
+        self.assertEqual(len(self.central()['attempts']),8)
 
     def test_account_pause_is_durable_and_only_exact_resume_starts_the_other_slot(self):
         self.prepare(['a','b'],2)
@@ -209,6 +274,73 @@ class RefreshGenerationRecoveryTests(unittest.TestCase):
             self.call('--resume-stop-id',pause['stopId'])
         self.assertEqual(self.calls,['a','b'])
         self.assertEqual(self.ledger()['b']['status'],'succeeded')
+
+    def test_inactive_controls_and_rate_limit_feedback_cannot_authorize_replay(self):
+        self.prepare(['a','b'],2)
+        before = (self.run/'fee-approval.json').read_bytes()
+        with self.assertRaises(ValueError):
+            self.call('--set-concurrency','4')
+        self.assertEqual(self.central()['attempts'],{})
+        self.transport({'a':[self.error('rate-limited','unknown',http_status=429,request_id='fixture-429',
+                                       retry_after=2)], 'b':[True]})
+        with self.assertRaises(SystemExit):
+            self.call()
+        with redirect_stdout(StringIO()) as out:
+            self.call('--progress')
+        summary = json.loads(out.getvalue())
+        self.assertEqual(summary['rateLimitAttemptCount'],1)
+        signal = summary['recentRateLimits'][0]
+        self.assertEqual((signal['httpStatus'],signal['retryAfter'],signal['disposition'],signal['safeRetry']),
+                         (429,2,'unknown',False))
+        with self.assertRaises(ValueError):
+            self.call('--set-concurrency','3')
+        with self.assertRaises(SystemExit):
+            self.call()
+        self.assertCountEqual(self.calls,['a','b'])
+        self.assertEqual((self.run/'fee-approval.json').read_bytes(),before)
+
+    def test_job_creation_records_workers_separately_from_a_real_hard_limit(self):
+        new_job = load('fixture_live_job', SOURCE/'scripts/new_job.py')
+        job_dir = self.run.parent/'initial'
+        args = ['new_job.py',str(job_dir),'--profile','fixture','--vender-id','1','--shop-name','Fixture']
+        new_job.main([*args,'--concurrency','12','--max-concurrency','15'])
+        job = self.common.load_job(job_dir)
+        self.assertEqual((self.gen.worker_limit(job, default_request_limit=8),self.gen.hard_limit_from(job)),(12,15))
+        # Existing merchant jobs retain the prior launch setting; neither setting records a hard limit.
+        self.assertEqual(self.gen.worker_limit({'concurrency':24}, default_request_limit=8),8)
+        self.assertIsNone(self.gen.hard_limit_from({'concurrency':2,'concurrentImageRequests':2}))
+
+    def test_stale_control_or_attempt_to_raise_a_real_cap_cannot_change_the_original_order(self):
+        from heideng_merchant import image_concurrency
+        from tests.pop_live_concurrency_contract import check_limits_and_feedback
+        check_limits_and_feedback(image_concurrency,self.gen.FileLock,self.run.parent/'shared-feedback')
+        self.prepare(['a','b'],2)
+        with self.gen.LiveBatch(self.run,initial=1,total=2,lock=self.gen.FileLock) as batch:
+            self.call('--set-concurrency','2','--generation-id',batch.id,'--max-concurrency','2')
+            with self.assertRaises(ValueError):
+                self.call('--set-concurrency','1','--generation-id','old-generation')
+            with self.assertRaises(ValueError):
+                self.call('--set-concurrency','3','--generation-id',batch.id,'--max-concurrency','4')
+            scope = self.gen.live_progress(self.run,lock=self.gen.FileLock)
+            self.assertEqual((scope['generationId'],scope['targetConcurrency'],scope['hardLimit']),(batch.id,2,2))
+        self.assertEqual(self.central()['attempts'],{})
+
+    def test_host_can_tighten_before_first_reservation_and_resume_without_replaying_unknown(self):
+        self.prepare(['a','b','c'],3)
+        self.transport({'a':[self.error('authentication','unknown',http_status=401)], 'b':[True], 'c':[True]})
+        with self.assertRaises(SystemExit):
+            self.call('--concurrency','4','--max-concurrency','1')
+        paused = self.gen.generation_status(self.run)
+        self.assertEqual(self.calls,['a'])
+        self.assertEqual(paused['liveConcurrency']['hardLimit'],1)
+        self.assertEqual(paused['liveConcurrency']['initialConcurrency'],1)
+        self.assertEqual(len(self.central()['attempts']),1)
+        with self.assertRaises(SystemExit):
+            self.call('--resume-stop-id',paused['pause']['stopId'],'--concurrency','5')
+        running = self.gen.generation_status(self.run)['liveConcurrency']
+        self.assertEqual((running['initialConcurrency'],running['hardLimit']),(1,1))
+        self.assertCountEqual(self.calls,['a','b','c'])
+        self.assertEqual(len(self.central()['attempts']),3)
 
     def test_progress_uses_receipts_without_rehashing_or_another_dispatch(self):
         self.prepare(['a','b','c','d'],4)

@@ -108,3 +108,9 @@ class ImageDeliveryReceipts(unittest.TestCase):
                          (200,'original-reply','unknown',False))
         self.assertEqual(error.diagnostics, {'transportPhase':'reading-response-body','transportReason':'incomplete-response'})
         self.assertEqual(self.calls, ['truncated'])
+
+    def test_gateway_retry_after_date_survives_without_granting_a_replay(self):
+        from email.utils import formatdate
+        with patch('heideng_merchant.image_concurrency.time.time',return_value=1700000000):
+            limited = self.failure('date',429,{}, {'Retry-After':formatdate(1700090000,usegmt=True)})
+        self.assertEqual((limited.retry_after,limited.disposition,limited.safe_retry),(90000,'unknown',False))

@@ -54,7 +54,7 @@ class FeeWaitTests(unittest.TestCase):
                 f"import sys\nsys.path.insert(0,{str(ROOT)!r})\nfrom pathlib import Path\n"
                 "from scripts.workbuddy_fee_mcp import serve\n"
                 "sys.stdin.reconfigure(encoding='utf-8')\nsys.stdout.reconfigure(encoding='utf-8')\n"
-                f"serve(sys.stdin,sys.stdout,Path({str(self.state)!r}),host_verified=True)\n",encoding='utf8')
+                f"serve(sys.stdin,sys.stdout,Path({str(self.state)!r}),verify_host=lambda:True)\n",encoding='utf8')
             args = [str(fixture)]
         proc = subprocess.Popen([sys.executable, '-I', '-B', *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 encoding='utf-8')
@@ -185,6 +185,24 @@ class FeeWaitTests(unittest.TestCase):
             self.assertEqual((result['status'],result['reason']),('chat-unavailable','registered-host-unverified'))
             self.assertFalse(self.output.exists())
             self.assertFalse((self.state/'fee-consents').exists())
+
+    def test_list_and_handshake_never_wait_for_launcher_verification(self):
+        from scripts.workbuddy_fee_mcp import FeeSession
+        from unittest.mock import Mock
+        verify = Mock(return_value=False)
+        session = FeeSession(self.state,lambda _:None,verify)
+        def send(**values):
+            return session.handle({'jsonrpc':'2.0', **values})
+        send(id=1, method='initialize',params={'protocolVersion':'2025-11-25','capabilities':{'elicitation':{}}})
+        send(method='notifications/initialized')
+        self.assertIn('tools',send(id=2,method='tools/list')['result'])
+        verify.assert_not_called()
+        args = {'quote':str(self.quote),'output':str(self.output),'max_requests':1}
+        for n in (3,4):
+            reply = send(id=n,method='tools/call',params={'name':'confirm_image_fee','arguments':args})
+            self.assertEqual(json.loads(reply['result']['content'][0]['text'])['reason'],'registered-host-unverified')
+        verify.assert_called_once_with()
+        self.assertFalse(self.output.exists())
 
     def test_original_command_returns_and_original_page_alone_delivers_usable_grant(self):
         screens = Queue()
