@@ -36,7 +36,10 @@
     "heideng_merchant/image_budget.py",
     "heideng_merchant/fee_consent.py",
     "heideng_merchant/fee_wait.py",
+    "heideng_merchant/workbuddy_fee_connector.py",
+    "heideng_merchant/workbuddy_fee_peer.py",
     "scripts/fee_wait_worker.py",
+    "scripts/workbuddy_fee_mcp.py",
     "heideng_merchant/sku_image_edit.py",
     "heideng_merchant/overlay_preview.py",
     "heideng_merchant/gallery_patch.py",
@@ -90,6 +93,7 @@
     "heideng_merchant/sale_attr_templates.py",
     "heideng_merchant/pop_gallery.py",
     "maintenance/shared-pop.json",
-    "heideng_merchant/shop_copy_router.py"
+    "heideng_merchant/shop_copy_router.py",
+    "heideng_merchant/image_concurrency.py"
   ]
 }

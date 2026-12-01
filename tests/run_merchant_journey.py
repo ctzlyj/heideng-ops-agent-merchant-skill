@@ -182,10 +182,19 @@ def main():
             if proc.returncode:
                 raise RuntimeError(f'Isolated merchant command failed ({proc.returncode}): {proc.stdout} {proc.stderr}')
             return proc.stdout
+        connector_config = home/'.workbuddy/mcp.json'
+        connector_config.parent.mkdir(exist_ok=True)
+        existing_server = {'command': 'fixture-only', 'disabled': True}
+        connector_config.write_text(json.dumps({'mcpServers': {'other': existing_server}}), encoding='utf-8')
         installed = json.loads(run([ROOT/'install.py','--home',home,'--state',state,'--host','workbuddy',
                                     '--offline','--no-auto-update']))
         assert installed['version'] == (ROOT/'VERSION').read_text().strip()
         target = home/'.workbuddy/skills/heideng-ops-agent-merchant'
+        assert installed['chatFeeConfirmation']['status'] == 'registered'
+        servers = json.loads(connector_config.read_bytes())['mcpServers']
+        assert servers['other'] == existing_server
+        assert servers['heideng-fee']['args'] == ['-I','-B',str(target/'scripts/workbuddy_fee_mcp.py'),'--state',str(state)]
+        assert (target/'scripts/workbuddy_fee_mcp.py').is_file()
         receipt = json.loads((target/'.merchant-install.json').read_bytes())
         assert receipt['sourceManifestSha256'] == receipt['files']['package-manifest.json']
         assert 'archiveSha256' not in receipt

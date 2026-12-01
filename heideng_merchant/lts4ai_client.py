@@ -13,6 +13,7 @@ import math
 import os
 import re
 import socket
+import ssl
 import threading
 import struct
 import subprocess
@@ -477,8 +478,20 @@ class SfImage2Client:
                 raise self._http_error(error.code, body_bytes, error.headers or {}) from None
             except (http.client.HTTPException, OSError) as error:
                 reason = getattr(error, 'reason', error)
-                not_sent = not self.last_receipt() and isinstance(reason, (socket.gaierror, ConnectionRefusedError))
-                raise TransportFailure('transport', 'not-submitted' if not_sent else 'unknown', self.last_receipt(),
+                receipt = self.last_receipt()
+                not_sent = not receipt and isinstance(reason, (socket.gaierror, ConnectionRefusedError))
+                receipt['transportPhase'] = 'reading-response-body' if receipt else 'before-response-headers'
+                for exc_type, label in ((socket.gaierror,'dns'), (ConnectionRefusedError,'connection-refused'),
+                                        (http.client.RemoteDisconnected,'remote-disconnected'),
+                                        (TimeoutError,'timeout'), (ConnectionResetError,'connection-reset'),
+                                        (ConnectionAbortedError,'connection-aborted'), (ssl.SSLError,'tls'),
+                                        (http.client.IncompleteRead,'incomplete-response')):
+                    if isinstance(reason, exc_type):
+                        receipt['transportReason'] = label
+                        break
+                else:
+                    receipt['transportReason'] = 'other-network-error'
+                raise TransportFailure('transport', 'not-submitted' if not_sent else 'unknown', receipt,
                                        safe_retry=not_sent) from None
         raise SkillError("LTS4AI request failed after retries.")
 
@@ -492,6 +505,8 @@ class SfImage2Client:
         receipt = self._capture_receipt(status, headers, err)
         code = str(err.get('code','')).upper()
         category = _IMAGE_ERROR_CATEGORIES.get(code)
+        if category is not None:
+            receipt['providerCode'] = code
         if category is None:
             if status == 402 or status == 403 and 'quota' in _provider_error_message(body).lower():
                 category = 'quota'

@@ -46,6 +46,8 @@
 
 ## 宿主逐图设计和增量费用
 
+整批提速时，先沿用真实商品范围、可复用成图和已批准预算。用原任务的并发设置及本轮回执判断是否调整并发：有平台限额或 Retry-After 时按回执执行；只有历史未知或单张成功不能据此认定限流。后台执行期间用原任务生成入口的 `--progress` 报告首张和阶段进度，交付时再用 `--status` 核验成图文件。等待生图时可并行做已授权的独立工作。
+
 诊断失败图时，先从原任务目录运行生成入口的 `--status` 核对原图位、请求状态和额度记录。若商家已批准的原报价仍覆盖该图位和本次请求，从原任务执行 `run --entry scripts/generate.py image-refresh -- <原任务目录> --unit <原计划图位键> --fee-approval-file <原费用回执>`。单张调用真实模型也可能产生费用；单独脚本直接调用 SDK 的试图不在原生成账本中，汇总费用时要另列已知请求、未核账请求和供应商实扣。仅核对网络或本地环境时不发起模型生成。
 
 
@@ -53,7 +55,7 @@
 
 - 整店刷新从 `plan-batch.json` 读取图位、用途、商品及原图 URL。下载原图后，以图片 key 为键，将逐图提示词字符串写入任务目录 `host-prompts.json`。对同一张图在不同商品或主图、详情中的用途分别设计。执行 `generate.py <run> --quote-only` 可读取报价，也可用 `--image-prompts-file` 指定该 JSON。
 - 矩阵任务以 `matrix_listing.py snapshot` 取得真实 `material.mainImages`。将沿用的 stem 放入 `variants.json` 的 `keep` 数组，将要生成的逐图设计写为 `variants.<variant>.prompts.<stem>`。运行 `generate --run <run> --variant <v> --quote-only` 查看增量。复刻上新使用 [复刻模式](../mature/listing/references/jd-hot-replica-mode.md) 的来源清单。
-- 用 `image-quote.json` 打开本机 `confirm-image-fee`，商家查看张数、用途、次数及费用上限后确认。宿主把输出传给 `--fee-approval-file`；继续原进度时复用对应回执。详见[执行策略](execution-policy.md)。
+- 用 `image-quote.json` 发起费用确认。WorkBuddy 优先在已注册的 `heideng-fee` 连接器中调用 `confirm_image_fee`，商家在对话内查看范围与费用上限并批准或拒绝。缺少宿主表单时可用本机 `confirm-image-fee`。宿主把输出传给 `--fee-approval-file`；继续原进度时复用对应回执。详见[执行策略](execution-policy.md)。
 
 ## 经验与接口限制要分开
 

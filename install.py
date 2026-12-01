@@ -82,6 +82,9 @@ def main(argv=None):
    if args.no_auto_update:set_enabled(state,False)
    result['automaticUpdates']=update_status(state)
   else:result['automaticUpdates']={'enabled':False,'reason':'publisher-trust-not-configured'}
+  if args.host=='workbuddy' and target==target_directory('workbuddy',args.home):
+   from heideng_merchant.workbuddy_fee_connector import configure as configure_fee_connector
+   result['chatFeeConfirmation']=configure_fee_connector(Path(args.home).resolve() if args.home else Path.home(),target,state)
   result.update(skill=SKILL_NAME,stateRoot=str(state),statusArgv=[sys.executable,str(target/'scripts/merchant.py'),'--state',str(state),'status'],requiresManualCommands=False,employeeDependencies=False,next='可以告诉我店名了。')
   from heideng_merchant.mature_runtime import status as mature_status
   result['matureCapabilities']=mature_status()

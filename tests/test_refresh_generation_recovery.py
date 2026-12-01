@@ -8,6 +8,8 @@ from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -117,6 +119,77 @@ class RefreshGenerationRecoveryTests(unittest.TestCase):
         self.assertEqual(self.ledger()['a']['status'],'not-submitted')
         self.assertEqual(len(self.central()['attempts']),2)
 
+    def test_shared_capacity_contract_through_merchant_generation(self):
+        from tests.pop_image_concurrency_contract import check_capacity
+        from heideng_merchant import mature_runtime
+        from scripts.merchant import main as merchant
+        root = self.run.parent
+        skills = root/'skills'
+        repo = Path(__file__).resolve().parents[1]
+        subprocess.run([sys.executable,str(repo/'install.py'),'--offline','--no-auto-update',
+                        '--skills-dir',str(skills),'--state',str(self.state)], check=True,capture_output=True)
+        installed = skills/'heideng-ops-agent-merchant'
+        original_run = subprocess.run
+
+        def run_case(limits, expected_peak):
+            self.run = root/f'capacity-{expected_peak}'
+            (self.run/'sources').mkdir(parents=True)
+            keys = [f'capacity-{expected_peak}-{i:02}' for i in range(16)]
+            self.prepare(keys,len(keys))
+            job = self.common.load_json(self.run/'job.json')
+            self.common.save_json(self.run/'job.json',{**job,**limits})
+            active = peak = calls = 0
+            lock = threading.Lock()
+            overlap = threading.Event()
+
+            png = self.image
+            class Provider(BaseHTTPRequestHandler):
+                def log_message(self, *_):
+                    pass
+
+                def do_POST(self):
+                    nonlocal active, peak, calls
+                    self.rfile.read(int(self.headers['Content-Length']))
+                    with lock:
+                        calls += 1
+                        active += 1
+                        peak = max(peak,active)
+                        if active >= expected_peak:
+                            overlap.set()
+                    try:
+                        if not overlap.wait(8):
+                            self.send_error(503)
+                            return
+                        self.send_response(200)
+                        self.send_header('Content-Type','image/png')
+                        self.end_headers()
+                        self.wfile.write(png)
+                    finally:
+                        with lock:
+                            active -= 1
+
+            server = ThreadingHTTPServer(('127.0.0.1',0),Provider)
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            def local_provider(cmd, **options):
+                # Keep the installed dispatcher, child environment and ledger. Bind only the SDK origin to the fixture.
+                if len(cmd) > 4 and Path(cmd[3]).name == 'mature_entry.py':
+                    setup = ("import runpy,sys;sys.argv=sys.argv[1:];"
+                             f"sys.path.insert(0,{str(installed)!r});from heideng_merchant import mature_image;"
+                             f"mature_image.ENDPOINT='http://127.0.0.1:{server.server_port}/v1';"
+                             "runpy.run_path(sys.argv[0],run_name='__main__')")
+                    cmd = [*cmd[:3],'-c',setup,*cmd[3:]]
+                return original_run(cmd, **options)
+            with patch.object(mature_runtime,'PACKAGE_ROOT',installed), patch.object(subprocess,'run',side_effect=local_provider):
+                code = merchant(['--state',str(self.state),'run','--entry','scripts/generate.py','image-refresh',
+                                 '--',str(self.run),*(arg for key in keys[::2] for arg in ('--unit',key))])
+                self.assertEqual(code,0)
+            self.assertEqual(len(self.central()['attempts']),calls)
+            return peak,calls
+
+        check_capacity(run_case)
+
     def test_account_pause_is_durable_and_only_exact_resume_starts_the_other_slot(self):
         self.prepare(['a','b'],2)
         self.transport({'a':[self.error('authentication','unknown',http_status=401)], 'b':[True]})
@@ -136,6 +209,34 @@ class RefreshGenerationRecoveryTests(unittest.TestCase):
             self.call('--resume-stop-id',pause['stopId'])
         self.assertEqual(self.calls,['a','b'])
         self.assertEqual(self.ledger()['b']['status'],'succeeded')
+
+    def test_progress_uses_receipts_without_rehashing_or_another_dispatch(self):
+        self.prepare(['a','b','c','d'],4)
+        job = self.common.load_json(self.run/'job.json')
+        self.common.save_json(self.run/'job.json',{**job,'concurrency':8,'concurrentImageRequests':2})
+        def send(*, prompt, **_):
+            self.calls.append(prompt)
+            return self.image
+        with patch.object(self.gen.PinnedClient,'edit_image',side_effect=send), \
+                patch.object(self.gen.PinnedClient,'last_receipt',return_value={'httpStatus':200}):
+            with redirect_stdout(StringIO()) as out:
+                self.call('--unit','a','--unit','c')
+        self.assertIn('"event": "first-image-ready"',out.getvalue())
+        ledger = self.ledger()
+        self.assertEqual(ledger['a']['model'],ledger['c']['model'])
+        self.assertCountEqual(self.calls,['a','c'])
+        self.assertEqual(len(self.central()['attempts']),2)
+        with patch.object(self.gen,'local_output',side_effect=AssertionError('progress read generated bytes')), \
+                redirect_stdout(StringIO()) as out:
+            self.call('--progress')
+        summary = json.loads(out.getvalue())
+        self.assertEqual(summary['configuredConcurrency'],2)
+        self.assertEqual(summary['counts'],{'succeeded':2,'not-started':2})
+        self.assertEqual(summary['httpStatuses'],{'200':2})
+        self.assertEqual(summary['byModel'][ledger['a']['model']]['timedSuccessCount'],2)
+        self.assertIn(summary['firstSuccess']['key'],('a','c'))
+        self.assertGreaterEqual(summary['lastCompletionAt'],summary['firstDispatchAt'])
+        self.assertEqual(summary['awaitingFinalReceipt'],0)
 
     def test_explicit_stop_is_idempotent_and_legacy_uncertain_receipts_survive_resume(self):
         self.prepare(['a','b'],2)

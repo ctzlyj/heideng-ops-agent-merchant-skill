@@ -39,10 +39,10 @@
       "adapted": true
     },
     "scripts/generate.py": {
-      "upstreamCommit": "2ee34f806a3944a8faa6a332d92a65ef80585734",
+      "upstreamCommit": "6fa101a21aca178f518654eb9147469f509daf58",
       "upstreamPath": "scripts/generate.py",
-      "upstreamSha256": "e59f6b9a544a810b49f97f7252fa8bbdee5a24679448b1afb9f16b8b411b2d7d",
-      "sha256": "1b2de6595704bde18a47cae4492e08a1544d7b74f9f7765f0b56437d04d3bc28",
+      "upstreamSha256": "be5408fa722b4f5fd9496b3964666588988a1e799d7630fed95fb6b26c92bbce",
+      "sha256": "468c9304a6631eb17da310a1d319b3b5d2e9d9ca801223bef2012db07fe40fd4",
       "adapted": true
     },
     "scripts/image_patch_update.py": {
@@ -68,7 +68,7 @@
       "adapted": true
     },
     "scripts/patch.py": {
-      "upstreamCommit": "2ee34f806a3944a8faa6a332d92a65ef80585734",
+      "upstreamCommit": "6fa101a21aca178f518654eb9147469f509daf58",
       "upstreamPath": "scripts/patch.py",
       "upstreamSha256": "e4ab22e6d093bd8cd1a2bd10b03d445dec454f90d2fe7edbdeca6e20e965c59c",
       "sha256": "e4ab22e6d093bd8cd1a2bd10b03d445dec454f90d2fe7edbdeca6e20e965c59c",
@@ -90,7 +90,7 @@
       "adapted": true
     },
     "scripts/report.py": {
-      "upstreamCommit": "2ee34f806a3944a8faa6a332d92a65ef80585734",
+      "upstreamCommit": "6fa101a21aca178f518654eb9147469f509daf58",
       "upstreamPath": "scripts/report.py",
       "upstreamSha256": "f6aca31248e2dfe8d3524ab3c6df472bae02e16675acabb3c26465bf9cba2056",
       "sha256": "f6aca31248e2dfe8d3524ab3c6df472bae02e16675acabb3c26465bf9cba2056",
@@ -107,14 +107,14 @@
       "adapted": true
     },
     "scripts/upload.py": {
-      "upstreamCommit": "2ee34f806a3944a8faa6a332d92a65ef80585734",
+      "upstreamCommit": "6fa101a21aca178f518654eb9147469f509daf58",
       "upstreamPath": "scripts/upload.py",
       "upstreamSha256": "c8a1a57df3cdf4568be9f941b373e88c6e921d3f5516709a948276a4caa7f49d",
       "sha256": "c8a1a57df3cdf4568be9f941b373e88c6e921d3f5516709a948276a4caa7f49d",
       "adapted": false
     },
     "scripts/verify.py": {
-      "upstreamCommit": "2ee34f806a3944a8faa6a332d92a65ef80585734",
+      "upstreamCommit": "6fa101a21aca178f518654eb9147469f509daf58",
       "upstreamPath": "scripts/verify.py",
       "upstreamSha256": "8d6e5a7105e21129709ab66a5e23cb93781f06e9267156482fa50fe843695899",
       "sha256": "8d6e5a7105e21129709ab66a5e23cb93781f06e9267156482fa50fe843695899",

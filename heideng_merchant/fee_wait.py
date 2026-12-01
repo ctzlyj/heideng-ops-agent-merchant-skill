@@ -55,8 +55,11 @@ def _public(record):
     if record['status'] == 'approved':
         reply.update(approvalRef=record['body']['approval']['approvalRef'],output=record['body']['output'])
     elif record['status'] == 'awaiting-merchant':
-        reply.update(nextAction='在已打开的本机费用窗口选择，随后查询同一 requestId。', pollAfterSeconds=2)
-    elif record['status'] in ('ui-unavailable','interrupted','expired'):
+        where = '原 WorkBuddy 会话的费用卡片' if record['body']['mode'] == 'chat' else '已打开的本机费用窗口'
+        reply.update(nextAction=f'在{where}选择，随后查询同一 requestId。', pollAfterSeconds=2)
+    elif record['status'] == 'response-unverified':
+        reply['nextAction'] = '宿主返回的表单决定无法核实，本次尚未批准。先核对原费用单。'
+    elif record['status'] in ('ui-unavailable','interrupted','expired','cancelled'):
         reply['nextAction'] = '原单未批准。商家仍要确认时可用原报价 --new-request；桌面原生方式可加 --ui native。'
     elif record['status'] in ('quote-changed','output-changed'):
         reply['nextAction'] = '原报价或交付路径已变化；请核对原任务、现有批准记录与当前报价。'
@@ -96,9 +99,9 @@ def _start(state, request_id, proof):
 
 
 def begin_locked(state, index, approval, lines, quote_path, quote_digest, output, *, mode, new_request, seconds,
-                 prior_approval=None):
+                 prior_approval=None, can_present=True):
     """Caller holds the existing per-quote/terms lock through record creation and one worker launch."""
-    if mode not in ('page','native') or type(seconds) is not int or not 1 <= seconds <= 900:
+    if mode not in ('page','native','chat') or type(seconds) is not int or not 1 <= seconds <= 900:
         raise ValueError('确认方式或等待时限无效')
     pointer = read_json(index,{})
     previous_id = pointer.get('requestId')
@@ -109,6 +112,8 @@ def begin_locked(state, index, approval, lines, quote_path, quote_digest, output
         current = _advance(state,path,index,previous)
         if current['status'] == 'awaiting-merchant' or (not new_request and current['status'] != 'approved'):
             return previous_id, None
+    if not can_present:
+        return None, None
     rid = 'fee-wait-'+uuid4().hex
     path = _file(state,rid)
     destination = Path(output).resolve()
@@ -120,6 +125,8 @@ def begin_locked(state, index, approval, lines, quote_path, quote_digest, output
     if prior_approval:
         body['priorApprovalRef'] = prior_approval
     record = {'id':rid,'key':index.stem,'body':body,'status':'awaiting-merchant'}
+    if mode == 'chat':
+        record['workerPid'] = os.getpid()
     atomic_json(path,record)
     proof = secrets.token_urlsafe(32)
     atomic_json(index,{'requestId':rid,'requestSha256':_digest(body),'decisionVerifier':sha256(proof.encode()).hexdigest()})
@@ -202,7 +209,7 @@ def _valid_proof(pointer, proof):
 
 
 def finish(state, request_id, action, proof):
-    if action not in ('approved','declined','ui-unavailable'):
+    if action not in ('approved','declined','cancelled','ui-unavailable','interrupted','response-unverified'):
         raise ValueError('无效费用决定')
     path, index = _source(state,request_id)
     with FileLock(index.with_suffix('.lock')):

@@ -23,7 +23,7 @@
     },
     "refresh": {
       "repository": "ctzlyj/jingmai-batch-image-refresh-skill",
-      "commit": "2ee34f806a3944a8faa6a332d92a65ef80585734",
+      "commit": "6fa101a21aca178f518654eb9147469f509daf58",
       "files": {
         "mature/refresh/scripts/upload.py": {
           "source": "scripts/upload.py",
@@ -60,6 +60,14 @@
         "tests/pop_refresh_cli_contract.py": {
           "source": "tests/pop_refresh_cli_contract.py",
           "sha256": "0c67c7fbefb0d49776a059c7a935030fe887a6a2b84b05b8d21f00b3a098dac7"
+        },
+        "heideng_merchant/image_concurrency.py": {
+          "source": "scripts/image_concurrency.py",
+          "sha256": "0d58ac18b12dbde5455c337e23442d5413de774e1961965a88381593575fe4a5"
+        },
+        "tests/pop_image_concurrency_contract.py": {
+          "source": "tests/pop_image_concurrency_contract.py",
+          "sha256": "941d9267bd404fb951e3dd3aaeb5ce806b10068a47201f4f1876b0f6bd911377"
         }
       }
     },
