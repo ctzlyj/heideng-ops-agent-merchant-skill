@@ -51,13 +51,31 @@ def record_nonacceptance(approval, directory, reservation, unit):
         atomic_json(path, record)
 
 
-def charge_attempt(approval, *, directory, fingerprint, intent, unit=None, retry_of=None, original_ref=None):
+def verify_image_operation(directory, unit, row, shop, product_id):
+    """Check the original paid reservation without authorizing or charging another attempt."""
+    path = _receipt_path(merchant_home(), row.get('approvalRef'))
+    record = read_json(path, {})
+    approval = record.get('approval', {})
+    attempt = record.get('attempts', {}).get(row.get('reservationId'), {})
+    original = attempt.get('operation')
+    expected = {'id':row['operationId'], 'model':row.get('model'), 'size':row.get('size'),
+                'productId':str(product_id)}
+    if (not original or original != expected or str(row.get('productId')) != str(product_id)
+            or approval.get('scope', {}).get('shop') != shop or unit not in approval.get('units', [])
+            or attempt.get('unit') != unit or attempt.get('directory') != str(Path(directory).resolve())):
+        raise ValueError('图位、店铺或操作号与原费用预占不一致')
+
+
+def charge_attempt(approval, *, directory, fingerprint, intent, unit=None, retry_of=None, original_ref=None,
+                   operation=None):
     """Count an intent before dispatch, including copies of the same task directory."""
     path = verified_receipt(approval)
     with FileLock(path.with_suffix('.lock')):
         record = read_json(path)
         attempts = record['attempts']
         entry = {'directory': str(Path(directory).resolve()), 'intent':intent}
+        if operation is not None:
+            entry.update(operation=operation, unit=unit)
         if retry_of is not None:
             original = record if original_ref == approval['approvalRef'] else read_json(
                 _receipt_path(merchant_home(), original_ref), {})

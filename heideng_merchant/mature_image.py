@@ -51,8 +51,10 @@ def merchant_key():
     return value
 
 class MerchantImageClient:
-    def __init__(self, key=None, model=MODEL):
-        _check_image_access()
+    def __init__(self, key=None, model=MODEL, *, recovery_only=False):
+        self.recovery_only = recovery_only
+        if not recovery_only:
+            _check_image_access()
         if model not in MODELS:
             raise SafetyError('merchant-image-model-not-configured')
         self.client = lts4ai_client.SfImage2Client(key or merchant_key(), base_url=ENDPOINT, model=model, retries=0)
@@ -61,20 +63,31 @@ class MerchantImageClient:
         read = getattr(self.client, 'last_receipt', None)
         return read() if callable(read) else {}
 
-    def edit(self, *, prompt, images, size='1024x1024'):
+    def recover(self, operation_id, *, size):
+        return self.client.recover_operation(operation_id, size=size)
+
+    def edit(self, *, prompt, images, size='1024x1024', operation_id=None):
+        if self.recovery_only:
+            raise SafetyError('read-only image recovery cannot generate')
         _check_image_access()
         try:
             references = lts4ai_client.validate_reference_images([Path(x) for x in images]) if images else []
             lts4ai_client._require_prompt(prompt)
             lts4ai_client.validate_resolution(size)
+            if operation_id is not None:
+                lts4ai_client.validate_image_operation(operation_id, size)
         except (lts4ai_client.SkillError, OSError, ValueError):
             raise ImageDeliveryError('local-before-send','not-submitted') from None
         with tempfile.TemporaryDirectory(prefix='merchant-image-result-') as directory:
             try:
+                options = {"operation_id":operation_id} if operation_id is not None else {}
                 if references:
-                    result = self.client.edit(prompt, references, size, Path(directory))
+                    result = self.client.edit(prompt, references, size, Path(directory), **options)
                 else:
-                    result = self.client.generate(prompt, size, Path(directory))
+                    result = self.client.generate(prompt, size, Path(directory), **options)
+                if operation_id is not None:
+                    # The tracked SDK path has already verified dimensions and fully decoded the original image.
+                    return result.path.read_bytes()
                 with Image.open(result.path) as image:
                     image.load()
                     output = io.BytesIO()
@@ -85,11 +98,13 @@ class MerchantImageClient:
                 raise ImageDeliveryError(error.category,error.disposition,http_status=info.get('httpStatus'),
                     request_id=info.get('requestId'),upstream_request_id=info.get('upstreamRequestId'),
                     recovery_id=info.get('recoveryId'),retry_after=error.retry_after,safe_retry=error.safe_retry,
-                    diagnostics={k:info[k] for k in ('providerCode','transportPhase','transportReason') if k in info}) from None
+                    diagnostics={k:info[k] for k in ('providerCode','transportPhase','transportReason','operationTimingMs')
+                                 if k in info}) from None
             except (lts4ai_client.SkillError, OSError, ValueError):
                 info = self.last_receipt()
                 raise ImageDeliveryError('invalid-result',http_status=info.get('httpStatus'),
-                                         request_id=info.get('requestId')) from None
+                                         request_id=info.get('requestId'),
+                                         diagnostics={k:info[k] for k in ('operationTimingMs',) if k in info}) from None
 
 
 def _check_image_access():
