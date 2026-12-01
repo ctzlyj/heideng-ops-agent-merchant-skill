@@ -23,7 +23,7 @@ from refresh_runtime import refresh_selection
 
 UNDERLINE = Font(name="Microsoft YaHei", size=10, underline="single", color="0563C1")
 HEADERS = [
-    "商品ID",
+    "后台商品ID（SPU）",
     "商品标题",
     "主图组数",
     "主图数",
@@ -47,6 +47,8 @@ HEADERS = [
     "长图回读位数",
     "计划选中首图组",
     "本次未选首图组",
+    "前台SKU链接用途",
+    "前台SKU链接",
 ]
 
 
@@ -168,6 +170,10 @@ def progress(plan, generation, uploads, patches, verification):
             "finalVerifiedProducts": independent, "noTargetProducts": no_targets,
             "finalVerifiedMainSlots": passed_slots,
             "mainSlotReadback": slots, "rectangleReadback": rectangles, "mainGroupCoverage":refresh_selection.plan_group_coverage(plan),
+            "firstImageSkuScopes": [refresh_selection.scope_receipt({'productId':row['productId'], **row['firstImageScope']},
+                                      patches.get(str(row['productId'])) or {})
+                                    for row in plan.get('products', []) if row.get('firstImageScope')],
+            "skuLinkLookup": "--sku-handoff --sku-id <原商品链接中的SKU编号>",
             "consumerPageStatus": "unchecked"}
 
 
@@ -236,6 +242,16 @@ def rejected_rows(plan, generation):
     return rows
 
 
+def buyer_link(product):
+    scope = product.get("firstImageScope") or {}
+    if scope.get("skuId") and scope.get("buyerUrl"):
+        return "目标SKU（买家页待核）", scope["buyerUrl"]
+    representative = scope.get("viewingSku") or {}
+    if representative.get("buyerUrl"):
+        return "代表SKU（仅查看商品）", representative["buyerUrl"]
+    return "", ""
+
+
 def build_xlsx(run, job, identity, plan, verification, patches, generation, label, counts=None):
     workbook = Workbook()
     sheet = workbook.active
@@ -298,17 +314,18 @@ def build_xlsx(run, job, identity, plan, verification, patches, generation, labe
                 rect.get("afterSlots") if needs_main else None,
                 product.get("selectedGroupCount"),
                 product.get("unselectedGroupCount"),
+                *buyer_link(product),
             ]
         )
         row = sheet.max_row
-        for column, target in ((15, main_compare), (16, detail_compare)):
+        for column, target in ((15, main_compare), (16, detail_compare), (26, buyer_link(product)[1])):
             cell = sheet.cell(row=row, column=column)
             if target:
                 cell.hyperlink = target
                 cell.font = UNDERLINE
 
     sheet.freeze_panes = "A2"
-    widths = [16, 50, 9, 9, 12, 9, 9, 9, 9, 9, 9, 9, 8, 26, 32, 34, 15, 20, 16, 22, 16, 16, 18, 18]
+    widths = [20, 50, 9, 9, 12, 9, 9, 9, 9, 9, 9, 9, 8, 26, 32, 34, 15, 20, 16, 22, 16, 16, 18, 18, 26, 45]
     for index, width in enumerate(widths, 1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     for row in sheet.iter_rows(min_row=2):
@@ -442,7 +459,10 @@ def build_markdown(run, job, identity, plan, verification, generation, uploads, 
                       product_verdict(plan, product, entry, needs_main, known)])
         if entry.get("problems"):
             facts.append(readback_problems(entry))
-        lines.append("- %s %s：%s" % (product["productId"], product["title"][:22], "，".join(facts)))
+        purpose, url = buyer_link(product)
+        if url:
+            facts.append(f"[{purpose}]({url})")
+        lines.append("- 后台商品ID %s %s：%s" % (product["productId"], product["title"][:22], "，".join(facts)))
     lines += [
         "",
         "## 交付物",
@@ -466,6 +486,13 @@ def main(argv):
     verification = common.load_json(run / "final-verification.json")
     if not plan:
         raise SystemExit("missing plan-batch.json")
+    if "--sku-handoff" in argv[2:]:
+        sku, pids = refresh_selection.expected_sku_argument([arg for arg in argv[2:] if arg != "--sku-handoff"], '--sku-id')
+        rows = refresh_selection.sku_handoff(job, plan, run, pids, common.clean_url, lookup_sku_id=sku)
+        patches = common.load_json(run / "patch-results.json") or {}
+        rows = [refresh_selection.scope_receipt(row, patches.get(str(row["productId"])) or {}) for row in rows]
+        print(json.dumps({"products": rows, "writes": 0, "paidRequests": 0}, ensure_ascii=False))
+        return
     identity = common.load_json(run / "identity.json") or {
         "shopName": job["shopName"],
         "venderId": job["venderId"],
@@ -478,6 +505,16 @@ def main(argv):
         return
     if not verification:
         raise SystemExit("missing final-verification.json; use --progress to read current receipts")
+    if plan.get("selectionMode") and any("firstImageScope" not in p for p in plan.get("products", [])):
+        # An archived legacy run can still deliver its original report without SKU links.
+        try:
+            rows = refresh_selection.sku_handoff(job, plan, run, [], common.clean_url)
+        except (KeyError, TypeError, ValueError, OSError):
+            rows = []
+        scopes = {row['productId']:row for row in rows}
+        for product in plan["products"]:
+            if product["productId"] in scopes:
+                product["firstImageScope"] = scopes[product["productId"]]
     label = str(job.get("label") or datetime.now().strftime("%Y%m%d"))
 
     counts = progress(plan, generation, uploads, patches, verification)

@@ -1,11 +1,12 @@
 """Freeze the merchant's physical first-image slots and their distinct creative assets."""
 from hashlib import sha256
+import argparse
 import json
 import os
 from pathlib import Path
 import tempfile
 
-from .pop_gallery import PUBLIC_GROUP, gallery_owners, gallery_readback, snapshot
+from .pop_gallery import PUBLIC_GROUP, first_image_scope, gallery_owners, gallery_readback, pilot_group, snapshot
 from .refresh_storage import file_sha, read_json, configure_design
 
 
@@ -285,7 +286,8 @@ def print_group_coverage(plan):
         for row in coverage['products']:
             if row['totalGroups'] > 1 and row['unselectedGroups']:
                 print('商品 {productId} 有 {totalGroups} 套主图，per-link 仅选 {selectedGroups} 套，'
-                      '未覆盖 {unselectedGroups} 套。全部图组首图可另选 all-groups。'.format(**row))
+                      '未覆盖 {unselectedGroups} 套。按 SKU 试发前请核对 --sku-handoff；'
+                      '明确交办全部图组时可另选 all-groups。'.format(**row))
 
 
 def derive(plan, spec, snapshots, listed, clean_url):
@@ -339,6 +341,7 @@ def derive(plan, spec, snapshots, listed, clean_url):
         if not slots:
             continue
         product.update(selectedSlots=slots, positions=list(assets.values()), uniqueImages=len(assets),
+                       firstImageScope=first_image_scope(state, chosen, clean_url),
                        listStatus=listed[pid], sourceProductId=spec['sourceByProduct'].get(str(pid)),
                        baselineSha256=digest(snapshots[pid]))
         products.append(product)
@@ -368,6 +371,63 @@ def verify_frozen(job, plan, run=None):
             baseline = read_json(Path(run) / 'products' / str(pid) / 'before-apply.json')
             if baseline is None or digest(baseline) != product['baselineSha256']:
                 raise ValueError(f'原任务商品 {pid} 的冻结快照缺失或已变化')
+
+
+def expected_sku_argument(arguments, option='--expect-sku-id'):
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument(option, dest='sku_ids', action='append', default=[])
+    options, rest = parser.parse_known_args(arguments)
+    values = options.sku_ids
+    if len(values) > 1 or any(not value.isascii() or not value.isdecimal() for value in values):
+        raise ValueError('单 SKU 试发需提供一个真实 SKU 编号')
+    return (values[0] if values else None), rest
+
+
+def sku_handoff(job, plan, run, product_ids, clean_url, *, expect_sku_id=None, lookup_sku_id=None):
+    """Read the original frozen slots, including selections created before firstImageScope was recorded."""
+    verify_frozen(job, plan, run)
+    if not plan.get('selectionMode') or plan.get('scopes') != ['main'] or plan.get('positionFilter') != [1]:
+        raise ValueError('需要已冻结到首图位置的原计划；请按目标 SKU 核对单图试发入口')
+    wanted = set(map(str, product_ids))
+    products = [p for p in plan['products'] if not wanted or str(p['productId']) in wanted]
+    if not products or wanted - {str(p['productId']) for p in products}:
+        raise ValueError('指定商品不在原冻结计划')
+    if expect_sku_id is not None and len(products) != 1:
+        raise ValueError('本次授权仅覆盖一个 SKU，原任务包含多个商品，请按目标 SKU 创建单图计划')
+    rows = []
+    for product in products:
+        pid = product['productId']
+        state = snapshot(read_json(Path(run)/'products'/str(pid)/'before-apply.json'), pid)
+        if lookup_sku_id is not None and lookup_sku_id not in state['skus']:
+            continue
+        slots = product['selectedSlots']
+        if not slots or any(slot['position'] != 1 for slot in slots):
+            raise ValueError('原任务缺少可核验的首图位置')
+        scope = first_image_scope(state, (slot['group'] for slot in slots), clean_url)
+        if lookup_sku_id is not None:
+            mapped = scope['mappedSkuIds']
+            scope['requestedSku'] = {'skuId':lookup_sku_id, 'buyerUrl':f'https://item.jd.com/{lookup_sku_id}.html',
+                                     'firstGroupSelected':lookup_sku_id in mapped if mapped is not None else None}
+        if expect_sku_id is not None:
+            group = pilot_group(state, expect_sku_id)
+            if (len(slots) != 1 or len(product['positions']) != 1 or slots[0]['group'] != group
+                    or scope.get('skuId') != expect_sku_id):
+                raise ValueError('原任务首图范围与本次指定 SKU 不一致，请复用原样张按该 SKU 的独立图组试发')
+        rows.append({'productId': pid, 'selectionMode': plan['selectionMode'], **scope})
+    if lookup_sku_id is not None and len(rows) != 1:
+        raise ValueError('该 SKU 无法在指定商品的原冻结规格中唯一定位，未构造买家链接')
+    return rows
+
+
+def scope_receipt(row, receipt):
+    """Keep a valid viewing link distinct from evidence that its specific first image was changed."""
+    sku = row.get('skuId')
+    edited = receipt.get('firstImageScope') or {}
+    verified = (sku and receipt.get('ok') and receipt.get('status') == 'verified-in-edit-detail'
+                and receipt.get('changedSlots') == 1 and not receipt.get('missingKeys')
+                and edited.get('skuId') == sku and edited.get('selectedFirstGroups') == row['selectedFirstGroups'])
+    return {**row, 'editDetailStatus': receipt.get('status', 'no-readback'),
+            'verifiedSkuId': sku if verified else None}
 
 
 def import_sample(run, job, designs, ledger):

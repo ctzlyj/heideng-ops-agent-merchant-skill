@@ -1,4 +1,4 @@
-# 黑灯运营智能体商家版 0.4.36 · GitHub 源码内测
+# 黑灯运营智能体商家版 0.4.37 · GitHub 源码内测
 
 此源码用于 WorkBuddy 的 jdo-cli 版本。京麦 App 本地 Agent 由京麦团队按 bpcli 适配并独立发布，两端沿用相同的业务判定和回执。
 
@@ -20,7 +20,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 将下面这句话发给 WorkBuddy 即可安装。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/codex/info-maintenance-resume 安装黑灯运营智能体商家版，按这个链接的源码安装到 WorkBuddy，装好告诉我。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/codex/workbuddy-single-sku-delivery 安装黑灯运营智能体商家版，按这个链接的源码安装到 WorkBuddy，装好告诉我。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -36,13 +36,13 @@ Mac 上已有连接的商家，继续使用原安装回执绑定的状态目录�
 
 ## 给宿主 Agent 的安装入口
 
-宿主从给定的 GitHub tree 链接解析分支或提交。分支链接先解析为 40 位提交号；在临时目录 Git 检出该提交，核对 `git rev-parse HEAD` 与 `VERSION`，再运行根目录 `install.py`。公开源码可匿名读取。为仅取得源码，可用 `git clone --filter=blob:none --no-checkout --single-branch --branch codex/info-maintenance-resume <仓库URL> <临时目录>`，在该目录执行 `git sparse-checkout set --no-cone "/*" "!/updates/artifacts/"` 和 `git checkout --detach <所选提交>`。宿主遇到分支更新也以商家链接指定的提交为准。
+宿主从给定的 GitHub tree 链接解析分支或提交。分支链接先解析为 40 位提交号；在临时目录 Git 检出该提交，核对 `git rev-parse HEAD` 与 `VERSION`，再运行根目录 `install.py`。公开源码可匿名读取。为仅取得源码，可用 `git clone --filter=blob:none --no-checkout --single-branch --branch codex/workbuddy-single-sku-delivery <仓库URL> <临时目录>`，在该目录执行 `git sparse-checkout set --no-cone "/*" "!/updates/artifacts/"` 和 `git checkout --detach <所选提交>`。宿主遇到分支更新也以商家链接指定的提交为准。
 
 ```text
-python install.py --host workbuddy --with-runtime --with-official --no-auto-update
+python install.py --host workbuddy --with-runtime --with-official --no-auto-update --expected-commit <本次固定的40位Git提交> --summary
 ```
 
-安装器直接按文件清单校验、安装源码。本内测用新提交链接升级，安装命令会关闭该安装的稳定归档自动更新。用安装回执的 `statusArgv` 核对版本和状态目录；向商家报告已装版本和确实还待准备的能力。标准在线安装会同时准备神经抠图依赖和固定 SHA 的 Lite 权重（首次约 214MiB）；离线或下载失败时，按回执单独恢复相应组件。
+安装器直接按文件清单校验、安装源码。使用 `--summary` 时读取短回执中的实际版本、来源提交、核验文件数、工作目录和组件状态，完整短回执保存在 `summaryFile`。仅交办升级时在交付安装结果后结束；恢复旧经营任务使用另外的交办。本内测用新提交链接升级，安装命令会关闭该安装的稳定归档自动更新。用安装回执的 `statusArgv` 核对版本和状态目录；向商家报告已装版本和确实还待准备的能力。标准在线安装会同时准备神经抠图依赖和固定 SHA 的 Lite 权重（首次约 214MiB）；离线或下载失败时，按回执单独恢复相应组件。
 
 若同机装有旧市场专家 `heideng-merchant-beta`，本次 GitHub 入口的名称是 `heideng-ops-agent-merchant`。宿主按安装回执的目录调用本版；旧任务、原授权和未知写入仍在它们各自的状态目录。接到“继续上次”时先定位原任务与平台结果，再判断本次还需要做什么。首次连接在商家实际交办后进行。
 

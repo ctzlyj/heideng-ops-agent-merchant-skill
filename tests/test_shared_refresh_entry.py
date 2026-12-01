@@ -89,7 +89,8 @@ def contract(scripts):
             "size": "1024x1024", "outputSha256": old_hash}})
         bulk = run / "bulk"
         new_job.main(["new_job", str(bulk), "--products", "41", "--profile", "fixture", "--shop-name",
-                      "fixture", "--vender-id", "1", "--main-selection", "per-link", "--approved-sample", str(sample)])
+                      "fixture", "--vender-id", "1", "--main-selection", "sku", "--sku-id", "71",
+                      "--approved-sample", str(sample)])
         with patch.object(common, "connect", return_value=cli), patch.object(common, "verify_identity", return_value=shop), \
                 patch.object(common, "apply_detail", return_value=before):
             build_plan.main(["build_plan", str(bulk)])

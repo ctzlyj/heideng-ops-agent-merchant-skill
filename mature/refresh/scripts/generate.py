@@ -1,6 +1,7 @@
 """Generate host-designed images from the scoped plan, retaining original paid receipts."""
 
 import argparse
+from collections import Counter
 import hashlib
 import io
 import json
@@ -332,6 +333,7 @@ def recover_original(run, product_ids, units):
     path = run/'internal-generation.json'
     ledger = common.load_json(path) or {}
     counts, clients = {}, {}
+    local_validation_counts, provider_reason_counts = Counter(), Counter()
     for key in dict.fromkeys(units or tasks):
         row = ledger.get(key) or {}
         if row.get('status') == 'succeeded' and local_output(run, key, row) == 'verified':
@@ -348,6 +350,11 @@ def recover_original(run, product_ids, units):
             if model not in clients:
                 clients[model] = MerchantImageClient(merchant_key(), model=model, recovery_only=True)
             receipt, image = clients[model].recover(row['operationId'], size=row['size'])
+            local_code = receipt.get('localValidation', {}).get('code')
+            if local_code:
+                local_validation_counts[local_code] += 1
+            if receipt.get('providerReason'):
+                provider_reason_counts[receipt['providerReason']] += 1
             result = receipt.get('reason') or receipt.get('recovery') or 'unknown'
             updated = {**row, 'operationRecovery':receipt, 'recoveryCheckedAt':time.time()}
             if row.get('status') == 'succeeded':
@@ -361,7 +368,7 @@ def recover_original(run, product_ids, units):
                 else:
                     # Preserve the original POST and its timings in attemptHistory.
                     for field in ('category','httpStatus','providerCode','transportPhase','transportReason',
-                                  'retryAfter','retryNotBefore','localOutput','elapsed'):
+                                  'retryAfter','retryNotBefore','localOutput','localValidation','elapsed'):
                         updated.pop(field, None)
                     updated.update(status='succeeded', disposition='recovered', finishedAt=time.time(),
                                    safeRetry=False, **output)
@@ -379,6 +386,7 @@ def recover_original(run, product_ids, units):
         delivery_status = 'partial'
     print(json.dumps({'scopeCount':total, 'delivered':delivered, 'undelivered':total-delivered,
                       'deliveryStatus':delivery_status, 'recoveryCounts':counts, 'generationPosts':0,
+                      'localValidationCounts':local_validation_counts, 'providerReasonCounts':provider_reason_counts,
                       'receiptFile':str(path)}, ensure_ascii=False))
 
 

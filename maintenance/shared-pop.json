@@ -23,15 +23,15 @@
     },
     "refresh": {
       "repository": "ctzlyj/jingmai-batch-image-refresh-skill",
-      "commit": "34a456f46c8bd19dd46321d79a0968bc06f364fe",
+      "commit": "48c871b180a839dd0860b1b5531f07f2a3a18cde",
       "files": {
         "mature/refresh/scripts/upload.py": {
           "source": "scripts/upload.py",
-          "sha256": "c8a1a57df3cdf4568be9f941b373e88c6e921d3f5516709a948276a4caa7f49d"
+          "sha256": "4900635374d51d60d20ce38ceb15bde3d72048628d927f27a8f09c9429ad50bd"
         },
         "mature/refresh/scripts/patch.py": {
           "source": "scripts/patch.py",
-          "sha256": "e4ab22e6d093bd8cd1a2bd10b03d445dec454f90d2fe7edbdeca6e20e965c59c"
+          "sha256": "986334bc373b1309ba854f91b622822b2a52668a11178bcd95528943808bae40"
         },
         "mature/refresh/scripts/verify.py": {
           "source": "scripts/verify.py",
@@ -39,7 +39,7 @@
         },
         "mature/refresh/scripts/report.py": {
           "source": "scripts/report.py",
-          "sha256": "f6aca31248e2dfe8d3524ab3c6df472bae02e16675acabb3c26465bf9cba2056"
+          "sha256": "52eca74494108186b612e8e982d8ef11ac3b7e0b1782c338186e74c7839137c2"
         },
         "heideng_merchant/media_upload.py": {
           "source": "scripts/pop_refresh/media_upload.py",
@@ -47,19 +47,19 @@
         },
         "heideng_merchant/pop_gallery.py": {
           "source": "scripts/pop_refresh/pop_gallery.py",
-          "sha256": "11ec2dd3576cd047b1418ba2327ed490b08d41ac73c617bd28a38d880c8cd67a"
+          "sha256": "1957f6f6df7a1d6bcc00d5901c5ab64b7956240198bc0e32b441e2fe05d29291"
         },
         "heideng_merchant/refresh_selection.py": {
           "source": "scripts/pop_refresh/refresh_selection.py",
-          "sha256": "054297ac2f9ca7a45ac3fcca00c26366a76c0057b37d961b7669b5bc01797599"
+          "sha256": "654d471de50fbda00dd13d3b82c73c3c0540878f13a18012e150a6edfc1ef24a"
         },
         "tests/test_shared_refresh_entry.py": {
           "source": "tests/test_shared_refresh_entry.py",
-          "sha256": "602748b9b85bae1926d67dd4ec2bb8411bd10f91936f454597ddc0b41be38be2"
+          "sha256": "a949fef0bab9aea4e5dd07656aff2d9fafec45b5d3fd0d484cffbb16c79dcf4a"
         },
         "tests/pop_refresh_cli_contract.py": {
           "source": "tests/pop_refresh_cli_contract.py",
-          "sha256": "0c67c7fbefb0d49776a059c7a935030fe887a6a2b84b05b8d21f00b3a098dac7"
+          "sha256": "89fc693c9e3c9ad680325768a8f054cdf3a9d9d2e5c84b2c7d348cd6340ad6c4"
         },
         "heideng_merchant/image_concurrency.py": {
           "source": "scripts/image_concurrency.py",
