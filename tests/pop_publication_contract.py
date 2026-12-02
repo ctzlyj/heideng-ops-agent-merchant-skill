@@ -128,7 +128,8 @@ def run(root, entries):
         simulate_platform_steps(*later)
         # Even an internally consistent newly frozen plan can't consume the old publication decision.
         directory, job, changed = later
-        changed["tasks"][next(iter(changed["tasks"]))]["prompt"] += " synthetic revised creative"
+        task = next(iter(changed["tasks"].values()))
+        task["prompt"] = task.get("prompt", "") + " synthetic revised creative"
         old_hash = changed.pop("selectionSha256")
         changed["selectionSha256"] = refresh_selection.digest(changed)
         common.save_json(directory / "plan-batch.json", changed)
