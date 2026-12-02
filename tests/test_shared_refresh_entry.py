@@ -109,7 +109,8 @@ def contract(scripts):
         cli.upload.side_effect = TimeoutError("lost accepted upload receipt")
         with patch.object(common, "connect", return_value=cli), patch.object(common, "verify_identity"), \
                 patch.object(upload, "media_space", return_value=("zone", 6)):
-            expect_failure(upload.main, ["upload.py", str(run)])
+            from refresh_runtime import refresh_selection
+            expect_failure(upload.main, ["upload.py", str(run), "--publish-plan", refresh_selection.digest(plan)])
             old = common.load_json(run / "uploads.json")[keys[0]]
             assert old["status"] == "unknown" and cli.upload.call_count == 1
             cli.get.return_value = {"data": [{"imgId": "1", "imgName": old["platformName"], "imgSize": len(original),

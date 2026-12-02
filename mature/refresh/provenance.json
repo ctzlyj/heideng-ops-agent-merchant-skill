@@ -56,10 +56,10 @@
       "adapted": false
     },
     "scripts/new_job.py": {
-      "upstreamCommit": "34a456f46c8bd19dd46321d79a0968bc06f364fe",
+      "upstreamCommit": "f63df8d7b8e0c8dbeb8a62b23e02723c770e1ffc",
       "upstreamPath": "scripts/new_job.py",
-      "upstreamSha256": "3cde4cbd8571459400a7a8f8fa684d8128654cad31bc4c8d2f679a1241bf8c3d",
-      "sha256": "5b11b0290576feb39679305a0e0f710addc5e4f980f39dc0c5411e52748e7480",
+      "upstreamSha256": "eb430e9fdc6d82ade1fca79f3a49d5ee7b320ec18112c015f4bf124d2cc569e6",
+      "sha256": "f492a48f9bcbd7d4bee34718dc6cd6911714a9839df675f8f91cfdc575f283b9",
       "adapted": true
     },
     "scripts/no_window.py": {
@@ -68,15 +68,17 @@
       "adapted": true
     },
     "scripts/patch.py": {
-      "upstreamCommit": "48c871b180a839dd0860b1b5531f07f2a3a18cde",
+      "upstreamCommit": "f63df8d7b8e0c8dbeb8a62b23e02723c770e1ffc",
       "upstreamPath": "scripts/patch.py",
-      "upstreamSha256": "986334bc373b1309ba854f91b622822b2a52668a11178bcd95528943808bae40",
-      "sha256": "986334bc373b1309ba854f91b622822b2a52668a11178bcd95528943808bae40",
+      "upstreamSha256": "5c11ecbc9210fc4e24a0c214f6a75ebc2b180391101079ed9a995e4c3098ee1d",
+      "sha256": "5c11ecbc9210fc4e24a0c214f6a75ebc2b180391101079ed9a995e4c3098ee1d",
       "adapted": false
     },
     "scripts/patch_detail.py": {
-      "upstreamSha256": "ef9f6d73e0e145880248de6a5f7d6cb567b69c3ca2e4d1523bfad6c9e2406784",
-      "sha256": "ef9f6d73e0e145880248de6a5f7d6cb567b69c3ca2e4d1523bfad6c9e2406784",
+      "upstreamCommit": "f63df8d7b8e0c8dbeb8a62b23e02723c770e1ffc",
+      "upstreamPath": "scripts/patch_detail.py",
+      "upstreamSha256": "4549da7eaee8b63b72a6d00393dc089c8b2dab24048fbe4e8ea3c22c2d486885",
+      "sha256": "4549da7eaee8b63b72a6d00393dc089c8b2dab24048fbe4e8ea3c22c2d486885",
       "adapted": false
     },
     "scripts/rebuild_ledger.py": {
@@ -90,17 +92,17 @@
       "adapted": true
     },
     "scripts/report.py": {
-      "upstreamCommit": "48c871b180a839dd0860b1b5531f07f2a3a18cde",
+      "upstreamCommit": "f63df8d7b8e0c8dbeb8a62b23e02723c770e1ffc",
       "upstreamPath": "scripts/report.py",
-      "upstreamSha256": "52eca74494108186b612e8e982d8ef11ac3b7e0b1782c338186e74c7839137c2",
-      "sha256": "52eca74494108186b612e8e982d8ef11ac3b7e0b1782c338186e74c7839137c2",
+      "upstreamSha256": "5bb0c74273fa3e843908ad9880da8196373afdb6531fb1e997790acd34bb8420",
+      "sha256": "5bb0c74273fa3e843908ad9880da8196373afdb6531fb1e997790acd34bb8420",
       "adapted": false
     },
     "scripts/run_all.py": {
-      "upstreamCommit": "48c871b180a839dd0860b1b5531f07f2a3a18cde",
+      "upstreamCommit": "f63df8d7b8e0c8dbeb8a62b23e02723c770e1ffc",
       "upstreamPath": "scripts/run_all.py",
-      "upstreamSha256": "a4e0916122b1fba8b6cb91929f37e244ebaa49e23f46f2ad0f4a887b1c3b8def",
-      "sha256": "ad9ecb1c8b89b3179205fc532655f9baafd3a78eea766b5043040330a71aea44",
+      "upstreamSha256": "bb592d5ab6051aeb977544cc066d9366fb986bb1c749b5cd8e3c514532b2f048",
+      "sha256": "ff883824f459b279a8b6d0625fcb72a33974e3b2c080c80fb2183819dda5f994",
       "adapted": true
     },
     "scripts/start_job.py": {
@@ -109,14 +111,14 @@
       "adapted": true
     },
     "scripts/upload.py": {
-      "upstreamCommit": "48c871b180a839dd0860b1b5531f07f2a3a18cde",
+      "upstreamCommit": "f63df8d7b8e0c8dbeb8a62b23e02723c770e1ffc",
       "upstreamPath": "scripts/upload.py",
-      "upstreamSha256": "4900635374d51d60d20ce38ceb15bde3d72048628d927f27a8f09c9429ad50bd",
-      "sha256": "4900635374d51d60d20ce38ceb15bde3d72048628d927f27a8f09c9429ad50bd",
+      "upstreamSha256": "19011bd6d1f0529a1e971e0fff8fb34948d42e9999a8a7b28a93e37637896458",
+      "sha256": "19011bd6d1f0529a1e971e0fff8fb34948d42e9999a8a7b28a93e37637896458",
       "adapted": false
     },
     "scripts/verify.py": {
-      "upstreamCommit": "48c871b180a839dd0860b1b5531f07f2a3a18cde",
+      "upstreamCommit": "f63df8d7b8e0c8dbeb8a62b23e02723c770e1ffc",
       "upstreamPath": "scripts/verify.py",
       "upstreamSha256": "8d6e5a7105e21129709ab66a5e23cb93781f06e9267156482fa50fe843695899",
       "sha256": "8d6e5a7105e21129709ab66a5e23cb93781f06e9267156482fa50fe843695899",
@@ -133,8 +135,10 @@
       "adapted": true
     },
     "scripts/refresh_runtime.py": {
-      "upstreamSha256": null,
-      "sha256": "202cefce5595b60fee81786468e5fbc02047edf28f45a02d4077502f93da56fe",
+      "upstreamCommit": "f63df8d7b8e0c8dbeb8a62b23e02723c770e1ffc",
+      "upstreamPath": "scripts/refresh_runtime.py",
+      "upstreamSha256": "cea90c979c43b163792d02303410e158d16a2a399fa385555ecd644ec0c2781f",
+      "sha256": "4b2ee4dae19e31dce374574c6dea4ef3f831d48a9c6607c73f1d57faa0c9920e",
       "adapted": true
     }
   },

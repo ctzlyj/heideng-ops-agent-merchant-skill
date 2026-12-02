@@ -98,7 +98,15 @@ def main(argv):
         raise SystemExit("usage: run_all.py <run_dir> [--steps ...] [--from STEP] [--retries N]"
                          " [--wait-quota MINUTES] [productId ...]")
     run = Path(argv[1]).resolve()
-    expected_sku, arguments = refresh_selection.expected_sku_argument(argv[2:])
+    from refresh_runtime import publication
+    publish_plan, pilot_sku, sample_key, rest = publication.options(argv[2:])
+    if pilot_sku is not None:
+        if rest:
+            raise ValueError('绑定一张原样时仅指定目标 SKU 和可选的原样张标识')
+        receipt = publication.bind_sample(common, run, pilot_sku, sample_key, run_step)
+        print(json.dumps(receipt, ensure_ascii=False), flush=True)
+        return 0 if receipt['status'] == 'verified-in-edit-detail' else 2
+    expected_sku, arguments = refresh_selection.expected_sku_argument(rest)
     steps, retries, wait_minutes, pids = parse_args([*argv[:2], *arguments])
     if expected_sku is not None:
         if not steps or set(steps) - {"upload", "patch", "verify", "report"}:
@@ -106,6 +114,18 @@ def main(argv):
         job, plan = common.load_job(run), common.load_json(run / "plan-batch.json") or {}
         refresh_selection.sku_handoff(job, plan, run, [p for p in pids if p.isdecimal()], common.clean_url,
                                       expect_sku_id=expected_sku)
+    writing_steps = set(steps) & {'upload','patch','patch_detail'} and '--reconcile-uploads' not in pids
+    if publish_plan is not None and not writing_steps:
+        raise ValueError('只读步骤和生成不登记上线范围')
+    if writing_steps and (run/'job.json').exists():
+        job = common.load_job(run)
+        plan = common.load_json(run/'plan-batch.json') or {}
+        if plan:
+            with publication.writing(run, job, plan, [p for p in pids if p.isdecimal()], common.clean_url,
+                                     expected=expected_sku, publish_plan=publish_plan):
+                pass
+        elif publish_plan is not None or (publication.requires_scope(job,{}) and not job.get('publicationRequest')):
+            raise ValueError('publication-scope-required: 先冻结计划，单 SKU 试发使用原样张；明确批量上线可在创建时登记')
     state_path = run / "run-state.json"
     state = common.load_json(state_path) or {}
     print("run: %s" % run)

@@ -38,6 +38,10 @@ jobs:
           --only-binary=:all: --no-cache-dir -r tests/mature-requirements.txt -r requirements-updates.txt
       - name: Installed merchant journey
         run: python -B tests/run_merchant_journey.py
+      - name: Bind only the requested SKU and read its link from the reviewed sample
+        run: python -B tests/test_sample_publication.py
+      - name: Prevent generation or publication through an undeclared batch scope
+        run: python -B tests/pop_publication_contract.py
       - name: Check category and brand eligibility through an installed merchant entry
         run: python -B tests/pop_listing_eligibility_contract.py
       - name: Shared listing sample from a Git source installation

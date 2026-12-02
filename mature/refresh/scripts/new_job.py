@@ -34,6 +34,7 @@ def parse_args(argv):
     parser.add_argument("--main-positions", default="", help="comma separated, e.g. 1")
     parser.add_argument("--detail-size", default="")
     register_selection(parser)
+    parser.add_argument("--publication-scope", choices=["planned"], help="已明确交办按计划上线时记录发布范围")
     parser.add_argument("--sku-id", action="append", default=[], help="可重复，批次实际影响的 SKU")
     parser.add_argument("--from-main-run", type=Path, help="其余颜色组所依照的原首图任务目录")
     parser.add_argument("--copy-batch-report", type=Path, help="shop-copy batch-status 的 JSON，按源商品核对目标")
@@ -84,6 +85,8 @@ def main(argv):
     if path.exists():
         raise SystemExit("%s already exists; edit it instead of re-scaffolding" % path)
     configure(job, args)
+    from refresh_runtime import publication
+    publication.configure(job, args.publication_scope)
     common.save_json(path, job)
     print("created", path)
     print("products:", len(job["productIds"]))

@@ -59,6 +59,9 @@ def main(argv):
     run = Path(rest[0]).resolve()
     pids = rest[1:]
     job = common.load_job(run)
+    if write:
+        from refresh_runtime import publication
+        publication.check_detail(run,job)
     plan = common.load_json(run / "plan-batch.json")
     uploads = common.load_json(run / "uploads.json") or {}
     if not plan:
