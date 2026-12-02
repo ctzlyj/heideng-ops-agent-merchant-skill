@@ -352,7 +352,7 @@
     },
     "shop-copy-batch": {
       "repository": "ctzlyj/jingmai-hot-product-mover-skill",
-      "commit": "517b24b845d6ee02daf6bd8825164781abcc5a9c",
+      "commit": "aa007f3180475e5d77f7d9bb653b8e5217116559",
       "files": {
         "heideng_merchant/shop_copy_batch.py": {
           "source": "scripts/pop_copy/shop_copy_batch.py",
@@ -392,15 +392,15 @@
         },
         "heideng_merchant/sale_group_audit.py": {
           "source": "scripts/pop_copy/sale_group_audit.py",
-          "sha256": "4411979b266f4e93f74c9a74aae4d2c308aa05dcd2e8636001d4e689aa2d200b"
+          "sha256": "f76a41a57af7ef864e98f0cb8b11493d55fbd611f446e4fe205dd0334a1034ff"
         },
         "heideng_merchant/shop_copy_existing.py": {
           "source": "scripts/pop_copy/shop_copy_existing.py",
-          "sha256": "a467012b3de7f015a92aa04eb26b83cd3f8c79591b95cda229e081b4f7086879"
+          "sha256": "7935f17a672e9dac95957f3f7ef7a58b40f0e1e632db5a6769fe17b2abe94a28"
         },
         "tests/pop_copy_existing_contract.py": {
           "source": "tests/pop_copy_existing_contract.py",
-          "sha256": "08e61a49b7016a2d617a7a32a7b354c88cfecc99f79c0152eb6e5d3e2b41baa9"
+          "sha256": "6188bd9c55ee28ed7645539050e04bac0bc0c4389b025428561161613fa09752"
         }
       }
     },
