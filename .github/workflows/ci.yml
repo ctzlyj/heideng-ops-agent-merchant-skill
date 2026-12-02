@@ -56,6 +56,8 @@ jobs:
         run: python -B tests/pop_copy_contract.py
       - name: Check copied SKU specification order through the merchant command
         run: python -B tests/pop_copy_sku_order_contract.py
+      - name: Compare two existing products through the installed read-only entry
+        run: python -B tests/pop_copy_existing_contract.py
       - name: Local Chrome and driver on macOS ARM64
         if: runner.os == 'macOS' && matrix.python == '3.12'
         run: python -B -m tests.smoke_connection_browser --channel chrome
