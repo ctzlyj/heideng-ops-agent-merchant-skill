@@ -97,6 +97,8 @@
     "heideng_merchant/image_concurrency.py",
     "heideng_merchant/publication.py",
     "heideng_merchant/sample_publication.py",
-    "heideng_merchant/sale_value_order.py"
+    "heideng_merchant/sale_value_order.py",
+    "heideng_merchant/sale_group_audit.py",
+    "heideng_merchant/shop_copy_existing.py"
   ]
 }
