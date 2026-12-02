@@ -352,7 +352,7 @@
     },
     "shop-copy-batch": {
       "repository": "ctzlyj/jingmai-hot-product-mover-skill",
-      "commit": "aa007f3180475e5d77f7d9bb653b8e5217116559",
+      "commit": "0220620302d09a37bd0a8662e6a67212a4c6d897",
       "files": {
         "heideng_merchant/shop_copy_batch.py": {
           "source": "scripts/pop_copy/shop_copy_batch.py",
@@ -396,11 +396,15 @@
         },
         "heideng_merchant/shop_copy_existing.py": {
           "source": "scripts/pop_copy/shop_copy_existing.py",
-          "sha256": "7935f17a672e9dac95957f3f7ef7a58b40f0e1e632db5a6769fe17b2abe94a28"
+          "sha256": "80e836e502c08e49c6270ec0adeaa6bb41791f36eb132e25cd7348ffa4737aae"
         },
         "tests/pop_copy_existing_contract.py": {
           "source": "tests/pop_copy_existing_contract.py",
-          "sha256": "6188bd9c55ee28ed7645539050e04bac0bc0c4389b025428561161613fa09752"
+          "sha256": "8ce1f6d5fbfa93e5a7bf25307f79bd4a7fed300d4f0ab84fa86aa01ebb2026f3"
+        },
+        "heideng_merchant/target_image_baseline.py": {
+          "source": "scripts/pop_copy/target_image_baseline.py",
+          "sha256": "1c178b1152ae5cd766916fa664d849e4e2c009b854c40629d41f13599e02980d"
         }
       }
     },
