@@ -4,3 +4,4 @@ from heideng_merchant.media_upload import UploadImage, platform_image_name, reco
 from heideng_merchant import refresh_selection
 from heideng_merchant.refresh_storage import atomic_json, file_sha
 from heideng_merchant.state import FileLock
+from heideng_merchant import publication

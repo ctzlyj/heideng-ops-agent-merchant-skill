@@ -30,7 +30,10 @@ class UploadRecoveryTests(unittest.TestCase):
         self.enterContext(patch.object(self.common, 'verify_identity'))
         self.enterContext(patch.object(self.upload, 'media_space', return_value=('zone', 2)))
         self.store = {'profile': 'pop-a', 'shopName': 'fixture', 'venderId': '5'}
-        self.common.save_json(self.run / 'job.json', {**self.store, 'productIds': [1], 'uploadConcurrency': 4})
+        from heideng_merchant import publication
+        job = {**self.store, 'productIds':[1], 'uploadConcurrency':4, 'scope':'main'}
+        publication.configure(job, 'planned')
+        self.common.save_json(self.run / 'job.json', job)
         (self.run / 'generated').mkdir()
         self.rows, self.bytes_by_url = {}, {}
         self.api.get.side_effect = self.lookup

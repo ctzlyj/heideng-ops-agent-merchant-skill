@@ -491,7 +491,12 @@ def main(argv):
         rows = refresh_selection.sku_handoff(job, plan, run, pids, common.clean_url, lookup_sku_id=sku)
         patches = common.load_json(run / "patch-results.json") or {}
         rows = [refresh_selection.scope_receipt(row, patches.get(str(row["productId"])) or {}) for row in rows]
-        print(json.dumps({"products": rows, "writes": 0, "paidRequests": 0}, ensure_ascii=False))
+        from refresh_runtime import publication
+        response = {"products": rows, "writes": 0, "paidRequests": 0}
+        pilot = publication.latest_pilot(run, sku)
+        if pilot:
+            response['samplePublication'] = pilot
+        print(json.dumps(response, ensure_ascii=False))
         return
     identity = common.load_json(run / "identity.json") or {
         "shopName": job["shopName"],

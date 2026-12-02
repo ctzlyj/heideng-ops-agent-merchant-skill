@@ -4,6 +4,12 @@ import importlib.util,json,os,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1];SOURCE=ROOT/'mature/refresh'
+def approved_upload_job(common, run):
+ from heideng_merchant import publication
+ job={'profile':'fixture','venderId':15,'shopName':'fixture','productIds':[41],'scope':'main'}
+ publication.configure(job,'planned')
+ common.save_json(run/'job.json',job)
+
 def load(name,path):
  spec=importlib.util.spec_from_file_location(name,path);module=importlib.util.module_from_spec(spec);sys.modules[name]=module;spec.loader.exec_module(module);return module
 class MatureRefreshTests(unittest.TestCase):
@@ -78,7 +84,7 @@ class MatureRefreshTests(unittest.TestCase):
   upload=load('merchant_refresh_upload',SOURCE/'scripts/upload.py')
   with tempfile.TemporaryDirectory() as d:
    run=Path(d)
-   common.save_json(run/'job.json',{'profile':'fixture','venderId':15,'shopName':'fixture','productIds':[41]})
+   approved_upload_job(common,run)
    common.save_json(run/'plan-batch.json',{'tasks':{'blue':{'productId':41}}})
    common.save_json(run/'internal-generation.json',{'blue':{'status':'succeeded'}})
    (run/'generated').mkdir()
@@ -100,7 +106,7 @@ class MatureRefreshTests(unittest.TestCase):
   upload=load('merchant_refresh_upload',SOURCE/'scripts/upload.py')
   with tempfile.TemporaryDirectory() as d:
    run=Path(d); (run/'generated').mkdir()
-   common.save_json(run/'job.json',{'profile':'fixture','venderId':15,'shopName':'fixture','productIds':[41]})
+   approved_upload_job(common,run)
    common.save_json(run/'plan-batch.json',{'tasks':{'blue':{'productId':41}}})
    common.save_json(run/'internal-generation.json',{'blue':{'status':'succeeded'}})
    source=run/'generated/blue.png'; old=Image.new('RGB',(64,64),'red'); old.save(source,compress_level=0)

@@ -39,6 +39,26 @@ def prepare_image(source):
 
 
 def main(argv):
+    from refresh_runtime import publication
+    if len(argv) < 2:
+        return _main(argv)
+    run = Path(argv[1]).resolve()
+    publish_plan, pilot, sample_key, rest = publication.options(argv[2:])
+    if pilot is not None or sample_key is not None:
+        raise ValueError('从 run_all 原任务入口绑定已认可样张')
+    expected, ids = refresh_selection.expected_sku_argument(rest)
+    pids = [arg for arg in ids if arg not in ('--replace-changed-images','--reconcile-uploads')]
+    cleaned = [*argv[:2], *rest]
+    if '--reconcile-uploads' in ids:
+        if publish_plan is not None:
+            raise ValueError('只读对账不登记发布范围')
+        return _main(cleaned)
+    job, plan = common.load_job(run), common.load_json(run/'plan-batch.json') or {}
+    with publication.writing(run,job,plan,pids,common.clean_url,expected=expected,publish_plan=publish_plan):
+        return _main(cleaned)
+
+
+def _main(argv):
     if len(argv) < 2:
         raise SystemExit("usage: upload.py <run_dir> [productId ...]")
     run = Path(argv[1]).resolve()

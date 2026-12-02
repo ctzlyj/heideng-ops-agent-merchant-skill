@@ -23,15 +23,15 @@
     },
     "refresh": {
       "repository": "ctzlyj/jingmai-batch-image-refresh-skill",
-      "commit": "48c871b180a839dd0860b1b5531f07f2a3a18cde",
+      "commit": "1d331eef8da5a27cdd49e9c41239d51a9ca0dd82",
       "files": {
         "mature/refresh/scripts/upload.py": {
           "source": "scripts/upload.py",
-          "sha256": "4900635374d51d60d20ce38ceb15bde3d72048628d927f27a8f09c9429ad50bd"
+          "sha256": "19011bd6d1f0529a1e971e0fff8fb34948d42e9999a8a7b28a93e37637896458"
         },
         "mature/refresh/scripts/patch.py": {
           "source": "scripts/patch.py",
-          "sha256": "986334bc373b1309ba854f91b622822b2a52668a11178bcd95528943808bae40"
+          "sha256": "5c11ecbc9210fc4e24a0c214f6a75ebc2b180391101079ed9a995e4c3098ee1d"
         },
         "mature/refresh/scripts/verify.py": {
           "source": "scripts/verify.py",
@@ -39,7 +39,7 @@
         },
         "mature/refresh/scripts/report.py": {
           "source": "scripts/report.py",
-          "sha256": "52eca74494108186b612e8e982d8ef11ac3b7e0b1782c338186e74c7839137c2"
+          "sha256": "5bb0c74273fa3e843908ad9880da8196373afdb6531fb1e997790acd34bb8420"
         },
         "heideng_merchant/media_upload.py": {
           "source": "scripts/pop_refresh/media_upload.py",
@@ -55,7 +55,7 @@
         },
         "tests/test_shared_refresh_entry.py": {
           "source": "tests/test_shared_refresh_entry.py",
-          "sha256": "a949fef0bab9aea4e5dd07656aff2d9fafec45b5d3fd0d484cffbb16c79dcf4a"
+          "sha256": "2a72e3a5f5a1dda8c49bb81a5a92b30ce2c66658f8ef03c61cb41debcae892f9"
         },
         "tests/pop_refresh_cli_contract.py": {
           "source": "tests/pop_refresh_cli_contract.py",
@@ -72,6 +72,26 @@
         "tests/pop_live_concurrency_contract.py": {
           "source": "tests/pop_live_concurrency_contract.py",
           "sha256": "f3e46f3a6fe78aaac2a3dbd1a53dc83e31ff08dd955ad78145be34e5f0fcb94c"
+        },
+        "heideng_merchant/publication.py": {
+          "source": "scripts/pop_refresh/publication.py",
+          "sha256": "747b9d664c99434986081a6c5f0e2b58635bf87e197331056bcfc72b09623a40"
+        },
+        "heideng_merchant/sample_publication.py": {
+          "source": "scripts/pop_refresh/sample_publication.py",
+          "sha256": "ea4bdfee57ce5fb003d29f5b8381b065e2674b744840405400db65cb8c721b19"
+        },
+        "tests/pop_publication_contract.py": {
+          "source": "tests/pop_publication_contract.py",
+          "sha256": "5f31862cc537b7eb503d563e2c64efb65a8c0259de270eb907ae707c9584be1a"
+        },
+        "tests/test_sample_publication.py": {
+          "source": "tests/test_sample_publication.py",
+          "sha256": "55d77199409034a3d24c9355d293328ebd9fc0cd3e7074fe2a9b778d1f4d27ec"
+        },
+        "mature/refresh/scripts/patch_detail.py": {
+          "source": "scripts/patch_detail.py",
+          "sha256": "4549da7eaee8b63b72a6d00393dc089c8b2dab24048fbe4e8ea3c22c2d486885"
         }
       }
     },

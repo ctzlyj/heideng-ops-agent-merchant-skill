@@ -1,6 +1,6 @@
 """Merchant-owned shop state, preferences and write guards for shared POP tools."""
 from .safety import file_sha, read_json, atomic_json
-from .state import merchant_home
+from .state import FileLock, merchant_home
 from .sku_image_edit import gallery_write_directory, product_image_lock
 
 
