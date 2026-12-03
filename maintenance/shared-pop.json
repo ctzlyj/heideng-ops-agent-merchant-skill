@@ -352,7 +352,7 @@
     },
     "shop-copy-batch": {
       "repository": "ctzlyj/jingmai-hot-product-mover-skill",
-      "commit": "0220620302d09a37bd0a8662e6a67212a4c6d897",
+      "commit": "82bef3a93036a77e7f6c7068f647eace35e0cc4b",
       "files": {
         "heideng_merchant/shop_copy_batch.py": {
           "source": "scripts/pop_copy/shop_copy_batch.py",
@@ -392,19 +392,35 @@
         },
         "heideng_merchant/sale_group_audit.py": {
           "source": "scripts/pop_copy/sale_group_audit.py",
-          "sha256": "f76a41a57af7ef864e98f0cb8b11493d55fbd611f446e4fe205dd0334a1034ff"
+          "sha256": "20b0903e1a34bc0425434639b03629c6aa0d5147b972133099ac5ef4cf857f43"
         },
         "heideng_merchant/shop_copy_existing.py": {
           "source": "scripts/pop_copy/shop_copy_existing.py",
-          "sha256": "80e836e502c08e49c6270ec0adeaa6bb41791f36eb132e25cd7348ffa4737aae"
+          "sha256": "faf37a5ec651f38449652af3dc93a51f99fa7d8cc69f53438de163ed2ce799a3"
         },
         "tests/pop_copy_existing_contract.py": {
           "source": "tests/pop_copy_existing_contract.py",
-          "sha256": "8ce1f6d5fbfa93e5a7bf25307f79bd4a7fed300d4f0ab84fa86aa01ebb2026f3"
+          "sha256": "d30ca7d7ee6ace1be9c52197b96abcd11fc5fa4291b609b43473e081b9c4cb48"
         },
         "heideng_merchant/target_image_baseline.py": {
           "source": "scripts/pop_copy/target_image_baseline.py",
           "sha256": "1c178b1152ae5cd766916fa664d849e4e2c009b854c40629d41f13599e02980d"
+        },
+        "heideng_merchant/read_only_alias_pairs.py": {
+          "source": "scripts/pop_copy/read_only_alias_pairs.py",
+          "sha256": "76eacac6a0b4c6abf4ca605ca96342bd54bea8564daad0ada718b2d9d9c2a2e5"
+        },
+        "heideng_merchant/read_only_alias_evidence.py": {
+          "source": "scripts/pop_copy/read_only_alias_evidence.py",
+          "sha256": "8c22823adf85d6e2429ec1da272433bac0c0b27e38d6469266f71a0f6346b47c"
+        },
+        "tests/pop_copy_rendered_alias_contract.py": {
+          "source": "tests/pop_copy_rendered_alias_contract.py",
+          "sha256": "7209761936d8b40e13362e4ad6f2169e5f69a261eb153baa22c6086cd06e3ae8"
+        },
+        "tests/test_read_only_alias_evidence.py": {
+          "source": "tests/test_read_only_alias_evidence.py",
+          "sha256": "0ca95cc8f6d1b91c22e48466f14863091988a392897614ee3ee1464197c8cb27"
         }
       }
     },
