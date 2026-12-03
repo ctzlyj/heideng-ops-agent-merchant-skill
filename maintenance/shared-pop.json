@@ -352,7 +352,7 @@
     },
     "shop-copy-batch": {
       "repository": "ctzlyj/jingmai-hot-product-mover-skill",
-      "commit": "82bef3a93036a77e7f6c7068f647eace35e0cc4b",
+      "commit": "81015e816ae75f250f778e1f02d5a58496238f34",
       "files": {
         "heideng_merchant/shop_copy_batch.py": {
           "source": "scripts/pop_copy/shop_copy_batch.py",
@@ -408,7 +408,7 @@
         },
         "heideng_merchant/read_only_alias_pairs.py": {
           "source": "scripts/pop_copy/read_only_alias_pairs.py",
-          "sha256": "76eacac6a0b4c6abf4ca605ca96342bd54bea8564daad0ada718b2d9d9c2a2e5"
+          "sha256": "1a4d6f7f8a97619d6e3925ba2cae0cdabef91e45e32fd9e2140a578f4c587612"
         },
         "heideng_merchant/read_only_alias_evidence.py": {
           "source": "scripts/pop_copy/read_only_alias_evidence.py",
@@ -416,7 +416,7 @@
         },
         "tests/pop_copy_rendered_alias_contract.py": {
           "source": "tests/pop_copy_rendered_alias_contract.py",
-          "sha256": "7209761936d8b40e13362e4ad6f2169e5f69a261eb153baa22c6086cd06e3ae8"
+          "sha256": "49c391dd061164956c92a74ee7b98add4ecfad2a03acb8e44cfd2a773866de79"
         },
         "tests/test_read_only_alias_evidence.py": {
           "source": "tests/test_read_only_alias_evidence.py",
