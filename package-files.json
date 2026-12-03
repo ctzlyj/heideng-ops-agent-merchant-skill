@@ -102,6 +102,8 @@
     "heideng_merchant/shop_copy_existing.py",
     "heideng_merchant/target_image_baseline.py",
     "heideng_merchant/read_only_alias_pairs.py",
-    "heideng_merchant/read_only_alias_evidence.py"
+    "heideng_merchant/read_only_alias_evidence.py",
+    "heideng_merchant/recheck_candidates.py",
+    "heideng_merchant/candidate_history_evidence.py"
   ]
 }
