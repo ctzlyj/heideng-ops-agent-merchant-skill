@@ -62,12 +62,14 @@ class SyntheticShop:
         return result
 
 
-def exercise(agent, *, scoped=True, products=24, delay=0):
+def exercise(agent, *, scoped=True, products=24, delay=0, with_health=False):
     fixture = SyntheticShop(products, delay)
     targets = (1001, 1003)
     with tempfile.TemporaryDirectory() as output:
         args = ['audit-pop-coverage', '--expected-shop-name', 'synthetic',
                 '--profile', 'synthetic', '--output-dir', output]
+        if with_health:
+            args.append('--with-health')
         if scoped:
             for product in targets:
                 args.extend(['--target-spu-id', str(product)])

@@ -33,6 +33,11 @@ def make_scope(prepared, *, agent, snapshot=None, target_slots=None):
     for job in prepared.jobs:
         if not job.sku_ids or len(set(job.sku_ids)) != len(job.sku_ids):
             raise ValueError('Parent has empty or duplicate SKU scope')
+        needed = getattr(job, 'target_slots', None)
+        if needed is not None:
+            if set(needed) != set(job.sku_ids) or any(set(slots) - set(job_slots(job,agent)) - {'shortTitle'}
+                                                     for slots in needed.values()):
+                raise ValueError('Frozen per-SKU slot scope conflicts with parent needs')
         if set(job.sku_ids) != {sku for sku, _ in job.skus}:
             raise ValueError('Parent sku_ids differs from frozen SKU source rows; never infer missing siblings')
         for sku in job.sku_ids:
@@ -40,6 +45,8 @@ def make_scope(prepared, *, agent, snapshot=None, target_slots=None):
                 raise ValueError('Parent SKU appears in multiple SPUs')
             seen.add(sku)
             for slot in job_slots(job, agent):
+                if getattr(job, 'target_slots', None) is not None and slot not in job.target_slots[sku]:
+                    continue
                 cells.append({'spuId':job.spu_id,'skuId':sku,'slot':slot})
             if sku in job.short_title_sku_ids:
                 cells.append({'spuId':job.spu_id,'skuId':sku,'slot':'shortTitle'})
@@ -286,6 +293,8 @@ def group_prepared(parent, group, *, agent):
                   short_title_sku_ids=(), needs_selling_points=False, needs_white='white' in slots,
                   needs_transparent='transparent' in slots, needs_scenes=bool(set(slots)&{'scene1','scene2'}),
                   needs_selling_image='selling' in slots, image_kinds=tuple(k for k in slots if k != 'transparent'))
+    if getattr(original,'target_slots',None) is not None:
+        job = replace(job,target_slots={s:[k for k in slots if k in original.target_slots[s]] for s in ids})
     rows = tuple(row for row in parent.rows if row.sku_id in ids)
     return replace(parent, rows=rows, jobs=(job,), filtered_rows=len(rows))
 

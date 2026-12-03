@@ -137,7 +137,7 @@ def product_text_appeal(kind, slot, override=None, *, current_url=None):
     reviewed=(entry.get('textOrigin')=='generated' and bool(entry.get('evidence')) and bool(entry.get('rejectedImageUrl')))
     return not (reviewed and (current_url is None or current_url==entry['rejectedImageUrl']))
 
-def scoped_repair_rows(rows, authorized_sku_ids, excluded_bindings, agent, excluded_spu_ids=(), repair_kinds=None, image_prompts=None):
+def scoped_repair_rows(rows, authorized_sku_ids, excluded_bindings, agent, excluded_spu_ids=(), repair_kinds=None, image_prompts=None, authorized_slots=None):
     selected=set(repair_kinds or agent.IMAGE_SUFFIXES)
     if not selected.issubset(agent.IMAGE_SUFFIXES):raise ValueError('未知修复类型，未生成或提交')
     skip_spus={str(s) for s in excluded_spu_ids or ()}
@@ -148,6 +148,8 @@ def scoped_repair_rows(rows, authorized_sku_ids, excluded_bindings, agent, exclu
     for row in rows:
         if str(row['skuId']) not in allowed:continue
         kinds=[k for k in agent.IMAGE_SUFFIXES if k in selected and k in row['slots'] and row['slots'][k]['state']=='rejected' and (str(row['productId']),agent.JDO_MATERIAL_SLOTS[k][0]) not in excluded]
+        if authorized_slots is not None:
+            kinds=[k for k in kinds if k in authorized_slots.get(str(row['skuId']),())]
         appeal=[k for k in kinds if product_text_appeal(k,row['slots'][k],(image_prompts or {}).get(str(row['productId']),{}).get(k))]
         if kinds:targets.append({**row,'repairKinds':[k for k in kinds if k not in appeal],'appealKinds':appeal})
     return targets
@@ -311,7 +313,10 @@ def check_repair_scope_subset(original,current,rows):
         skip=set(map(str,meta.get('excludedSpuIds') or []));excluded={(str(p),int(k)) for p,k in meta.get('excludedBindings') or []}
         selected=set(meta.get('repairKinds') or kinds)
         if not selected.issubset(kinds):raise ValueError('未知修复类型')
-        return {(str(r['skuId']),k) for r in rows if str(r['skuId']) in ids and str(r['productId']) not in skip for k in selected if (str(r['productId']),kinds[k]) not in excluded}
+        slots=meta.get('authorizedSlots')
+        return {(str(r['skuId']),k) for r in rows if str(r['skuId']) in ids and str(r['productId']) not in skip
+                for k in selected if (str(r['productId']),kinds[k]) not in excluded
+                and (slots is None or k in slots.get(str(r['skuId']),()))}
     if not pairs(current).issubset(pairs(original)):raise ValueError('修复范围扩大；保留原回执，新增范围需另行核准')
 
 
@@ -378,12 +383,15 @@ def run_rejected_repairs(args,agent=None):
         if skip_spus:scope_identity['excludedSpuIds']=skip_spus
         selected_kinds=getattr(args,'repair_kind',None) or getattr(args,'repair_kinds',None)
         if selected_kinds:scope_identity['repairKinds']=sorted(set(selected_kinds))
+        slots=getattr(args,'authorized_slots',None)
+        if slots is not None:
+            scope_identity['authorizedSlots']={str(s):sorted(set(names)) for s,names in slots.items()}
         guard_path=out/'authorization-scope.json'
         original_scope=json.loads(guard_path.read_text(encoding='utf-8')) if guard_path.exists() else scope_identity
         check_repair_scope_subset(original_scope,scope_identity,scope['rows'])
         _save(guard_path,scope_identity)
         image_prompts=agent.load_image_prompts(args.image_prompts_file,[r['productId'] for r in scope['rows']]) if getattr(args,'image_prompts_file',None) else {}
-        scoped=scoped_repair_rows(scope['rows'],authorized,excluded,agent,skip_spus,repair_kinds=selected_kinds,image_prompts=image_prompts)
+        scoped=scoped_repair_rows(scope['rows'],authorized,excluded,agent,skip_spus,repair_kinds=selected_kinds,image_prompts=image_prompts,authorized_slots=slots)
         prompt_targets={(str(row['productId']),kind) for row in scoped for kind in row['repairKinds']}
         active_prompts={spu:{kind:entry for kind,entry in kinds.items() if (spu,kind) in prompt_targets} for spu,kinds in image_prompts.items()}
         active_prompts={spu:kinds for spu,kinds in active_prompts.items() if kinds}

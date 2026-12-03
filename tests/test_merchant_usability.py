@@ -5,6 +5,20 @@ from types import SimpleNamespace
 from unittest.mock import patch, Mock
 from tests.test_mature_materials import MatureMaterialsTests, SOURCE, ROOT
 
+def _materials_missing_scene1(ids, kinds, scope):
+    materials = []
+    for kind in kinds:
+        orders = (1, 2, 3) if kind == 1002 else (2,) if kind == 32 else (1,)
+        for order in orders:
+            row = {'materialType':kind, 'order':order, 'status':4}
+            if kind == 1002:
+                row['textMaterial'] = {'contents':[f'已有卖点{order}']}
+            else:
+                row['imageMaterial'] = {'skuImages':[{'index':1,'imgUrl':'jfs/fixture.jpg'}]}
+            materials.append(row)
+    return [{'skuId':sku, 'materials':materials} for sku in ids]
+
+
 class UsabilityTests(MatureMaterialsTests):
     def fixture(self, a):
         rows=tuple(a.SourceRow(str(i), '纯棉保暖上衣', str(i), '60') for i in (11,22))
@@ -26,15 +40,18 @@ class UsabilityTests(MatureMaterialsTests):
     def test_low_score_does_not_assume_every_slot_missing(self):
         a=self.agent()
         class Client:
-            def seller_info(self):return {'success':True,'isPop':True,'active':True,'shopName':'fixture'}
+            def seller_info(self):return {'success':True,'isPop':True,'active':True,'shopName':'fixture','shopId':'2','venderId':'1'}
             def health_infos(self,page,size):return {'items':[{'skuId':'11','healthScore':60}], 'totalItems':1,'pageNum':page}
             def online_products(self,page,size):return {'items':[{'productId':'11','logo':'jfs/a.jpg'}], 'totalItems':1,'pageNum':page}
+            sku_materials=staticmethod(_materials_missing_scene1)
+            def _get(self,skill,url,params):
+                assert params['productId']==11
+                return {'data':{'productInfo':{'productId':11,'venderId':1,'shopId':2},'skuList':[{'skuId':11,'productId':11,'features':[{'key':'shortTitle','value':'已有标题'}]}]}}
             def skus(self,ids):return [{'productId':'11','skuId':'11','skuName':'纯棉上衣','status':103}]
-        with patch.object(a,'inspect_unscored_materials',return_value=({'11':{'scene1'}},{'11':{'uploaded_urls':{'white':'approved'}}})) as inspect:
-            prepared,_,existing=a.discover_jdo_pop_source(Client())
-        self.assertEqual(inspect.call_args.args[1][0]['skuId'],'11')
+        prepared,_,existing=a.discover_jdo_pop_source(Client(),with_health=True)
+        self.assertEqual(prepared.coverage['healthCoverage']['status'],'complete')
         job=prepared.jobs[0];self.assertFalse(job.needs_white);self.assertFalse(job.needs_selling_image)
-        self.assertTrue(job.needs_scenes);self.assertEqual(existing['11']['uploaded_urls']['white'],'approved')
+        self.assertTrue(job.needs_scenes);self.assertEqual(existing['11']['uploaded_urls']['white'],'https://img14.360buyimg.com/imgzone/jfs/fixture.jpg')
 
     def test_detail_reference_uses_material_main_images_and_representative_sku(self):
         a=self.agent()
@@ -156,14 +173,17 @@ class UsabilityTests(MatureMaterialsTests):
     def test_explicit_discovery_does_not_lookup_unrelated_product_skus(self):
         a=self.agent()
         class Client:
-            def seller_info(self):return {'success':True,'isPop':True,'active':True,'shopName':'fixture'}
+            def seller_info(self):return {'success':True,'isPop':True,'active':True,'shopName':'fixture','shopId':'2','venderId':'1'}
             def health_infos(self,page,size):return {'items':[{'skuId':'11','healthScore':60},{'skuId':'22','healthScore':50}], 'totalItems':2,'pageNum':page}
+            def products(self,ids):
+                assert list(map(str,ids))==['11']
+                return [{'productId':'11','productStatus':103,'logo':'jfs/a.jpg'}]
             def online_products(self,page,size):return {'items':[{'productId':'11','logo':'jfs/a.jpg'},{'productId':'22','logo':'jfs/b.jpg'}], 'totalItems':2,'pageNum':page}
+            sku_materials=staticmethod(_materials_missing_scene1)
             def skus(self,ids):
                 if ids!=['11']:raise AssertionError('single-product discovery requested unrelated SKUs')
                 return [{'productId':'11','skuId':'11','skuName':'纯棉上衣','status':103}]
-        with patch.object(a,'inspect_unscored_materials',return_value=({'11':{'scene1'}},{})):
-            prepared,_,_=a.discover_jdo_pop_source(Client(),scope_spu_ids=['11'])
+        prepared,_,_=a.discover_jdo_pop_source(Client(),scope_spu_ids=['11'],materials_only=True)
         self.assertEqual([r.sku_id for r in prepared.rows],['11'])
 
     def test_host_reclaimed_process_releases_os_lock_and_preserves_unknown_data(self):

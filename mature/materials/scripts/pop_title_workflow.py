@@ -140,12 +140,20 @@ def complete_short_title_import(args, delivery, seller, client, agent=None, *, p
         return result
     try:
         audit=agent.audit_pop_coverage(client,seller['shopName'], product_ids=product_ids, authorized_sku_ids=sku_ids)
-        target=set()
+        target={}
         for batch in submitted['plannedBatches']:
             path=Path(batch['path'])
             if hashlib.sha256(path.read_bytes()).hexdigest()!=batch['sha256']:
                 return result
             target.update(_workbook_titles(path))
+        values = {str(r['skuId']):r.get('shortTitle') for r in audit.get('rows',[])}
+        if any(v is not None for v in values.values()):
+            if target and all(isinstance(values.get(s),dict) and values[s].get('status')=='present'
+                              and values[s].get('value')==title for s,title in target.items()):
+                result.update(status='verified',platformTitleImportVerified=True,
+                              deliveryMessage='已按导入清单核对每个目标 SKU 的当前短标题原文。')
+            return result
+        target=set(target)
         issues=set(audit.get('shortTitleIssueSkuIds') or [])
         if target and not issues.intersection(target) and not set(audit.get('unscoredSkuIds') or []).intersection(target) and target.issubset({str(r['skuId']) for r in audit.get('rows',[])}):
             result.update(status='verified',platformTitleImportVerified=True,deliveryMessage='Short titles were imported and platform issues cleared; files are archive copies, not a request for manual upload.')

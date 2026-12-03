@@ -36,7 +36,7 @@ if _script_directory not in sys.path:
 from pop_audit_scope import audit_inventory, material_rows, read_materials, slot_state
 
 VARIANT_ID = 'merchant-pop-mature'
-SKILL_VERSION = '2026.11.207'
+SKILL_VERSION = '2026.12.2'
 MAX_SPUS_PER_BATCH = 199
 MAX_SPU_CONCURRENCY = 50
 from pop_title_batches import ARCHIVE_MAX_ROWS
@@ -110,6 +110,8 @@ class SpuJob:
     needs_selling_image: bool = True
     needs_transparent: bool = True
     scene_orders: tuple[int, ...] = (1, 2)
+    image_kinds: tuple[str, ...] | None = None
+    target_slots: dict[str, list[str]] | None = None
 
     @property
     def sku_count(self) -> int:
@@ -126,6 +128,7 @@ class PreparedSource:
     filtered_rows: int
     duplicate_rows: int
     coverage: dict | None = None
+    frozen_jobs: tuple[SpuJob, ...] | None = None
 
 @dataclass(frozen=True)
 class BatchResult:
@@ -712,11 +715,20 @@ def build_material_binding_requests(job: SpuJob, state_item: dict[str, Any]) -> 
         specifications.append((1002, list(enumerate(points, 1))))
     requests = []
     for material_type, ordered_values in specifications:
-        if any((not value for _, value in ordered_values)):
-            raise ValueError(f'SPU {job.spu_id} material type {material_type} is incomplete before binding')
         sku_materials = []
         for sku_id in job.sku_ids:
-            sku_materials.append({'productId': int(job.spu_id), 'skuId': int(sku_id), 'materials': [_binding_material(material_type, order, value, sku_id) for order, value in ordered_values]})
+            values = ordered_values
+            if job.target_slots is not None:
+                allowed = {JDO_MATERIAL_SLOTS[slot] for slot in job.target_slots[sku_id] if slot in JDO_MATERIAL_SLOTS}
+                values = [(order, value) for order, value in values if (material_type, order) in allowed]
+            if not values:
+                continue
+            if any(not value for _, value in values):
+                raise ValueError(f'SPU {job.spu_id} material type {material_type} is incomplete before binding')
+            sku_materials.append({'productId': int(job.spu_id), 'skuId': int(sku_id),
+                                  'materials': [_binding_material(material_type, order, value, sku_id) for order, value in values]})
+        if not sku_materials:
+            continue
         body = {'skuMaterials': sku_materials}
         fingerprint = hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
         requests.append({'spuId': job.spu_id, 'materialType': material_type, 'skuIds': list(job.sku_ids), 'body': body, 'fingerprint': fingerprint})
@@ -970,21 +982,24 @@ def export_pop_image_appeals(report, output_dir):
     return {**result, 'appealFiles': [str(path)], 'snapshotSha256': digest, 'fileSha256': _file_sha256(path)}
 
 def audit_generation_summary(path):
-    """Estimate from the same approved sibling sources, not from SKU deficits or local alpha work."""
+    """Report verified SKU gaps; sibling appearance groups require their own reuse evidence."""
     rows=json.loads(Path(path).read_text(encoding='utf-8')).get('rows') or []
     missing={};sources={};approved=set();pending=set();unknown=set()
-    for row in rows:
+    missing_rows={}
+    for row_index,row in enumerate(rows):
         spu=str(row.get('productId') or row.get('spuId'))
         for kind,slot in (row.get('slots') or {}).items():
             state=slot.get('state') or slot.get('status') if isinstance(slot,dict) else slot
-            if state=='missing':missing.setdefault(spu,set()).add(kind)
+            if state=='missing':
+                missing.setdefault(spu,set()).add(kind)
+                missing_rows.setdefault((spu,kind),set()).add(str(row.get('skuId') or row_index))
             if state=='pending':pending.add((spu,kind))
             if state=='unknown' and kind in IMAGE_SUFFIXES:unknown.add((spu,kind))
             if state=='approved':
                 approved.add((spu,kind))
                 for value in slot.get('approvedValues') or [] if isinstance(slot,dict) else []:
                     if kind in IMAGE_SUFFIXES and _trusted_jd_image_url(value):sources.setdefault((spu,kind),set()).add(value)
-    reuse=0;derived=0;new=0;generation_spus=set()
+    derived=0;new=0;generation_spus=set()
     uncertain=[{'spuId':spu,'kind':kind,'reason':'部分 SKU 素材查询尚未核实'} for spu,kind in sorted(unknown)]
     for spu,kinds in missing.items():
         for kind in sorted(kinds & set(IMAGE_SUFFIXES)):
@@ -992,66 +1007,51 @@ def audit_generation_summary(path):
             values=sources.get((spu,kind),set())
             if (spu,kind) in pending or len(values)>1 or ((spu,kind) in approved and not values):
                 uncertain.append({'spuId':spu,'kind':kind,'reason':'来源缺失、歧义或审核中；先核对，不报精确付费量'})
-            elif len(values)==1:reuse+=1
+            elif values or len(missing_rows[spu,kind]) > 1:
+                uncertain.append({'spuId':spu,'kind':kind,'reason':'各 SKU 的外观和图位尚未核实能否共用，先核对分组再估算'})
             elif kind=='transparent':derived+=1
             else:new+=1;generation_spus.add(spu)
     return {'generationSpuCount':len(generation_spus),'missingSpuCount':len(missing),
             'missingSlotCount':sum(len(v) for v in missing.values()),
+            'missingSkuSlotCount':sum(len(ids) for ids in missing_rows.values()),
             'imageGenerationRequestCount':None if uncertain else new,'newImageCandidateCount':new,
-            'reuseImageSlotCount':reuse,'transparentDerivationCount':derived,'sourceIssues':uncertain,
-            'estimateComplete':not uncertain,'spuImageReuse':True,
+            'reuseImageSlotCount':0,'transparentDerivationCount':derived,'sourceIssues':uncertain,
+            'estimateComplete':not uncertain,'spuImageReuse':False,
             'estimatedCredits':None if uncertain else new * image_credit_quote({'slot':MATERIAL_IMAGE_SIZE})['estimatedCredits'],
-            'note':'按同SPU唯一已通过素材复用；透明图本地派生不计付费生图。不是最终扣费或绑定生效证明。'}
+            'note':'按 SKU 图位记录缺口；跨 SKU 复用待核实外观和图位。透明图本地派生不计付费生图。'}
 
 
-def audit_pop_coverage(client, expected_shop_name, title_workbooks=(), *, product_ids=None, authorized_sku_ids=None):
+def audit_pop_coverage(client, expected_shop_name, title_workbooks=(), *, product_ids=None, authorized_sku_ids=None,
+                       with_health=False, materials_only=False, output_dir=None, resume_material_read=False):
     scoped = product_ids is not None or authorized_sku_ids is not None
     seller = client.seller_info()
     identity = _shop_identity(seller)
     if identity['shopName'] != expected_shop_name or not seller.get('success') or not seller.get('whitelistMatch', True) or not seller.get('isPop') or not seller.get('active'):
         raise ValueError('coverage audit requires the expected active POP shop identity')
-    def list_products():
-        return collect_jdo_pages(client.online_products, 100, 'productId', 'coverage online products')
-
-    product_ids, siblings, online, verify_inventory = audit_inventory(
-        client, list_products, product_ids=product_ids, authorized_sku_ids=authorized_sku_ids,
-        workers=READ_CONCURRENCY)
-    health = collect_jdo_pages_parallel(client.health_infos, 100, 'skuId', 'coverage health scores')
-    scores = {cell_text(item.get('skuId')): item for item in health}
-    online_ids = [cell_text(item.get('skuId')) for item in online]
-    read_gaps = {}
-    materials = _query_binding_materials(client, online_ids, read_gaps=read_gaps) if online_ids else {}
-    rows = []
-    issues = {}
-    deficits = []
-    rejected = []
-    pending = []
-    short_titles = []
-    for item in online:
-        sku_id = cell_text(item.get('skuId'))
-        health_item = scores.get(sku_id) or {}
-        details = [entry.get('improvementDetail') or {} for entry in health_item.get('improvementList') or []]
-        for detail in details:
+    from pop_material_truth import inventory, observe
+    products, siblings, online, verify_inventory, inv = inventory(client, identity, agent=sys.modules[__name__],
+        operation='audit', output_dir=output_dir, resume=resume_material_read, products=product_ids, skus=authorized_sku_ids)
+    product_ids = [str(r['productId']) for r in products]
+    rows, materials, _, coverage = observe(client, online, identity, agent=sys.modules[__name__], operation='audit',
+        with_health=with_health, materials_only=materials_only, output_dir=output_dir, resume=resume_material_read, inventory_checkpoint=inv)
+    online_ids = [row['skuId'] for row in rows]
+    issues, deficits, rejected, pending, short_titles = {}, [], [], [], []
+    for row in rows:
+        sid = row['skuId']
+        states = {s['state'] for s in row['slots'].values()}
+        if states & {'missing', 'rejected'}:
+            deficits.append(sid)
+        if 'rejected' in states:
+            rejected.append(sid)
+        if 'pending' in states:
+            pending.append(sid)
+        for detail in row['improvements']:
             code = cell_text(detail.get('troubleCode'))
             if code:
                 issues[code] = issues.get(code, 0) + 1
             if code == 'hasShortTitle':
-                short_titles.append(sku_id)
-        slots = {}
-        for slot, (kind, order) in JDO_MATERIAL_SLOTS.items():
-            found = [entry for entry in materials[sku_id] if int(entry.get('materialType') or 0) == kind and int(entry.get('order') or 0) == order]
-            statuses = [int(entry.get('status') or 0) for entry in found]
-            state, approved = material_slot_state(found)
-            if kind in read_gaps.get(sku_id,[]):state='unknown'
-            slots[slot] = {'state': state, 'statuses': statuses, 'approvedValues':approved, 'auditReasons': list(dict.fromkeys(cell_text(entry.get('auditDesc')) for entry in found if entry.get('auditDesc')))}
-        states = {value['state'] for value in slots.values()}
-        if states & {'missing', 'rejected'}:
-            deficits.append(sku_id)
-        if 'rejected' in states:
-            rejected.append(sku_id)
-        if 'pending' in states:
-            pending.append(sku_id)
-        rows.append({'skuId': sku_id, 'productId': cell_text(item.get('productId')), 'skuName': cell_text(item.get('skuName')), 'healthScore': health_item.get('healthScore'), 'improvements': details, 'slots': slots})
+                short_titles.append(sid)
+    read_gaps = coverage['materialReadGaps']
     historical_ids = set()
     historical_files = []
     for source in title_workbooks:
@@ -1063,8 +1063,9 @@ def audit_pop_coverage(client, expected_shop_name, title_workbooks=(), *, produc
     if _shop_identity(client.seller_info()) != identity:
         raise ValueError('shop identity changed during coverage audit')
     appeals = collect_pop_image_appeals(online, materials)
-    unknown_slots = sum(slot['state']=='unknown' for row in rows for slot in row['slots'].values())
-    return {'checkedAt': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'unverifiedMaterialSlotCount':unknown_slots,'materialCoverageComplete':not unknown_slots,'materialReadGaps':read_gaps, 'appealRows': appeals, 'manualAppealSkuIds': list(dict.fromkeys(item['skuId'] for item in appeals)), 'shopIdentity': identity, 'onlineProductCount': len(product_ids), 'onlineSkuCount': len(online), 'allSiblingSkuCount': len(siblings), 'healthSkuCount': len(health), 'unscoredSkuIds': [sku for sku in online_ids if sku not in scores], 'materialDeficitSkuCount': len(deficits), 'materialDeficitSkuIds': deficits, 'rejectedSkuCount': len(rejected), 'rejectedSkuIds': rejected, 'pendingSkuCount': len(pending), 'pendingSkuIds': pending, 'shortTitleIssueSkuIds': list(dict.fromkeys(short_titles)), 'issueCounts': issues, 'historicalTitleSkuCount': len(historical_ids), 'historicalTitleFiles': historical_files, 'notInHistoricalTitleSkuIds': [sku for sku in online_ids if sku not in historical_ids], 'historicalTitleNoLongerOnlineSkuIds': sorted(historical_ids - set(online_ids)), 'rows': rows, 'writesPerformed': False, 'platformTitleImportVerified': False, 'scope': 'selected' if scoped else 'shop', 'scopeNote': ('Selected on-sale inventory; ' if scoped else 'Complete paginated on-sale inventory; ') + 'not a transaction snapshot; scores and workbook delivery do not prove material acceptance. Rejected white/scene/transparent images default to manual appeal delivery, not automatic repair; other rejected slots require a reviewed strategy.'}
+    unknown_slots = sum(slot['state'] == 'unknown' for row in rows for slot in row['slots'].values())
+    return {**coverage, 'status':('audit-partial' if unknown_slots or coverage['healthCoverage']['status'] in ('unavailable','partial')
+            else 'audited-materials'), 'scoreRecalculationVerified':False, 'checkedAt': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'missingShortTitleSkuIds':[r['skuId'] for r in rows if r['shortTitle']['status']=='missing'], 'unknownShortTitleSkuIds':[r['skuId'] for r in rows if r['shortTitle']['status'] in ('unknown','not-requested')], 'unverifiedMaterialSlotCount': unknown_slots, 'materialCoverageComplete': not unknown_slots, 'materialReadGaps': read_gaps, 'appealRows': appeals, 'manualAppealSkuIds': list(dict.fromkeys(item['skuId'] for item in appeals)), 'shopIdentity': identity, 'onlineProductCount': len(product_ids), 'onlineSkuCount': len(online), 'allSiblingSkuCount': len(siblings), 'healthSkuCount': coverage['healthSkuCount'], 'unscoredSkuIds': [r['skuId'] for r in rows if r['healthScore'] is None and coverage['healthCoverage']['status']=='complete'], 'healthUnknownSkuIds':[r['skuId'] for r in rows if r['healthScore'] is None and coverage['healthCoverage']['status']!='complete'], 'materialDeficitSkuCount': len(deficits), 'materialDeficitSkuIds': deficits, 'rejectedSkuCount': len(rejected), 'rejectedSkuIds': rejected, 'pendingSkuCount': len(pending), 'pendingSkuIds': pending, 'shortTitleIssueSkuIds': list(dict.fromkeys(short_titles)), 'issueCounts': issues, 'historicalTitleSkuCount': len(historical_ids), 'historicalTitleFiles': historical_files, 'notInHistoricalTitleSkuIds': [sku for sku in online_ids if sku not in historical_ids], 'historicalTitleNoLongerOnlineSkuIds': sorted(historical_ids - set(online_ids)), 'rows': rows, 'writesPerformed': False, 'platformTitleImportVerified': False, 'scope': 'selected' if scoped else 'shop', 'scopeNote': ('Selected on-sale inventory; ' if scoped else 'Complete paginated on-sale inventory; ') + 'not a transaction snapshot; scores and workbook delivery do not prove material acceptance. Rejected white/scene/transparent images default to manual appeal delivery, not automatic repair; other rejected slots require a reviewed strategy.'}
 
 def _short_title_issue(score_item: dict[str, Any]) -> bool:
     for entry in score_item.get('improvementList') or []:
@@ -1086,7 +1087,7 @@ def product_reference_url(payload, representative_sku_id=''):
         if raw:return _jd_image_url(raw)
     return ''
 
-def discover_jdo_pop_source(client: Any, page_size: int=100, expected_shop_name: str | None=None, include_spu_ids: Iterable[str]=(), include_full_score: bool=False, off_shelf_spu_ids: Iterable[str]=(), scope_spu_ids: Iterable[str] | None=None) -> tuple[PreparedSource, dict[str, str], dict[str, dict[str, Any]]]:
+def discover_jdo_pop_source(client: Any, page_size: int=100, expected_shop_name: str | None=None, include_spu_ids: Iterable[str]=(), include_full_score: bool=False, off_shelf_spu_ids: Iterable[str]=(), scope_spu_ids: Iterable[str] | None=None, *, with_health=False, materials_only=False, output_dir=None, resume_material_read=False, exclude_spu_ids=()) -> tuple[PreparedSource, dict[str, str], dict[str, dict[str, Any]]]:
     seller = client.seller_info()
     if not seller.get('success') or not seller.get('whitelistMatch', True):
         raise JdoPermissionError('current shop is not enabled for jdo-cli')
@@ -1094,114 +1095,36 @@ def discover_jdo_pop_source(client: Any, page_size: int=100, expected_shop_name:
         raise JdoError('auto-maintain requires an active POP shop')
     if expected_shop_name and cell_text(seller.get('shopName')) != cell_text(expected_shop_name):
         raise JdoError('current jdo-cli shop does not match --expected-shop-name')
-    health_rows = collect_jdo_pages_parallel(client.health_infos, page_size, 'skuId', 'health score')
-    scores = {cell_text(item.get('skuId')): item for item in health_rows if _numeric_score(item.get('healthScore')) is not None}
-    low_scores = {sku_id: item for sku_id, item in scores.items() if 0 <= _numeric_score(item.get('healthScore')) <= 89}
-    products_100 = collect_jdo_pages(client.online_products, 100, 'productId', 'online product 100')
-    product_ids_100 = [cell_text(item.get('productId')) for item in products_100]
-    included_spus = {cell_text(spu_id) for spu_id in include_spu_ids if cell_text(spu_id)}
-    off_shelf_ids = [cell_text(spu_id) for spu_id in off_shelf_spu_ids if cell_text(spu_id)]
-    requested_scope = set(map(str, scope_spu_ids)) if scope_spu_ids is not None else None
-    included_spus |= requested_scope or set()
-    unknown_spus = included_spus - set(product_ids_100) - set(off_shelf_ids)
-    if unknown_spus:
-        raise ValueError(f"requested resume SPU is not currently on sale: {','.join(sorted(unknown_spus))}")
-    online_rows: list[dict[str, Any]] = []
-    seen_online_skus: set[str] = set()
-    sku_groups = list(_chunks([pid for pid in product_ids_100 if requested_scope is None or pid in requested_scope], 10))
-    with ThreadPoolExecutor(max_workers=1 if len(sku_groups) <= 2 else READ_CONCURRENCY) as sku_pool:
-        sku_pages = list(sku_pool.map(client.skus, sku_groups))
-    for group, found in zip(sku_groups, sku_pages):
-        if any(cell_text(item.get('productId')) not in group for item in found):raise ValueError('exact SKU lookup returned an out-of-scope product')
-        for item in found:
-            if int(item.get('skuStatus') or item.get('status') or 0) != 103:
-                continue
-            sku_id = cell_text(item.get('skuId'))
-            if not sku_id or sku_id in seen_online_skus:
-                raise ValueError(f'online SKU exact lookup contains an empty or duplicate skuId: {sku_id}')
-            seen_online_skus.add(sku_id)
-            online_rows.append(item)
-    for spu_id in dict.fromkeys(off_shelf_ids):
-        if requested_scope is not None and spu_id not in requested_scope:continue
-        if spu_id in product_ids_100:
-            continue
-        product = next((item for item in client.products([spu_id]) if cell_text(item.get('productId')) == spu_id), None)
-        if not product:
-            raise ValueError(f'off-shelf SPU not found in this shop: {spu_id}')
-        products_100.append(product)
-        product_ids_100.append(spu_id)
-        for item in client.skus([spu_id]):
-            sku_id = cell_text(item.get('skuId'))
-            if not sku_id or sku_id in seen_online_skus:
-                continue
-            seen_online_skus.add(sku_id)
-            online_rows.append({**item, 'productId': spu_id})
-        included_spus.add(spu_id)
-    online_spu_by_sku = {cell_text(item.get('skuId')): cell_text(item.get('productId')) for item in online_rows}
-    low_spus = {online_spu_by_sku[sku_id] for sku_id in low_scores if sku_id in online_spu_by_sku}
-    # Low scores select candidates, not imaginary deficits. Reuse the mature slot audit.
-    inspect_rows = [item for item in online_rows if include_full_score or cell_text(item.get('productId')) in low_spus | included_spus or cell_text(item.get('skuId')) not in scores]
-    states = ('approved', 'pending', 'rejected', 'missing', 'unknown')
-    observed = {state: set() for state in states}
-    observed['slotCounts'] = dict.fromkeys(states, 0)
-    missing_by_spu, existing_by_spu = inspect_unscored_materials(client, inspect_rows, observed)
-    coverage = {'scope': 'selected-products' if requested_scope is not None or off_shelf_ids else 'on-sale',
-                'inventorySpuCount': len({str(row['productId']) for row in online_rows}),
-                'inventorySkuCount': len(online_rows), 'slotsCheckedSkuCount': len(inspect_rows),
-                'skuCountsBySlotState': {state: len(observed[state]) for state in states},
-                'slotCounts': observed['slotCounts']}
-    # SPUs whose images are complete but still carry hasShortTitle must be planned for titles only.
-    title_only_spus = ({online_spu_by_sku[sku_id] for sku_id, item in scores.items() if sku_id in online_spu_by_sku and _short_title_issue(item)} - low_spus - set(missing_by_spu)) if include_full_score else set()
-    for spu_id in title_only_spus:
-        missing_by_spu[spu_id] = set()
-    selected_spus = low_spus | set(missing_by_spu)
-    resumed_spus = included_spus - selected_spus
-    for spu_id in resumed_spus:
-        missing_by_spu.setdefault(spu_id, set())
-    selected_spus |= included_spus
-    headers = ('SKUID', '商品名称', 'SPUID', '商品信息分', '发现来源', '短标题判断')
-    if not selected_spus:
-        prepared = PreparedSource('jdo-pop', '实时待维护商品', headers, (), (), len(online_rows), len(online_rows), 0, coverage)
-        return (prepared, {}, {})
-    retained: list[SourceRow] = []
-    rows_by_spu: dict[str, list[SourceRow]] = {}
-    sku_payloads: dict[str, dict[str, Any]] = {}
-    for item in online_rows:
-        spu_id = cell_text(item.get('productId'))
-        if spu_id not in selected_spus:
-            continue
-        sku_id = cell_text(item.get('skuId'))
-        title = cell_text(item.get('skuName'))
-        score = cell_text((scores.get(sku_id) or {}).get('healthScore'))
-        score_item = scores.get(sku_id) or {}
-        if spu_id in low_spus:
-            source, short_title_status = ('信息分0-89', '按现有流程维护')
-        elif spu_id in resumed_spus:
-            source, short_title_status = ('指定SPU续跑', '沿用任务状态')
-        elif score_item:
-            source = '信息分90+-素材直查缺失'
-            short_title_status = '短标题待生成' if _short_title_issue(score_item) else '短标题已达标'
-        else:
-            source, short_title_status = ('未产分-素材直查缺失', '推定缺失')
-        row = SourceRow(sku_id, title, spu_id, score, (sku_id, title, spu_id, score, source, short_title_status), 'jdo-cli', '实时待维护商品')
-        retained.append(row)
-        rows_by_spu.setdefault(spu_id, []).append(row)
-        sku_payloads.setdefault(spu_id, item)
-    jobs: list[SpuJob] = []
-    for spu_id, items in rows_by_spu.items():
-        missing = missing_by_spu.get(spu_id, set())
-        short_title_sku_ids = tuple(item.sku_id for item in items if item.sku_id not in scores or _short_title_issue(scores[item.sku_id]))
-        jobs.append(SpuJob(spu_id=spu_id, representative_sku_id=items[0].sku_id, title=items[0].title, sku_ids=tuple((item.sku_id for item in items)), skus=tuple(((item.sku_id, item.title) for item in items)), short_title_sku_ids=short_title_sku_ids, needs_selling_points=any((slot.startswith('point') for slot in missing)), needs_white=bool({'white', 'transparent'} & missing), needs_scenes=bool({'scene1', 'scene2'} & missing), needs_selling_image='selling' in missing, needs_transparent='transparent' in missing, scene_orders=tuple(i for i in (1, 2) if f'scene{i}' in missing)))
-    product_ids = list(dict.fromkeys((row.spu_id for row in retained)))
+    from pop_material_truth import inventory, observe, plan_rows, approved_materials
+    identity = _shop_identity(seller)
+    products_100, _, online_rows, _, inv = inventory(client, identity, agent=sys.modules[__name__], operation='plan',
+        output_dir=output_dir, resume=resume_material_read, products=scope_spu_ids, off_shelf=off_shelf_spu_ids, exclude=exclude_spu_ids)
+    if not set(map(str,include_spu_ids)) <= {str(row['productId']) for row in online_rows}:
+        raise ValueError('原任务中的商品未能在当前授权范围内核实')
+    observed, _, needed, coverage = observe(client, online_rows, _shop_identity(seller), agent=sys.modules[__name__],
+        operation='plan', output_dir=output_dir, resume=resume_material_read, with_health=with_health,
+        materials_only=materials_only, page_size=page_size, inventory_checkpoint=inv)
+    coverage['scope'] = 'selected-products' if scope_spu_ids is not None or off_shelf_spu_ids else 'on-sale'
+    coverage['authorizedOffShelfProductIds'] = list(map(str,off_shelf_spu_ids))
+    from pop_material_truth import visual_targets
+    review, primary = visual_targets(online_rows, needed, coverage.get('skuReferences'))
+    coverage['imageReviewTargets'] = [{**group, 'nextAction':'prepare-reviewed-material-group'} for group in review]
+    headers, retained, jobs = plan_rows(observed, needed, sys.modules[__name__])
+    jobs = [replace(job,representative_sku_id=primary.get(job.spu_id,job.representative_sku_id)) for job in jobs]
+    existing_by_spu = approved_materials(observed, {j.spu_id for j in jobs})
+    by_sku = {str(item['skuId']): item for item in online_rows}
     product_map = {cell_text(item.get('productId')): item for item in products_100}
     references: dict[str, str] = {}
-    for spu_id in dict.fromkeys((row.spu_id for row in retained)):
+    for job in jobs:
+        spu_id = job.spu_id
+        if not (_model_kinds(job) or job.needs_transparent):
+            continue
+        sku = by_sku[job.representative_sku_id]
         product = product_map.get(spu_id) or {}
-        sku = sku_payloads.get(spu_id) or {}
-        image = product_reference_url(product, cell_text(sku.get('skuId'))) or product_reference_url(sku, cell_text(sku.get('skuId')))
-        if not image:
-            detail = client._get('jdo-product-status', '/rest/sp-product/v0/products/{productId}', {'productId': int(spu_id), 'scene': 'pop'}).get('data') or {}
-            image = product_reference_url(detail, cell_text(sku.get('skuId')))
+        image = ((coverage.get('skuReferences') or {}).get(job.representative_sku_id)
+                 or product_reference_url(sku, job.representative_sku_id)
+                 or (coverage.get('productReferences') or {}).get(spu_id)
+                 or product_reference_url(product, job.representative_sku_id))
         if image:
             references[spu_id] = image
     prepared = PreparedSource('jdo-pop', '实时待维护商品', headers, tuple(retained), tuple(jobs), len(online_rows), len(online_rows) - len(retained), 0, coverage)
@@ -2029,10 +1952,16 @@ def _business_mode(prepared: PreparedSource) -> str:
     return 'self-operated' if prepared.source_type in {'self-operated', 'self-operated-live'} else 'pop'
 
 def _task_signature(prepared: PreparedSource) -> str:
+    if prepared.frozen_jobs is not None:
+        prepared = replace(prepared, jobs=prepared.frozen_jobs, frozen_jobs=None)
     payload = {'source_type': prepared.source_type, 'jobs': [{'spu_id': job.spu_id, 'skus': list(job.skus), 'short_title_sku_ids': list(job.short_title_sku_ids), 'needs_selling_points': job.needs_selling_points, 'needs_white': job.needs_white, 'needs_scenes': job.needs_scenes, 'needs_selling_image': job.needs_selling_image, 'needs_transparent': job.needs_transparent} for job in prepared.jobs]}
     for job, fields in zip(prepared.jobs, payload['jobs']):
         if job.needs_scenes and job.scene_orders != (1, 2):
             fields['scene_orders'] = list(job.scene_orders)
+        if job.image_kinds is not None:
+            fields['image_kinds'] = list(job.image_kinds)
+        if job.target_slots is not None:
+            fields['target_slots'] = job.target_slots
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
     return hashlib.sha256(encoded).hexdigest()
 
@@ -2041,7 +1970,7 @@ def _prepared_payload(prepared: PreparedSource) -> dict[str, Any]:
 
 def _prepared_from_payload(payload: dict[str, Any]) -> PreparedSource:
     rows = tuple((SourceRow(sku_id=cell_text(item.get('sku_id')), title=cell_text(item.get('title')), spu_id=cell_text(item.get('spu_id')), score=cell_text(item.get('score')), raw=tuple(item.get('raw') or ()), source_path=cell_text(item.get('source_path')), sheet_name=cell_text(item.get('sheet_name')), row_number=int(item.get('row_number') or 0), header_row=int(item.get('header_row') or 1)) for item in payload.get('rows') or []))
-    jobs = tuple((SpuJob(spu_id=cell_text(item.get('spu_id')), representative_sku_id=cell_text(item.get('representative_sku_id')), title=cell_text(item.get('title')), sku_ids=tuple((cell_text(value) for value in item.get('sku_ids') or ())), skus=tuple(((cell_text(pair[0]), cell_text(pair[1])) for pair in item.get('skus') or ())), short_title_sku_ids=tuple((cell_text(value) for value in item.get('short_title_sku_ids') or ())), needs_selling_points=bool(item.get('needs_selling_points')), needs_white=bool(item.get('needs_white')), needs_scenes=bool(item.get('needs_scenes')), needs_selling_image=bool(item.get('needs_selling_image')), needs_transparent=bool(item.get('needs_transparent', True)), scene_orders=tuple(item.get('scene_orders', (1, 2)))) for item in payload.get('jobs') or []))
+    jobs = tuple((SpuJob(spu_id=cell_text(item.get('spu_id')), representative_sku_id=cell_text(item.get('representative_sku_id')), title=cell_text(item.get('title')), sku_ids=tuple((cell_text(value) for value in item.get('sku_ids') or ())), skus=tuple(((cell_text(pair[0]), cell_text(pair[1])) for pair in item.get('skus') or ())), short_title_sku_ids=tuple((cell_text(value) for value in item.get('short_title_sku_ids') or ())), needs_selling_points=bool(item.get('needs_selling_points')), needs_white=bool(item.get('needs_white')), needs_scenes=bool(item.get('needs_scenes')), needs_selling_image=bool(item.get('needs_selling_image')), needs_transparent=bool(item.get('needs_transparent', True)), scene_orders=tuple(item.get('scene_orders', (1, 2))), image_kinds=tuple(item['image_kinds']) if item.get('image_kinds') is not None else None, target_slots=item.get('target_slots')) for item in payload.get('jobs') or []))
     return PreparedSource(source_type=cell_text(payload.get('sourceType')), sheet_name=cell_text(payload.get('sheetName')), headers=tuple(payload.get('headers') or ()), rows=rows, jobs=jobs, original_rows=int(payload.get('originalRows') or 0), filtered_rows=int(payload.get('filteredRows') or 0), duplicate_rows=int(payload.get('duplicateRows') or 0), coverage=payload.get('coverage'))
 
 def _file_sha256(path: Path) -> str:
@@ -2228,6 +2157,10 @@ def _model_kinds(job: SpuJob) -> list[str]:
         kinds.extend(f'scene{i}' for i in job.scene_orders)
     if job.needs_selling_image:
         kinds.append('selling')
+    if job.image_kinds is not None:
+        if len(set(job.image_kinds)) != len(job.image_kinds) or set(job.image_kinds) - {'white','scene1','scene2','selling'}:
+            raise ValueError('invalid planned image kinds')
+        return [kind for kind in kinds if kind in job.image_kinds]
     return kinds
 
 def _has_material_work(job: SpuJob) -> bool:
@@ -2312,8 +2245,9 @@ def load_agent_text(path: str | Path) -> dict[str, Any]:
     return {'selling_points': points, 'short_titles': titles}
 
 def _validate_agent_text_scope(agent_text: dict[str, Any], prepared: PreparedSource) -> dict[str, Any]:
-    known_spus = {job.spu_id for job in prepared.jobs}
-    all_skus = {sku_id for job in prepared.jobs for sku_id in job.sku_ids}
+    frozen = prepared.frozen_jobs if prepared.frozen_jobs is not None else prepared.jobs
+    known_spus = {job.spu_id for job in frozen}
+    all_skus = {sku_id for job in frozen for sku_id in job.sku_ids}
     needed_skus = {sku_id for job in prepared.jobs for sku_id in job.short_title_sku_ids}
     unknown_spus = sorted(set(agent_text['selling_points']) - known_spus)
     unknown_skus = sorted(set(agent_text['short_titles']) - all_skus)
@@ -2342,7 +2276,7 @@ def load_scoped_agent_text(path, prepared, output, seller):
 def _batch_agent_text(agent_text: dict[str, Any] | None, batch: PreparedSource) -> dict[str, Any] | None:
     if not agent_text:
         return None
-    spus = {job.spu_id for job in batch.jobs}
+    spus = {job.spu_id for job in batch.jobs if job.needs_selling_points}
     skus = {sku_id for job in batch.jobs for sku_id in job.short_title_sku_ids}
     return {
         'selling_points': {key: value for key, value in agent_text['selling_points'].items() if key in spus},
@@ -3005,7 +2939,9 @@ def _subset_prepared(prepared: PreparedSource, rows: list[SourceRow]) -> Prepare
     missing = [spu_id for spu_id in selected_spus if spu_id not in jobs_by_spu]
     if missing:
         raise ValueError(f"prepared subset contains unknown SPUs: {','.join(missing)}")
-    return PreparedSource(prepared.source_type, prepared.sheet_name, prepared.headers, tuple(rows), tuple((jobs_by_spu[spu_id] for spu_id in selected_spus)), len(rows), 0, 0, prepared.coverage)
+    frozen = None if prepared.frozen_jobs is None else tuple(j for j in prepared.frozen_jobs if j.spu_id in selected_spus)
+    return replace(prepared, rows=tuple(rows), jobs=tuple(jobs_by_spu[spu_id] for spu_id in selected_spus),
+                   frozen_jobs=frozen)
 
 def _auto_resume_targets(output: Path, target_spu_id: str) -> tuple[str, ...]:
     if not target_spu_id:
@@ -3037,7 +2973,8 @@ def reconcile_run_receipts(client: Any, output_dir: str | Path) -> dict[str, Any
         return reconcile(client, output_dir, sys.modules[__name__])
 
 def _parse_excluded_bindings(values: Iterable[str], prepared: PreparedSource) -> frozenset[tuple[str, int]]:
-    known_spus = {job.spu_id for job in prepared.jobs}
+    known_spus = {job.spu_id for job in (prepared.frozen_jobs or prepared.jobs)}
+    known_spus.update(r['productId'] for r in (prepared.coverage or {}).get('rejectedTargets',[]))
     parsed: list[tuple[str, int]] = []
     for value in values:
         parts = cell_text(value).split(':')
@@ -3077,6 +3014,8 @@ def _scope_pop_discovery(prepared: PreparedSource, reference_urls: dict[str, str
         return (prepared, reference_urls, existing_materials)
     target_rows = [row for row in prepared.rows if row.spu_id == target_spu_id]
     if not target_rows:
+        if prepared.coverage is not None:
+            return replace(prepared, rows=(), jobs=()), {}, {}
         raise ValueError('--target-spu-id is not in the current maintenance set')
     return (_subset_prepared(prepared, target_rows), {target_spu_id: reference_urls.get(target_spu_id, '')}, {target_spu_id: existing_materials.get(target_spu_id, {})})
 
@@ -3206,7 +3145,7 @@ def run_plan_auto_maintain(args) -> dict[str, Any]:
     include_full_score = bool(getattr(args, 'include_full_score', False))
     client = JdoClient(getattr(args, 'profile', None), output / '.state' / 'jdo-runtime')
     plan_path = output.resolve() / AUTO_MAINTAIN_PLAN_NAME
-    if plan_path.is_file() and (not refresh) and include_full_score:
+    if plan_path.is_file() and (not refresh) and include_full_score and not (_load_state(plan_path).get('prepared') or {}).get('coverage'):
         raise ValueError('该输出目录已有不含满分级直查的计划；--include-full-score 需要 --refresh 或新输出目录')
     if plan_path.is_file() and (not refresh):
         seller = client.seller_info()
@@ -3218,12 +3157,25 @@ def run_plan_auto_maintain(args) -> dict[str, Any]:
         if superseded:
             return superseded
         return {'status': 'planned-existing', 'shopName': _shop_identity(seller)['shopName'], 'source': str(source_path), 'plan': str(plan_path), 'planReused': True, 'skuCount': len(prepared.rows), 'spuCount': len(prepared.jobs), 'coverage':material_plan_counts(prepared), 'hostHandoff':_save_host_handoff(prepared,output,seller,getattr(args,'profile',None))}
-    prepared, reference_urls, existing_materials = discover_jdo_pop_source(client, expected_shop_name=getattr(args, 'expected_shop_name', None), include_spu_ids=_auto_resume_targets(output, target_spu_id), include_full_score=include_full_score, off_shelf_spu_ids=getattr(args, 'include_off_shelf_spu', ()), scope_spu_ids=[target_spu_id] if target_spu_id else None)
+    prepared, reference_urls, existing_materials = discover_jdo_pop_source(client, expected_shop_name=getattr(args, 'expected_shop_name', None), include_spu_ids=_auto_resume_targets(output, target_spu_id), include_full_score=include_full_score, off_shelf_spu_ids=getattr(args, 'include_off_shelf_spu', ()), scope_spu_ids=[target_spu_id] if target_spu_id else None,
+            with_health=getattr(args, 'with_health', False), materials_only=getattr(args, 'materials_only', False),
+            output_dir=output, resume_material_read=getattr(args, 'resume_material_read', False), exclude_spu_ids=getattr(args, 'exclude_spu_id', ()) or ())
     prepared, reference_urls, existing_materials = _scope_pop_discovery(prepared, reference_urls, existing_materials, target_spu_id, exclude_spu_ids=getattr(args, 'exclude_spu_id', ()) or ())
-    source_path = _write_jdo_source(prepared, output / '实时商品信息分0-89.xlsx')
+    if prepared.coverage and prepared.coverage.get('materialReadGaps'):
+        return {'status':'material-read-incomplete','coverage':prepared.coverage,'skuCount':len(prepared.rows),
+                'spuCount':len(prepared.jobs),'browserRequired':False,'writesPerformed':False,
+                'nextAction':'使用同一输出目录、Profile 和商品范围加 --resume-material-read，仅补未取得的素材读数。'}
+    source_path = _write_jdo_source(prepared, output / '实时商品素材缺口.xlsx')
     seller = client.seller_info()
     plan_path = write_pop_auto_maintain_plan(prepared, reference_urls, existing_materials, seller, output, source_path, target_spu_id=target_spu_id)
     return {'status': 'planned', 'shopName': _shop_identity(seller)['shopName'], 'source': str(source_path), 'plan': str(plan_path), 'planReused': False, 'skuCount': len(prepared.rows), 'spuCount': len(prepared.jobs), 'coverage':material_plan_counts(prepared), 'hostHandoff':_save_host_handoff(prepared,output,seller,getattr(args,'profile',None))}
+
+def _cutout_targets(job, kinds):
+    if job.target_slots is None:
+        return {'spuId':job.spu_id,'skuIds':list(job.sku_ids),'kinds':kinds}
+    by_kind = {k:[sid for sid in job.sku_ids if k in job.target_slots[sid]] for k in kinds}
+    return {'spuId':job.spu_id,'skuIds':list(dict.fromkeys(sid for ids in by_kind.values() for sid in ids)),
+            'kinds':kinds,'skuIdsByKind':by_kind}
 
 def route_jingmai_batch_images(prepared: PreparedSource, *, model_cutout_images: bool=False) -> tuple[PreparedSource, list[dict[str, Any]]]:
     """Route missing cutout slots externally without changing the frozen plan."""
@@ -3234,8 +3186,9 @@ def route_jingmai_batch_images(prepared: PreparedSource, *, model_cutout_images:
     for job in prepared.jobs:
         kinds = (["white"] if job.needs_white else []) + (["transparent"] if job.needs_transparent else [])
         if kinds:
-            handoff.append({'spuId': job.spu_id, 'skuIds': list(job.sku_ids), 'kinds': kinds})
-        jobs.append(replace(job, needs_white=False, needs_transparent=False))
+            handoff.append(_cutout_targets(job, kinds))
+        subset = None if job.image_kinds is None else tuple(k for k in job.image_kinds if k != 'white')
+        jobs.append(replace(job, needs_white=False, needs_transparent=False, image_kinds=subset))
     return replace(prepared, jobs=tuple(jobs)), handoff
 
 def pending_cutout_handoff(prepared: PreparedSource, output: str | Path) -> list[dict[str, Any]]:
@@ -3259,7 +3212,7 @@ def pending_cutout_handoff(prepared: PreparedSource, output: str | Path) -> list
             if job.needs_transparent and (not uploaded.get('transparent')) and (not valid_material_image(images / names['transparent'], 'transparent')):
                 kinds.append('transparent')
             if kinds:
-                handoff.append({'spuId': job.spu_id, 'skuIds': list(job.sku_ids), 'kinds': kinds})
+                handoff.append(_cutout_targets(job, kinds))
     return handoff
 
 @exclusive_pop_run
@@ -3279,8 +3232,16 @@ def run_generate_auto_maintain(args) -> dict[str, Any]:
     superseded = legacy_plan_recheck(prepared, output, client, seller)
     if superseded:
         return superseded
+    from heideng_merchant.reviewed_materials import apply_review_guard
+    apply_review_guard(args, prepared, sys.modules[__name__])
+    from pop_material_truth import before_generation
+    prepared = before_generation(client, prepared, sys.modules[__name__], _shop_identity(seller))
     prepared, batch_image_handoff = route_jingmai_batch_images(prepared, model_cutout_images=getattr(args, "model_cutout_images", False))
     agent_text = load_scoped_agent_text(args.agent_text_file,prepared,output,seller) if getattr(args, 'agent_text_file', None) else None
+    if not prepared.jobs and prepared.coverage is not None:
+        from pop_material_truth import coverage_status
+        return {'status':coverage_status(prepared.coverage), 'coverage':prepared.coverage, 'source':str(source_path),
+                'skuCount':0, 'spuCount':0,'batches':[], 'uploadPerformed':False, 'bindingPerformed':False, 'planReused':True}
     image_prompts=load_image_prompts(args.image_prompts_file,[job.spu_id for job in prepared.jobs]) if getattr(args,'image_prompts_file',None) else {}
     batches = [(_subset_prepared(prepared,rows), output/f'批次{index:03d}') for index,rows in enumerate(split_rows_by_spu(prepared.rows),1)]
     fee = material_image_approval(prepared,batches,output,existing_materials,_shop_identity(seller),
@@ -3319,17 +3280,27 @@ def run_generate_auto_maintain(args) -> dict[str, Any]:
 
 def run_maintenance_attributes(args, output, seller, client, prepared):
     attributes = {'status': 'not-requested'}
-    if getattr(args, 'complete_attrs', False) is True:
+    if getattr(args, 'complete_attrs', False) is True and not getattr(args, 'materials_only', False):
+        coverage = prepared.coverage or {}
+        if 'productAttributes' in coverage:
+            products = [pid for pid, row in coverage['productAttributes'].items() if row['status']=='missing']
+        else:
+            products = [job.spu_id for job in prepared.jobs]
+        excluded = set(getattr(args, 'exclude_spu_id', ()) or ())
+        target = cell_text(getattr(args, 'target_spu_id', None))
+        products = [pid for pid in products if pid not in excluded and (not target or pid == target)]
+        if not products:
+            return {'status':'no-confirmed-attribute-gaps','planned':0}
         # Important attributes are part of the information score; same atomic chain as complete-product-attrs.
         try:
             import pop_attrs
             attr_dir = output / 'product-attrs';attr_dir.mkdir(parents=True, exist_ok=True)
             pool = None  # Host supplies evidenced choices; no configured external vision provider.
-            try:attr_plan = pop_attrs.inventory(client, _shop_identity(seller), text_pool=pool, skip_attrs=pop_attrs.platform_broken_attrs(attr_dir), exclude_product_ids=getattr(args, 'exclude_spu_id', ()) or (), product_ids=[job.spu_id for job in prepared.jobs], agent_choices=pop_attrs.load_agent_choices(getattr(args, 'agent_attrs_file', None)))
+            try:attr_plan = pop_attrs.inventory(client, _shop_identity(seller), text_pool=pool, skip_attrs=pop_attrs.platform_broken_attrs(attr_dir), exclude_product_ids=getattr(args, 'exclude_spu_id', ()) or (), product_ids=products, agent_choices=pop_attrs.load_agent_choices(getattr(args, 'agent_attrs_file', None)))
             finally:
                 if pool is not None:pool.close()
             pop_attrs._save(attr_dir / 'attr-plan.json', attr_plan)
-            attributes = {'planned': len(attr_plan['plans']), 'leftNotImportant': len(attr_plan['needsConfirmation'])}
+            attributes = {'status':'attributes-checked', 'planned': len(attr_plan['plans']), 'leftNotImportant': len(attr_plan['needsConfirmation'])}
             if attr_plan['plans']:attributes.update(pop_attrs.submit_and_verify(client, attr_dir / 'attr-plan.json'))
             attributes.pop('results', None)
         except JdoWriteUncertainError:raise
@@ -3356,6 +3327,44 @@ def free_work_while_awaiting_fee(args, prepared, seller, client, handoff, fee):
     return result
 
 
+def _complete_authorized_repairs(args, client, seller, output, coverage, products, skus, excluded):
+    if not getattr(args,'repair_rejected',False):
+        return {'status':'not-requested'}
+    slots = None
+    if coverage is not None and 'rejectedTargets' in coverage:
+        skip = set(map(str,getattr(args,'exclude_spu_id',()) or ()))
+        selected = cell_text(getattr(args,'target_spu_id',None))
+        frozen = [r for r in coverage['rejectedTargets'] if r['productId'] not in skip
+                  and (not selected or r['productId'] == selected)]
+        slots = {r['skuId']:[k for k in r['slots'] if k in IMAGE_SUFFIXES
+                 and not (k == 'transparent' and getattr(args,'skip_transparent',False)) and
+                 (r['productId'],JDO_MATERIAL_SLOTS[k][0]) not in excluded] for r in frozen}
+        slots = {sku:kinds for sku,kinds in slots.items() if kinds}
+        products = sorted({r['productId'] for r in frozen if r['skuId'] in slots})
+        skus = sorted(slots)
+        if not skus:
+            return {'status':'no-frozen-image-rejections','appealSubmitted':False}
+    if not products or not skus:
+        return {'status':'no-frozen-repair-scope','appealSubmitted':False}
+    from pop_repair import run_rejected_repairs
+    selected = argparse.Namespace(fee_approval_file=getattr(args,'repair_fee_approval_file',None),
+        image_prompts_file=getattr(args,'image_prompts_file',None), max_model_requests=getattr(args,'max_repair_model_requests',None),
+        repair_kinds=getattr(args,'repair_kind',None), no_paid_generation=not bool(getattr(args,'paid_repairs',False)), excluded_spu_ids=list(getattr(args,'exclude_spu_id',()) or ()),
+        authorized_sku_ids=skus, authorized_product_ids=products, authorized_slots=slots, excluded_bindings=list(excluded),
+        profile=args.profile, expected_shop_name=_shop_identity(seller)['shopName'], output_dir=output/'rejected-repairs',
+        confirm=args.confirm, image_concurrency=args.image_concurrency or 20, timeout=args.timeout,
+        joyagent_adapter=getattr(args,'joyagent_adapter',None), reference_override=[],
+        profile_dir=getattr(args,'profile_dir',None), jingmai_first=getattr(args,'jingmai_first',True))
+    try:
+        result = run_rejected_repairs(selected,sys.modules[__name__])
+        return {**result,'selectedProductIds':products,'selectedSkuCount':len(skus),
+                'selectedSlotCount':sum(len(v) for v in slots.values()) if slots is not None else None}
+    except JdoWriteUncertainError:
+        raise
+    except Exception as error:
+        return {'status':'repair-incomplete','failureClass':type(error).__name__,
+                'reason':'保留原修复目录，沿同一范围核对修复回执。'}
+
 @exclusive_pop_run
 def run_auto_maintain(args) -> dict[str, Any]:
     if args.confirm != 'AUTO_MAINTAIN':
@@ -3377,21 +3386,46 @@ def run_auto_maintain(args) -> dict[str, Any]:
         if superseded:
             return superseded
     else:
-        prepared, reference_urls, existing_materials = discover_jdo_pop_source(client, expected_shop_name=args.expected_shop_name, include_spu_ids=_auto_resume_targets(output, target_spu_id), include_full_score=bool(getattr(args, 'include_full_score', False)), off_shelf_spu_ids=getattr(args, 'include_off_shelf_spu', ()), scope_spu_ids=[target_spu_id] if target_spu_id else None)
+        prepared, reference_urls, existing_materials = discover_jdo_pop_source(client, expected_shop_name=args.expected_shop_name, include_spu_ids=_auto_resume_targets(output, target_spu_id), include_full_score=bool(getattr(args, 'include_full_score', False)), off_shelf_spu_ids=getattr(args, 'include_off_shelf_spu', ()), scope_spu_ids=[target_spu_id] if target_spu_id else None,
+            with_health=getattr(args, 'with_health', False), materials_only=getattr(args, 'materials_only', False),
+            output_dir=output, resume_material_read=getattr(args, 'resume_material_read', False), exclude_spu_ids=getattr(args, 'exclude_spu_id', ()) or ())
         prepared, reference_urls, existing_materials = _scope_pop_discovery(prepared, reference_urls, existing_materials, target_spu_id, exclude_spu_ids=getattr(args, 'exclude_spu_id', ()) or ())
-        source_path = _write_jdo_source(prepared, output / '实时商品信息分0-89.xlsx')
+        if prepared.coverage and prepared.coverage.get('materialReadGaps'):
+            return {'status':'material-read-incomplete','coverage':prepared.coverage,'skuCount':len(prepared.rows),
+                    'spuCount':len(prepared.jobs),'browserRequired':False,'writesPerformed':False,
+                    'nextAction':'使用同一输出目录、Profile 和商品范围加 --resume-material-read，仅补未取得的素材读数。'}
+        source_path = _write_jdo_source(prepared, output / '实时商品素材缺口.xlsx')
         seller = client.seller_info()
         write_pop_auto_maintain_plan(prepared, reference_urls, existing_materials, seller, output, source_path, target_spu_id=target_spu_id)
     prepared, reference_urls, existing_materials = _scope_pop_discovery(prepared, reference_urls, existing_materials, target_spu_id, exclude_spu_ids=getattr(args, 'exclude_spu_id', ()) or ())
     args._maintenance_product_ids = [job.spu_id for job in prepared.jobs]
     args._maintenance_sku_ids = [sku for job in prepared.jobs for sku in job.sku_ids]
-    if getattr(args, 'skip_transparent', False):
-        prepared = replace(prepared, jobs=tuple(replace(job, needs_transparent=False) for job in prepared.jobs))
+    skip_transparent = getattr(args,'skip_transparent',False)
+    materials_only = getattr(args,'materials_only',False)
+    if skip_transparent or materials_only:
+        frozen = prepared.jobs if all(j.target_slots is not None for j in prepared.jobs) else prepared.frozen_jobs
+        prepared = replace(prepared, jobs=tuple(replace(job, needs_transparent=job.needs_transparent and not skip_transparent,
+                           short_title_sku_ids=() if materials_only else job.short_title_sku_ids) for job in prepared.jobs),
+                           frozen_jobs=frozen)
+    from heideng_merchant.reviewed_materials import apply_review_guard
+    apply_review_guard(args, prepared, sys.modules[__name__])
+    from pop_material_truth import before_generation
+    prepared = before_generation(client, prepared, sys.modules[__name__], _shop_identity(seller))
     prepared, batch_image_handoff = route_jingmai_batch_images(prepared, model_cutout_images=getattr(args, 'model_cutout_images', False))
     agent_text = load_scoped_agent_text(args.agent_text_file,prepared,output,seller) if getattr(args, 'agent_text_file', None) else None
     image_prompts=load_image_prompts(args.image_prompts_file,[job.spu_id for job in prepared.jobs]) if getattr(args,'image_prompts_file',None) else {}
     if not prepared.jobs:
-        return {'status': 'no-work', 'batchImageHandoff': [], 'source': str(source_path), 'skuCount': 0, 'spuCount': 0, 'batches': [], 'browserRequired': False, 'planReused': plan_reused, 'verificationMode': getattr(args, 'verification_mode', 'submit-only'), 'manualVerificationRequired': False, 'manualVerificationMessage': None}
+        from pop_material_truth import coverage_status
+        excluded = _parse_excluded_bindings(getattr(args,'exclude_binding',None) or (), prepared)
+        repairs = _complete_authorized_repairs(args,client,seller,output,prepared.coverage,[],[],excluded)
+        attributes = run_maintenance_attributes(args, output, seller, client, prepared)
+        disposition = coverage_status(prepared.coverage)
+        if disposition == 'rejected-slots-for-repair' and repairs['status'] != 'not-requested':
+            disposition = repairs['status']
+        if disposition == 'attribute-work-available' and attributes['status'] != 'not-requested':
+            disposition = attributes['status']
+        return {'status': disposition, 'coverage':prepared.coverage, 'productAttributes':attributes, 'rejectedRepairs':repairs,
+                'nextActions': (prepared.coverage or {}).get('nextActions',[]), 'batchImageHandoff': [], 'source': str(source_path), 'skuCount': 0, 'spuCount': 0, 'batches': [], 'browserRequired': False, 'planReused': plan_reused, 'verificationMode': getattr(args, 'verification_mode', 'submit-only'), 'manualVerificationRequired': False, 'manualVerificationMessage': None}
     fee_batches = [(_subset_prepared(prepared, rows), output/f'批次{index:03d}') for index, rows in frozen_scope_batches(prepared, output)]
     fee = material_image_approval(prepared, fee_batches, output, existing_materials, _shop_identity(seller),
                                   getattr(args,'fee_approval_file',None), source_id=_file_sha256(source_path),
@@ -3494,13 +3528,8 @@ def run_auto_maintain(args) -> dict[str, Any]:
         status = 'partial-external-image-pending-with-failures' if has_failures else 'partial-external-image-pending'
     from pop_workflow import finish_external_images
     external_images = finish_external_images(args, batch_image_handoff, _shop_identity(seller), client, sys.modules[__name__])
-    repair_result = {'status': 'not-requested'}
-    if getattr(args, 'repair_rejected', False):
-        from pop_repair import run_rejected_repairs
-        repair_args = argparse.Namespace(fee_approval_file=getattr(args,'repair_fee_approval_file',None),image_prompts_file=getattr(args,'image_prompts_file',None),max_model_requests=getattr(args,'max_repair_model_requests',None),repair_kinds=getattr(args,'repair_kind',None),no_paid_generation=not bool(getattr(args,'paid_repairs',False)), excluded_spu_ids=list(getattr(args, 'exclude_spu_id', ()) or ()), authorized_sku_ids=[sku for job in prepared.jobs for sku in job.sku_ids], authorized_product_ids=[job.spu_id for job in prepared.jobs], excluded_bindings=list(excluded_bindings), profile=args.profile, expected_shop_name=_shop_identity(seller)['shopName'], output_dir=output / 'rejected-repairs', confirm=args.confirm, image_concurrency=args.image_concurrency or 20, timeout=args.timeout, joyagent_adapter=getattr(args, 'joyagent_adapter', None), reference_override=[], profile_dir=getattr(args, 'profile_dir', None), jingmai_first=getattr(args, 'jingmai_first', True))
-        try: repair_result = run_rejected_repairs(repair_args, sys.modules[__name__])
-        except JdoWriteUncertainError: raise
-        except Exception as error: repair_result = {'status': 'repair-incomplete', 'failureClass': type(error).__name__, 'reason': 'Repair scope/dependency not ready; preserve frozen audit and receipts'}
+    repair_result = _complete_authorized_repairs(args,client,seller,output,prepared.coverage,
+        [job.spu_id for job in prepared.jobs],[sku for job in prepared.jobs for sku in job.sku_ids],excluded_bindings)
     title_guard = output / '.state' / 'title-work-item-guard'
     with pop_execution_lock(title_guard):
         from heideng_merchant.safety import read_json
@@ -4122,6 +4151,15 @@ def build_parser() -> argparse.ArgumentParser:
     cutouts.add_argument('--expected-shop-name')
     cutouts.add_argument('--target-spu-id')
     cutouts.add_argument('--confirm', required=True)
+    for command in (audit, plan_auto, auto):
+        mode = command.add_mutually_exclusive_group()
+        mode.add_argument('--with-health', action='store_true', help='附查健康分/历史评分问题；用于明确的评分诊断或次日验效')
+        mode.add_argument('--materials-only', action='store_true', help='只查 SKU 素材槽；跳过健康分、短标题与属性')
+        command.add_argument('--resume-material-read', action='store_true', help='沿同目录同授权的原素材读取范围只补查未完成项')
+    for command in (plan_auto,generate_auto,auto):
+        command.add_argument('--detail', action='store_true', help='打印完整本机结果；默认返回计数、样例和原报告位置')
+    from heideng_merchant import reviewed_materials
+    reviewed_materials.register(sub)
     for command in (generate, generate_auto, auto):
         command.add_argument('--fee-approval-file', type=Path, help='本次新增信息分素材的商家费用批准回执')
     from pop_title_session import add_resume_command
@@ -4144,10 +4182,14 @@ def audit_cli_summary(payload,estimate,report,delivery):
              'resultFile':str(report),'report':str(report),'issueCounts':payload.get('issueCounts',{}),
              'generationEstimate':{k:v for k,v in estimate.items() if not isinstance(v,(list,dict))},
              'sourceIssueCount':len(estimate.get('sourceIssues') or []),'appealFiles':delivery.get('appealFiles',[])}
-    for key in ('scope','onlineProductCount','onlineSkuCount','allSiblingSkuCount','healthSkuCount'):
+    for key in ('scope','onlineProductCount','onlineSkuCount','allSiblingSkuCount','healthSkuCount','healthCoverage',
+                'materialCoverageComplete','unverifiedMaterialSlotCount','shortTitleCounts','attributeCounts',
+                'materialReadProgressFile','inventoryReadProgressFile'):
         if key in payload:summary[key]=payload[key]
     for key in ('materialDeficitSkuIds','rejectedSkuIds','pendingSkuIds','shortTitleIssueSkuIds','unscoredSkuIds','manualAppealSkuIds'):
         if isinstance(payload.get(key),list):summary[key+'Count']=len(payload[key])
+    if payload.get('materialCoverageComplete') is False:
+        summary['message']='已交付本次实际读到的素材结果；尚有 SKU 或图位待核，详见原报告。'
     return summary
 
 
@@ -4177,11 +4219,33 @@ def merchant_result_summary(payload, output_dir, command):
     for key in ('coverage','externalImages','rejectedRepairs','shortTitleDelivery','productAttributes'):
         detail = payload.get(key)
         if isinstance(detail, dict):summary[key] = {k:v for k,v in detail.items() if k=='status' or (isinstance(v,(int,bool)) and not isinstance(v,str))}
+    from heideng_merchant.material_coverage_summary import compact_coverage
+    for field in ('coverage','discoveryCoverage'):
+        if isinstance(payload.get(field),dict):
+            summary[field] = compact_coverage(payload[field])
+    for key in ('plan','source','shopName','hostHandoff','writesPerformed'):
+        if key in payload:
+            summary[key] = payload[key]
+    if payload.get('status') == 'material-read-incomplete' and payload.get('nextAction'):
+        summary['nextAction'] = payload['nextAction']
     return summary
 
 
 def main(argv: list[str] | None=None) -> int:
+    from pop_material_truth import InventoryReadInterrupted
+    try:
+        return _main(argv)
+    except InventoryReadInterrupted as interrupted:
+        print(json.dumps(interrupted.receipt, ensure_ascii=False))
+        return 2
+
+def _main(argv: list[str] | None=None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == 'prepare-reviewed-material-group':
+        from heideng_merchant import reviewed_materials
+        result = reviewed_materials.prepare(args, sys.modules[__name__])
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
     if args.command == 'resume-short-title-import':
         from heideng_merchant.mature_runtime import registered_browser_profile
         from pop_title_session import resume
@@ -4228,7 +4292,8 @@ def main(argv: list[str] | None=None) -> int:
         return 0
     if args.command == 'audit-pop-coverage':
         client = JdoClient(args.profile, args.output_dir / '.state' / 'jdo-runtime')
-        payload = audit_pop_coverage(client, args.expected_shop_name, args.title_workbook, product_ids=args.target_spu_id)
+        payload = audit_pop_coverage(client, args.expected_shop_name, args.title_workbook, product_ids=args.target_spu_id,
+            with_health=args.with_health, materials_only=args.materials_only, output_dir=args.output_dir, resume_material_read=args.resume_material_read)
         report = args.output_dir.resolve() / ('POP目标商品核验.json' if args.target_spu_id else 'POP全量覆盖核验.json')
         _save_state(report, payload)
         delivery = export_pop_image_appeals(payload, args.output_dir)
@@ -4256,7 +4321,8 @@ def main(argv: list[str] | None=None) -> int:
         return 0 if payload['valid'] else 2
     if args.command == 'plan-auto-maintain':
         payload = run_plan_auto_maintain(args)
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        summary = merchant_result_summary(payload,args.output_dir,args.command)
+        print(json.dumps(payload if args.detail else summary, ensure_ascii=False, indent=2))
         return 0
     if args.command == 'maintain-short-titles':
         output = args.output_dir
@@ -4305,8 +4371,9 @@ def main(argv: list[str] | None=None) -> int:
         except JdoWriteUncertainError:
             print(json.dumps(_unknown_write_payload(args), ensure_ascii=False))
             return 3
-        print(json.dumps(merchant_result_summary(payload,args.output_dir,args.command), ensure_ascii=False, indent=2))
-        return 2 if payload['status'] == 'maintenance-incomplete' or payload['browserRequired'] or payload.get('shortTitleDelivery', {'status': 'no-titles' if payload['status'] == 'no-work' else 'unknown'})['status'] not in {'verified', 'no-titles'} else 0
+        summary = merchant_result_summary(payload,args.output_dir,args.command)
+        print(json.dumps(payload if args.detail else summary, ensure_ascii=False, indent=2))
+        return 2 if payload['status'] == 'maintenance-incomplete' or payload.get('browserRequired', False) or payload.get('shortTitleDelivery', {'status': 'no-titles' if payload['status'] in ('no-work','no-material-work') else 'unknown'})['status'] not in {'verified', 'no-titles'} else 0
     if args.command == 'bind-external-cutouts':
         try:
             payload = run_bind_external_cutouts(args)

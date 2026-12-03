@@ -6,12 +6,18 @@
 
 ## 判断与可调整路径
 
-- 通常先原 audit/plan-auto-maintain 确认缺口，优先使用已有合格素材；可与图文优化组合。商家已明确维护同一范围，按原流程批准一次，不再增加黑灯第二套审批。
+- “维护信息分”从 `run materials -- audit-pop-coverage --profile <本店Profile> --expected-shop-name <已核店名> --output-dir <本机任务目录>` 开始。它按实际在售范围核对素材，指定商品可加 `--target-spu-id`。只读计划 `plan-auto-maintain` 和已获相应授权的 `auto-maintain` 也直接查缺口。优先复用已审核通过的素材，待审项保留原单，驳回项沿原原因处理。商家已明确维护同一范围，按原流程批准一次，不再增加黑灯第二套审批。
 - 驳回图修复按同一商品内实际参考图复用。颜色、外观、包装有差异时分别准备；宿主确认各规格在该图位可以共图时可选 `--reference-granularity spu`，同图源仍需逐规格设计时选 `sku`。按实际新增请求报价，保留在途任务原有分组和费用回执。
 - 短标题用原模板、SKU文本类型、冻结范围和 host agent-text-file。宿主实际生成后继续 `complete_short_title_import → import_short_titles`，不是交表让商家手工上传。独立文本 API 未配置不等于宿主不能写文案。
 - 默认 agent 文本路线：原 auto-maintain 参数 `--text-model agent --agent-text-file <本任务真实生成文件>`；按原文件格式和冻结SKU生成，不能用假内容或随意扩大范围。可先只读/准备，不要求图片Key。
 - 透明/白底沿用原平台批量抠图、可选本地cutout或原生成/修复；按驳回原因处理，不把抠图损坏与商品内容错误混成同一个问题。标准在线安装默认准备神经依赖和固定 SHA 的 Lite 权重；离线/未就绪时先看原平台路径并明确准备状态，不重写抠图工具。
 - 生成确需新图时才准备商家LTS4AI Key、既定模型和本次费用范围；不继承原“公司多模型池”说明，更不回落公司渠道。
+
+商家问“有没有接口”“为什么这么慢”时，先看原任务回执和官方能力卡，核对该店可用的字段、分页、耗时和失败记录。只查资料的交办用现有证据回答，不另做生产探针图或用假 SKU 试写。不同外观的 SKU 分组核实图片和图位；同一 SPU 只能证明同属一件商品，不能证明共用图适合每个规格。
+
+需要为多个 SKU 共同补图时，宿主在原报告中按实际外观、SKU、图位与参考图复核分组，并保存复核明细。在 `run materials -- prepare-reviewed-material-group --parent-dir <已冻结计划目录> --review-file <复核明细> --profile <本店Profile> --expected-shop-name <已核店名>` 准备该组的子计划。随后沿回执给出的维护命令执行该组，仅在实际新增费用到达原商家确认步骤时使用相应批准。未取得共图依据的规格保持分开。
+
+交付时分列已生成、已上传、平台已受理、审核中和已过审的数量及依据。短标题分列已制表与实际导入回执，申诉分列待处理清单与原申诉单回执。
 
 ## 平台/工具边界与例外
 
@@ -32,7 +38,7 @@
 
 ## 来源与适用限制
 
-jd-material-pop-skill 2026.11.207 / b56b223；[导入说明](../mature/materials/references/short-title-import.md)、[浏览器导入](../mature/materials/references/short-title-browser-import.md)、[本地抠图](../mature/materials/references/local-cutout.md)。仅POP；员工自营/内部SDK流程不属于商家路径。宿主浏览器真实登录/导入、模型费用和平台写入没有本轮实测结论。
+商家最初随包的材料组件来自 jd-material-pop-skill 2026.11.207 / b56b223。本轮直接盘点与断点模块按 2026.12.2 的单文件来源集成，详见 `maintenance/shared-pop.json` 的 materials 组和 `mature/materials/provenance.json`。[导入说明](../mature/materials/references/short-title-import.md)、[浏览器导入](../mature/materials/references/short-title-browser-import.md)、[本地抠图](../mature/materials/references/local-cutout.md)。仅POP；员工自营/内部SDK流程不属于商家路径。宿主浏览器真实登录/导入、模型费用和平台写入没有本轮实测结论。
 
 
 ## 本轮实测卡点的处理（0.4.1）
@@ -58,7 +64,9 @@ jd-material-pop-skill 2026.11.207 / b56b223；[导入说明](../mature/materials
 - 主图、场景图和卖点图的正常生成主路径使用冻结计划中的同 SPU 受信商品图，不以“白底已审核”为前置。`No approved white source` 属于京麦批量抠图兜底分支，不得把它误讲成正常生图规则。
 - 下载或覆盖的参考图在模型请求前归一化为 800×800 JPEG，减少非标准尺寸造成的拒付；不改变线上商品主图。主图含人物/道具而场景生成被拒时，先由宿主核对同 SPU 纯商品图，再在**原任务**用 `--reference-override SPUID=本地图片路径` 恢复；不得混用其它 SKU 事实；可以按本任务审核原因同时重新设计提示词，不让商家替Agent改。
 - 常规新增透明图仍是本地快速派生，不等待白底审核、不调用付费模型。已有上传白底但透明图缺失时，恢复原同 SPU 白底并本地派生；驳回透明修复才走京麦优先、神经修复兜底，神经失败不静默退回旧泛洪。
-- 用户明确“全店/全部维护”时，无冻结计划的只读规划应使用 `--include-full-score`；默认 0–89 分只是候选口径。audit 的槽位/issue 估算不等于最终付费请求或真实短标题缺口，以冻结计划的 SPU/SKU 差集为准，且不借该开关扩大已冻结范围。
+- 无冻结计划时按本次在售范围直接查素材，各分值 SKU 都纳入。只问分数或低分榜时，由本店已授权的 `jdo-cli invoke` 调 `jdo-product-price` 的 `GET /rest/sp-product/v0/health-infos`，依官方 `page`、`pageSize` 参数取实际分数，排行需注明覆盖范围。维护中明确问诊断、或 T+1 是否消项时才加 `--with-health`。健康查询超时或缺页时，列出健康证据缺口，并交付已取得的素材结果。旧参数 `--include-full-score` 不能单独证明有素材或标题缺口。
+- 按 SKU 分开记录已通过、待审、驳回、确认缺少和未取到的槽位。官方成功回执只回显本次所请求 SKU 身份时，可据此识别该请求的空绑定。在回执未报成功、某 SKU 被漏回、返回错误或字段不齐又无法解释时，按该 SKU 和素材类型列待核。只看图和卖点时用 `--materials-only`，可跳过商品内容、类目属性和健康查询。短标题需读取该 SKU 的商品详情短标题值，属性需核当前类目模板和商品已填值；已有数据、资料不足和证实缺少分开汇报，避免多生图、多写标题。只读检查中断时，在原输出目录加 `--resume-material-read` 续查同店同范围。
+- 长任务从原目录的 `inventory-read-progress.json` 看已读商品页、已发现 SKU 及尚待核实的范围，从 `material-read-progress.json` 看各批素材的已核缺口、待读数和未发请求。宿主可以一边继续原任务一边报告进度。这两份文件记录盘点，提交、受理与审核看原单回执。
 - 单 SPU 恢复原全店任务时沿用原输出目录和 `--target-spu-id`，不要新建另一份底表任务。原任务目录内的全店文案经完整冻结计划校验后可直接投影到单 SPU；目录外输入仍严格校验当前子集，不静默过滤其它 SKU。
 - `paused-unknown-write` 会给出原任务 `reconcile-receipts` 恢复命令。对账摘要有独立回执口径，不再把已回收结果显示成“0/0仍在处理”；未决项仍需逐项核对，平台 `material count mismatch` 不能伪报成功。
 
