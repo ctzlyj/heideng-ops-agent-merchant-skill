@@ -100,6 +100,8 @@
     "heideng_merchant/sale_value_order.py",
     "heideng_merchant/sale_group_audit.py",
     "heideng_merchant/shop_copy_existing.py",
-    "heideng_merchant/target_image_baseline.py"
+    "heideng_merchant/target_image_baseline.py",
+    "heideng_merchant/read_only_alias_pairs.py",
+    "heideng_merchant/read_only_alias_evidence.py"
   ]
 }
