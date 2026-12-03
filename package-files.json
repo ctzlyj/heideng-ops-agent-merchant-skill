@@ -104,6 +104,8 @@
     "heideng_merchant/read_only_alias_pairs.py",
     "heideng_merchant/read_only_alias_evidence.py",
     "heideng_merchant/recheck_candidates.py",
-    "heideng_merchant/candidate_history_evidence.py"
+    "heideng_merchant/candidate_history_evidence.py",
+    "heideng_merchant/reviewed_materials.py",
+    "heideng_merchant/material_coverage_summary.py"
   ]
 }

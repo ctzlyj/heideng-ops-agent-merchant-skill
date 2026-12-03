@@ -30,15 +30,31 @@ class FieldMaterialTests(unittest.TestCase):
             except Exception as error:self.fail(f'已批准生图不能因为入口不同丢掉商家Key：{error}')
             client.close()
         self.assertEqual(provider.call_args.args[0],'synthetic-key')
-    def test_estimate_merges_sibling_deficits_and_counts_approved_image_reuse(self):
+    def test_estimate_waits_for_evidence_before_reusing_a_sibling_image(self):
         a=self.agent()
         rows=[{'productId':'11','skuId':'1','slots':{'white':{'state':'missing'},'scene1':{'state':'missing'},'transparent':{'state':'missing'}}},
               {'productId':'11','skuId':'2','slots':{'white':{'state':'approved','approvedValues':['https://img14.360buyimg.com/imgzone/white.jpg']},'scene1':{'state':'approved','approvedValues':['https://img14.360buyimg.com/imgzone/scene.jpg']},'transparent':{'state':'missing'}}}]
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'audit.json';p.write_text(json.dumps({'rows':rows}),encoding='utf-8');result=a.audit_generation_summary(p)
         self.assertEqual(result['missingSlotCount'],3)
-        self.assertEqual(result['imageGenerationRequestCount'],0)
-        self.assertEqual(result['reuseImageSlotCount'],2);self.assertEqual(result['transparentDerivationCount'],1)
+        self.assertIsNone(result['imageGenerationRequestCount'])
+        self.assertEqual(result['reuseImageSlotCount'],0)
+        self.assertFalse(result['estimateComplete'])
+        self.assertEqual(result['missingSkuSlotCount'],4)
+    def test_large_coverage_stays_in_local_receipt(self):
+        a=self.agent()
+        gaps={str(10000+n):[31,32] for n in range(2000)}
+        full={'materialReadGaps':gaps,'skuReferences':{s:'jfs/fixture-long.jpg' for s in gaps},
+              'inventorySkuCount':2000,'slotCounts':{'unknown':4000},'materialCoverageComplete':False,
+              'inventoryReadProgressFile':'inventory-read-progress.json','materialReadProgressFile':'material-read-progress.json'}
+        payload={'status':'material-read-incomplete','skuCount':2000,'coverage':full,'nextAction':'resume fixture'}
+        with tempfile.TemporaryDirectory() as directory:
+            summary=a.merchant_result_summary(payload,directory,'plan-auto-maintain')
+            self.assertLess(len(json.dumps(summary)),4000)
+            self.assertEqual(summary['coverage']['materialReadGapsCount'],2000)
+            self.assertEqual(len(summary['coverage']['materialReadGapExamples']),3)
+            self.assertEqual(json.loads(Path(summary['resultFile']).read_bytes())['coverage']['materialReadGaps'],gaps)
+
     def test_transparent_is_local_not_a_fifth_paid_image(self):
         a=self.agent()
         rows=[{'productId':'11','slots':{k:{'state':'missing'} for k in ('white','scene1','scene2','selling','transparent')}}]
@@ -51,10 +67,14 @@ class FieldMaterialTests(unittest.TestCase):
         class Client:
             def seller_info(self):return {**identity,'success':True,'whitelistMatch':True,'isPop':True,'active':True}
             def online_products(self,*_):raise AssertionError('目标核验不能取全店集合比较')
-            def health_infos(self,*_):raise AssertionError('test transport replacement missing')
-            def skus(self,ids):return [{'productId':'11','skuId':'1','skuName':'fixture','status':103}]
-        with patch.object(a,'collect_jdo_pages_parallel',return_value=[]),patch.object(a,'_query_binding_materials',return_value={'1':[]}):
-            result=a.audit_pop_coverage(Client(),'fixture',product_ids=['11'],authorized_sku_ids=['1'])
+            def health_infos(self,*_):raise AssertionError('ordinary scoped audit must not query health')
+            def skus(self,ids):
+                assert ids == ['11']
+                return [{'productId':'11','skuId':'1','skuName':'fixture','status':103}]
+            def sku_materials(self,ids,kinds,scope):
+                assert list(map(str,ids))==['1']
+                return [{'skuId':'1','materials':[]}]
+        result=a.audit_pop_coverage(Client(),'fixture',product_ids=['11'],authorized_sku_ids=['1'],materials_only=True)
         self.assertEqual(result['onlineProductCount'],1);self.assertEqual(result['onlineSkuCount'],1)
 
     def test_free_repair_preserves_submissions_appeals_and_exact_remaining_without_reading_key(self):

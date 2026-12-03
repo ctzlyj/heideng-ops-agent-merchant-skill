@@ -97,15 +97,15 @@
     },
     "materials": {
       "repository": "ctzlyj/jd-material-pop-skill",
-      "commit": "7c4d2a7f3807931945f4c266aa4faaf33f618486",
+      "commit": "638711bbd4ed195be39a27c95236a7e936ce79dc",
       "files": {
         "mature/materials/scripts/pop_audit_scope.py": {
           "source": "jd-material-pop/scripts/pop_audit_scope.py",
-          "sha256": "5a1895278d77da4e5a6e536fb4467416379a03ebe71e057f7ebac250a146a901"
+          "sha256": "aa0e66819781f9aa284bb24d34a2b06f514b27d0c35bfeb128c91237a0d70fdb"
         },
         "tests/pop_audit_contract.py": {
           "source": "jd-material-pop/tests/pop_audit_contract.py",
-          "sha256": "d2670232671c8e4fee7c071ebfd25abfa4754ee9b28a1a9fe71cbd377809e4a8"
+          "sha256": "17d2cf5a452b17c4cb2d5e615c98b8be061d40ce71cc2e2482ae805df194fd00"
         },
         "mature/materials/scripts/pop_delivery_readback.py": {
           "source": "jd-material-pop/scripts/pop_delivery_readback.py",
@@ -113,7 +113,7 @@
         },
         "mature/materials/scripts/pop_scope.py": {
           "source": "jd-material-pop/scripts/pop_scope.py",
-          "sha256": "93b1b3560b8382411b0750645631c9005b12a81ee7c19fbab5b1f1292f0424a8"
+          "sha256": "c8dcba45a31749c63350ece9e790e66c70bdaa902f3426066b5d2c0896f6c284"
         },
         "mature/materials/scripts/pop_title_batches.py": {
           "source": "jd-material-pop/scripts/pop_title_batches.py",
@@ -125,7 +125,7 @@
         },
         "mature/materials/scripts/pop_title_workflow.py": {
           "source": "jd-material-pop/scripts/pop_title_workflow.py",
-          "sha256": "efb724f9e340ca2b411acb11bccdc5e60dad02675cbe63d4aaad990358f87572"
+          "sha256": "c334fdcd3461726fdff67e3b65c630a79ca574881d26fa879d5ec9ecd4892ed9"
         },
         "mature/materials/scripts/pop_binding_checkpoint.py": {
           "source": "jd-material-pop/scripts/pop_binding_checkpoint.py",
@@ -146,6 +146,26 @@
         "tests/test_pop_title_session_contract.py": {
           "source": "jd-material-pop/tests/test_pop_title_session_contract.py",
           "sha256": "17e941f8f17ab3ca47a01ff97b3de1744a841c2cf7e49faa0c852b464455b44d"
+        },
+        "mature/materials/scripts/pop_material_truth.py": {
+          "source": "jd-material-pop/scripts/pop_material_truth.py",
+          "sha256": "daae7ebc1023c3e8de1b32f0348db66e05f34634e1395162ca5ec1fb73759e6a"
+        },
+        "mature/materials/scripts/pop_material_read_checkpoint.py": {
+          "source": "jd-material-pop/scripts/pop_material_read_checkpoint.py",
+          "sha256": "bdc9c006e32ebd410ac9b775c9eec54f18c333da3aff92898274d0c1e715332d"
+        },
+        "mature/materials/scripts/pop_sku_title_truth.py": {
+          "source": "jd-material-pop/scripts/pop_sku_title_truth.py",
+          "sha256": "d11d501a9206e2d20837e64bafb81c3326661964c32ddd0af8000d0f2671c667"
+        },
+        "tests/pop_material_truth_contract.py": {
+          "source": "jd-material-pop/tests/pop_material_truth_contract.py",
+          "sha256": "52b75c7c741f92c671406b0affe34f82b303bef131e50d418ffdcb0ef0471169"
+        },
+        "mature/materials/scripts/pop_inventory_read_checkpoint.py": {
+          "source": "jd-material-pop/scripts/pop_inventory_read_checkpoint.py",
+          "sha256": "5b2ffec4dd951d9f0621ec9d1d4df24241a2c84c7ad0751b97dfb6ef08170b56"
         }
       }
     },

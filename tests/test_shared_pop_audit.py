@@ -21,6 +21,14 @@ class SharedPopAuditTest(unittest.TestCase):
     @unittest.skipUnless(all(importlib.util.find_spec(name) is not None for name in
                              ('httpx','requests','openpyxl','PIL','PyInstaller','playwright')),
                          'mature materials runtime required')
+    def test_maintenance_checks_current_materials_before_optional_health(self):
+        entry = [sys.executable, str(Path(__file__).resolve()), '--installed', '{state}']
+        subprocess.run([sys.executable, '-B', str(ROOT / 'tests/pop_material_truth_contract.py'),
+                        '--entry-json', json.dumps(entry)], cwd=ROOT, check=True)
+
+    @unittest.skipUnless(all(importlib.util.find_spec(name) is not None for name in
+                             ('httpx','requests','openpyxl','PIL','PyInstaller','playwright')),
+                         'mature materials runtime required')
     def test_recover_binding_receipts_and_resume_original_title_workbooks(self):
         entry = [sys.executable, str(Path(__file__).resolve()), '--installed', '{state}']
         for module in ('tests.test_binding_checkpoint', 'tests.test_pop_title_session_contract'):

@@ -65,10 +65,17 @@ def material_rows(payload, error_type):
     rows = payload.get('data')
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise error_type('SKU 素材查询未返回有效列表')
-    # An explicit success echoing just an identifier is evidence of an empty binding.
-    return [dict(row, materials=None) if 'materials' not in row and
-            (payload.get('success') is not True or not set(row) <= {'skuId', 'productId'})
-            else row for row in rows]
+    # The official successful ID-only echo means no binding in this request's lane.
+    # The caller still validates exact membership and rejects duplicates/mismatched ownership.
+    if payload.get('success') is False or payload.get('errorList') or payload.get('errors'):
+        raise error_type('SKU 素材查询回执失败，不得推定空槽')
+    def normalize(row):
+        if 'materials' in row:
+            return row
+        valid = (payload.get('success') is True and str(row.get('skuId','')).isdecimal()
+                 and int(row['skuId']) > 0 and set(row) <= {'skuId','productId'})
+        return {**row, 'materials':[] if valid else None, 'materialEvidence':'official-empty-identity-echo' if valid else 'unreported'}
+    return [normalize(row) for row in rows]
 
 
 def confirmed_binding(request, state):
@@ -99,7 +106,7 @@ def request_has_read_gap(request, gaps):
     return any(kind in gaps.get(str(sku), ()) for sku in request['skuIds'])
 
 
-def read_materials(client, identifiers, error_type, *, read_gaps=None, workers=8, requirements=None, unavailable_errors=()):
+def read_materials(client, identifiers, error_type, *, read_gaps=None, workers=8, requirements=None, unavailable_errors=(), checkpoint=None, owners=None):
     """Keep each SKU bound to its requested image/text types and official query scope."""
     groups = {}
     materials = {}
@@ -122,8 +129,17 @@ def read_materials(client, identifiers, error_type, *, read_gaps=None, workers=8
             by_sku = {_id(row, 'skuId'): row for row in rows}
             if len(rows) != len(by_sku) or set(by_sku) - set(group):
                 raise ValueError('SKU material verification returned unexpected or duplicate SKUs')
-            missing = [sku for sku in group if sku not in by_sku or
-                       ('materials' in by_sku[sku] and not isinstance(by_sku[sku]['materials'], list))]
+            def usable(row):
+                if not isinstance(row, dict) or not isinstance(row.get('materials'), list):
+                    return False
+                if owners and 'productId' in row and str(row['productId']) != owners.get(_id(row,'skuId')):
+                    return False
+                return all(isinstance(m, dict) and str(m.get('materialType', '')).isdigit()
+                           and int(m['materialType']) in kinds
+                           and str(m.get('status', '')).isdigit()
+                           and str(m.get('order', '')).isdigit() and int(m['order']) > 0
+                           and ('skuId' not in m or str(m['skuId']) == _id(row, 'skuId')) for m in row['materials'])
+            missing = [sku for sku in group if not usable(by_sku.get(sku))]
             if missing and read_gaps is None:
                 raise ValueError('SKU material verification returned an incomplete SKU set')
             return [row for sku, row in by_sku.items() if sku not in missing], missing, False
@@ -132,7 +148,9 @@ def read_materials(client, identifiers, error_type, *, read_gaps=None, workers=8
                 raise
             return [], group, isinstance(exc, (TimeoutExpired, OSError, *unavailable_errors))
 
-    with ThreadPoolExecutor(max_workers=min(workers, max(len(jobs), 1))) as reader:
+    from contextlib import nullcontext
+    from concurrent.futures import as_completed
+    with (checkpoint.session(jobs) if checkpoint else nullcontext()), ThreadPoolExecutor(max_workers=min(workers, max(len(jobs), 1))) as reader:
         # Submit bounded waves. In particular, a strict first error must not wait for
         # every other SKU page queued in the executor. A repeatedly unavailable type
         # is deferred for this read only; every deferred SKU stays explicitly unverified.
@@ -141,12 +159,24 @@ def read_materials(client, identifiers, error_type, *, read_gaps=None, workers=8
             active = []
             for job in jobs[start:start + workers]:
                 group, kinds, scope = job
+                if checkpoint:
+                    cached = checkpoint.cached_rows(group, kinds, scope)
+                    for sku, row in cached.items():
+                        materials[sku].extend(row['materials'])
+                    group = [sku for sku in group if sku not in cached]
+                    if not group:
+                        continue
                 if read_gaps is not None and unavailable_pages.get((kinds, scope), 0) >= workers:
                     for sku in group:
                         read_gaps.setdefault(sku, []).extend(kinds)
                 else:
-                    active.append(job)
-            for (_, kinds, scope), (rows, missing, unavailable) in zip(active, reader.map(read, active)):
+                    active.append((group, kinds, scope))
+            futures = {reader.submit(read, job): job for job in active}
+            for future in as_completed(futures):
+                group, kinds, scope = futures[future]
+                rows, missing, unavailable = future.result()
+                if checkpoint:
+                    checkpoint.record(group, kinds, scope, rows, missing)
                 lane = (kinds, scope)
                 unavailable_pages[lane] = unavailable_pages.get(lane, 0) + 1 if unavailable else 0
                 for sku in missing:
