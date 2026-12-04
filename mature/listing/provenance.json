@@ -11,7 +11,7 @@
       "adapted": false
     },
     "requirements.txt": {
-      "upstreamCommit": "af14a4020e14b81a80250b4ac0f00997d2f4ab4a",
+      "upstreamCommit": "56a2ca23cdaf11940b6288704ba819db6ce4aceb",
       "upstreamPath": "requirements.txt",
       "upstreamSha256": "3e92c6c331cb6f9c779c1f1892befd03bf51e8436392bd1e07986b9009ee7347",
       "sha256": "3e92c6c331cb6f9c779c1f1892befd03bf51e8436392bd1e07986b9009ee7347",
@@ -228,14 +228,14 @@
       "adapted": true
     },
     "scripts/top_sku_aggregation.py": {
-      "upstreamCommit": "af14a4020e14b81a80250b4ac0f00997d2f4ab4a",
+      "upstreamCommit": "56a2ca23cdaf11940b6288704ba819db6ce4aceb",
       "upstreamPath": "scripts/top_sku_aggregation.py",
       "upstreamSha256": "75a39e7279d1c6900523ac5b00be0aa4014515d7a1d4d48dd4ca46dae921f6de",
       "sha256": "75a39e7279d1c6900523ac5b00be0aa4014515d7a1d4d48dd4ca46dae921f6de",
       "adapted": false
     },
     "references/top-sku-aggregation.md": {
-      "upstreamCommit": "af14a4020e14b81a80250b4ac0f00997d2f4ab4a",
+      "upstreamCommit": "56a2ca23cdaf11940b6288704ba819db6ce4aceb",
       "upstreamPath": "references/top-sku-aggregation.md",
       "upstreamSha256": "26f7a386d4e1d094d4666429c2ca18efa0ccba0a86ac708df394487dd24e7c75",
       "sha256": "26f7a386d4e1d094d4666429c2ca18efa0ccba0a86ac708df394487dd24e7c75",
@@ -263,14 +263,14 @@
       "adapted": false
     },
     "scripts/top_sku_draft_details.py": {
-      "upstreamCommit": "af14a4020e14b81a80250b4ac0f00997d2f4ab4a",
+      "upstreamCommit": "56a2ca23cdaf11940b6288704ba819db6ce4aceb",
       "upstreamPath": "scripts/top_sku_draft_details.py",
       "upstreamSha256": "e3d0be27680d759cf1dd76d98354a7c6c51cedf10839ab527b55d4c8b5bde241",
       "sha256": "e3d0be27680d759cf1dd76d98354a7c6c51cedf10839ab527b55d4c8b5bde241",
       "adapted": false
     },
     "references/jd-sku-detail-mode.md": {
-      "upstreamCommit": "af14a4020e14b81a80250b4ac0f00997d2f4ab4a",
+      "upstreamCommit": "56a2ca23cdaf11940b6288704ba819db6ce4aceb",
       "upstreamPath": "references/jd-sku-detail-mode.md",
       "upstreamSha256": "c8a7f122ad5ebb6659d1d763cf7a1668f58f24b2c53b89f8e0c3b87f8388cbda",
       "sha256": "c8a7f122ad5ebb6659d1d763cf7a1668f58f24b2c53b89f8e0c3b87f8388cbda",
