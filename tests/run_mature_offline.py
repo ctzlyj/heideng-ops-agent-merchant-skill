@@ -16,7 +16,7 @@ MODULES += ['test_sample_delivery', 'test_sample_comparison', 'test_sample_uploa
 MODULES.append('test_dual_commercial_images')
 MODULES.append('test_merchant_template_import')
 MODULES += ['test_shared_pop', 'test_shared_refresh_entry', 'test_shared_pop_audit', 'test_registered_shop']
-MODULES.append('test_reviewed_material_group')
+MODULES += ['test_reviewed_material_group','test_series_workbench']
 MODULES += ['test_shared_pop_diagnosis', 'test_shared_pop_video', 'test_pop_connection', 'test_shared_pop_psd']
 MODULES += ['test_image_delivery_receipts', 'test_refresh_generation_recovery', 'test_fee_wait']
 

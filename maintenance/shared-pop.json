@@ -2,22 +2,34 @@
   "groups": {
     "top-sku": {
       "repository": "ctzlyj/jingmai-hot-product-mover-skill",
-      "commit": "3128bf71a08e0173cd0dc357e9026777b35a3018",
+      "commit": "56a2ca23cdaf11940b6288704ba819db6ce4aceb",
       "entrypoints": [
         "mature/listing/scripts/top_sku_aggregation.py"
       ],
       "files": {
         "mature/listing/scripts/top_sku_aggregation.py": {
           "source": "scripts/top_sku_aggregation.py",
-          "sha256": "a35462bcc28eabfd2051c1c65582cb93a59d8d100c6af42791a12cdf2c5e0524"
+          "sha256": "75a39e7279d1c6900523ac5b00be0aa4014515d7a1d4d48dd4ca46dae921f6de"
         },
         "mature/listing/references/top-sku-aggregation.md": {
           "source": "references/top-sku-aggregation.md",
-          "sha256": "83259fd5931f61c82f600ee722c0e867466b58b88babbcd267ac39320f95358d"
+          "sha256": "26f7a386d4e1d094d4666429c2ca18efa0ccba0a86ac708df394487dd24e7c75"
         },
         "tests/pop_top_sku_contract.py": {
           "source": "tests/pop_top_sku_contract.py",
-          "sha256": "ede283870b334bd1eb8eb0479c8159da52855cf7df5c136d70506a31f67c79fb"
+          "sha256": "308d56452bdc29def6401217ff6bbd12b400227214f354a2115946b071563bad"
+        },
+        "mature/listing/scripts/top_sku_draft_details.py": {
+          "source": "scripts/top_sku_draft_details.py",
+          "sha256": "e3d0be27680d759cf1dd76d98354a7c6c51cedf10839ab527b55d4c8b5bde241"
+        },
+        "mature/listing/references/jd-sku-detail-mode.md": {
+          "source": "references/jd-sku-detail-mode.md",
+          "sha256": "c8a7f122ad5ebb6659d1d763cf7a1668f58f24b2c53b89f8e0c3b87f8388cbda"
+        },
+        "mature/listing/requirements.txt": {
+          "source": "requirements.txt",
+          "sha256": "3e92c6c331cb6f9c779c1f1892befd03bf51e8436392bd1e07986b9009ee7347"
         }
       }
     },
@@ -372,7 +384,7 @@
     },
     "shop-copy-batch": {
       "repository": "ctzlyj/jingmai-hot-product-mover-skill",
-      "commit": "c4089f53c31e43f8c122cc693ed450cbbd5768c1",
+      "commit": "56a2ca23cdaf11940b6288704ba819db6ce4aceb",
       "files": {
         "heideng_merchant/shop_copy_batch.py": {
           "source": "scripts/pop_copy/shop_copy_batch.py",
@@ -384,7 +396,7 @@
         },
         "heideng_merchant/shop_copy_router.py": {
           "source": "scripts/pop_copy/shop_copy_router.py",
-          "sha256": "76623fffa20fbf80cc78ad399b69f0b111c971abe6928dcf2ff23cf5b6c2e930"
+          "sha256": "b0a02366e0b32b143eff9aad260fc80cadbfe06ab8a2a58daec4c62c70dbd44f"
         },
         "heideng_merchant/shop_copy_delivery.py": {
           "source": "scripts/pop_copy/shop_copy_delivery.py",
@@ -396,7 +408,7 @@
         },
         "heideng_merchant/owned_product_copy.py": {
           "source": "scripts/pop_copy/owned_product_copy.py",
-          "sha256": "40ab04e40ced54834a96e07c123359e130d0f80bbdb519338536e754f893f6c6"
+          "sha256": "652ff378777a967141f7ece14a0f7d3a6debb1450e358a56e774b85a0805ac6d"
         },
         "tests/pop_copy_batch_contract.py": {
           "source": "tests/pop_copy_batch_contract.py",
@@ -453,6 +465,46 @@
         "heideng_merchant/candidate_history_evidence.py": {
           "source": "scripts/pop_copy/candidate_history_evidence.py",
           "sha256": "097d3e6bef20b4c6a55838ad63003003f56fbe0b2f1dcf81837225079949c5cb"
+        },
+        "heideng_merchant/same_shop_copy.py": {
+          "source": "scripts/pop_copy/same_shop_copy.py",
+          "sha256": "216411d0ba04f4f2863642757bb0fbd74e489f4e19c8d3991a7f82fc90fd4beb"
+        },
+        "heideng_merchant/same_shop_layout.py": {
+          "source": "scripts/pop_copy/same_shop_layout.py",
+          "sha256": "2fb4a039172cbf1a2d970c5182697536cfb2414e4c2fca97a9d63ed729cb53cb"
+        },
+        "heideng_merchant/same_shop_assets.py": {
+          "source": "scripts/pop_copy/same_shop_assets.py",
+          "sha256": "5d203b5901fa77635122eff8fc955e0229526771f322341ed5cf22f784e91521"
+        },
+        "heideng_merchant/series_membership.py": {
+          "source": "scripts/pop_copy/series_membership.py",
+          "sha256": "7718692d0dc1258645b14ede0f34741372b3fcaee94edbe8db48dc46237208e3"
+        },
+        "heideng_merchant/series_management_ui.py": {
+          "source": "scripts/pop_copy/series_management_ui.py",
+          "sha256": "9efa97dfa0b55e3856ca68abd4f5697e371aa6cde39d961ca700de58ed6f8031"
+        },
+        "heideng_merchant/workbench_ui.py": {
+          "source": "scripts/pop_copy/workbench_ui.py",
+          "sha256": "515db06e51e1270bb5c14490c9aeeb3f5e6aedec636f1456d33646bba379386e"
+        },
+        "tests/pop_same_shop_contract.py": {
+          "source": "tests/pop_same_shop_contract.py",
+          "sha256": "19163d49d3ce0b1ce4e78872e533d3740c42c06f6fbc743fb49010725e0d70f1"
+        },
+        "tests/test_series_membership.py": {
+          "source": "tests/test_series_membership.py",
+          "sha256": "b27cb3591d617261267f435372f05bd0eaf6f95e75f975e3f872dc6c3c785ed7"
+        },
+        "references/series-membership.md": {
+          "source": "references/series-membership.md",
+          "sha256": "6e86c64336cedef135bbcedce1ff1fb7cb35f2d3feee067f0923d2d1e0096751"
+        },
+        "references/same-shop-copy.md": {
+          "source": "references/same-shop-copy.md",
+          "sha256": "ddf2510ca81b826675c3037edb4cd0e943cc38c77e09115ffec9cd69869e18d1"
         }
       }
     },

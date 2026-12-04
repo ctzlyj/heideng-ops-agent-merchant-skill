@@ -13,6 +13,7 @@ import subprocess
 import sys
 from collections import Counter
 from copy import deepcopy
+
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
@@ -51,6 +52,11 @@ _VERIFIED_JDO_STORE: dict[str, Any] | None = None
 
 class JdoError(RuntimeError):
     pass
+
+
+def authorized_workbench_page(args, shop, purpose):
+    from heideng_merchant.series_workbench import authorized_workbench_page as open_page
+    return open_page(args, shop, purpose)
 
 
 def configure_jdo_profile(profile: str) -> str:

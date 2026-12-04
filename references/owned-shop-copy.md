@@ -2,6 +2,14 @@
 
 宿主按交办选择本地草稿、单件试发、继续整批或编辑某条已有链接。两店的店名、shopId、venderId 和 Profile 可从原核店回执取得。已有商品优先查原链接；商家要照原样时，保留每款的完整销售属性、单位、商家编码、图组和顺序。
 
+## 在本店复刻一件商品
+
+同店复刻新建目标链接，使用同一个已核的 Profile 和店铺配置。跨店搬货沿后面的双店入口。先用 `run shop-copy -- same-shop prepare --config <本店配置> --profile <本店Profile> --source-product-id <源商品> --source-sku-id <原链接SKU>` 取得 `taskId` 和 `approvalFingerprint`。保留用户的具体 SKU，按源销售维度值序核对完整规格和每款的价格、库存、货号、详情及图片。参数和图片变更清单格式见[同店复刻命令](same-shop-copy.md)。若交办替换了部分图位，用 `--image-changes` 传实际图位与已确认文件的证据。跟原系列时可传 `--series-display-name` 记录成员在系列中的实际名称。
+
+“全部主图”需逐个核实公共组和各款组的全部位置。记录每组长度、所有位置总数，以及去重后的原图数。只有能对应到原组、原顺位和原文件或平台 URL 的图才能算复用；单件样图、某款首图或一次上传都不能代替其余图位。生成新图、视频或其它额外费用沿用各自已获授权的数量与预算，原样复用不重复生成。
+
+明确交办新建时，在同店用 `same-shop publish --config … --profile … --task <原任务> --approval <原指纹> --confirm PUBLISH_SAME_SHOP_COPY`。已有在途申请先 `resume`，原目标编号出来后 `verify`。首轮给可确认的目标 SKU 买家链接，同时分列申请受理、平台审核/后端回读、图片逐位核对、视频及素材绑定、系列成员与买家实看。目标 SKU 尚未取得时记录原申请；SPU 只作后台定位。只想加入系列的已有商品直接走 `series-membership`，不额外新建商品。[系列成员操作](series-membership.md)
+
 ## 先把源商品读完整
 
 整店任务可先用 `run shop-copy -- inventory --source-profile <源Profile> --source-config <源配置> --target-profile <目标Profile> --target-config <目标配置> --status 103` 分页盘点源店在售商品。若范围还含其他状态，按官方状态码重复传 `--status`。报告写明已读商品数和未对齐的分页；从清单选一件作为样品，清单里的其余商品仍未提交。

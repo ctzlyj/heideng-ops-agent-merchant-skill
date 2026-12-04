@@ -106,6 +106,15 @@
     "heideng_merchant/recheck_candidates.py",
     "heideng_merchant/candidate_history_evidence.py",
     "heideng_merchant/reviewed_materials.py",
-    "heideng_merchant/material_coverage_summary.py"
+    "heideng_merchant/material_coverage_summary.py",
+    "heideng_merchant/series_workbench.py",
+    "heideng_merchant/same_shop_copy.py",
+    "heideng_merchant/same_shop_layout.py",
+    "heideng_merchant/same_shop_assets.py",
+    "heideng_merchant/series_membership.py",
+    "heideng_merchant/series_management_ui.py",
+    "heideng_merchant/workbench_ui.py",
+    "references/series-membership.md",
+    "references/same-shop-copy.md"
   ]
 }

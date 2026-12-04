@@ -73,4 +73,4 @@
 
 ## 本店销量靠前的 SKU 合成一条草稿
 
-商家要从同一类目选热卖规格时，可用本店近 30 天订单数量按商品汇总，每个入选商品再取销量最高的 SKU。宿主从本店任务目录执行 `run --entry scripts/top_sku_aggregation.py listing -- collect --config <配置绝对路径>`，用商家自己的店铺 Profile 取数。已核对来源、价格和规格后，同入口的 `build` 生成本地对照表和确认清单；获准保存草稿后，`submit --config … --confirm <清单哈希>` 只存草稿，`verify` 回读草稿和 SKU。提交回执中断时先用 `reconcile`。本工具适用于支持颜色销售属性的类目；逐 SKU 详情需要在京麦客户端完成。配置、交付文件和适用条件见[聚合草稿](../mature/listing/references/top-sku-aggregation.md)。
+商家要从同一类目选热卖规格时，可用本店近 30 天订单数量按商品汇总，每个入选商品再取销量最高的 SKU。宿主从本店任务目录执行 `run --entry scripts/top_sku_aggregation.py listing -- collect --config <配置绝对路径>`，用商家自己的店铺 Profile 取数。已核对来源、价格和规格后，同入口的 `build` 生成本地对照表和确认清单；获准保存草稿后，`submit --config … --confirm <清单哈希>` 只存草稿，`verify` 回读草稿和 SKU。提交回执中断时先用 `reconcile`。本工具适用于支持颜色销售属性的类目；商家明确要每个 SKU 独立详情时，按原清单哈希执行 `configure-details --config <原配置> --confirm <清单哈希>`。宿主在本店专用工作台选择该已有草稿，保存各自电脑端和手机端描述并逐规格回读。回执未明先核原草稿。只存草稿的任务在核实后结束。配置、交付文件和适用条件见[聚合草稿](../mature/listing/references/top-sku-aggregation.md)。
