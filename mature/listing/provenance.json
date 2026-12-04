@@ -11,15 +11,17 @@
       "adapted": false
     },
     "requirements.txt": {
-      "upstreamSha256": "d92afdd6ab330a015db14de71c20ba92e78e81787b04fb5a99b5a763704b1f49",
-      "sha256": "d92afdd6ab330a015db14de71c20ba92e78e81787b04fb5a99b5a763704b1f49",
+      "upstreamCommit": "af14a4020e14b81a80250b4ac0f00997d2f4ab4a",
+      "upstreamPath": "requirements.txt",
+      "upstreamSha256": "3e92c6c331cb6f9c779c1f1892befd03bf51e8436392bd1e07986b9009ee7347",
+      "sha256": "3e92c6c331cb6f9c779c1f1892befd03bf51e8436392bd1e07986b9009ee7347",
       "adapted": false
     },
     "scripts/jdo_listing_mvp.py": {
       "upstreamCommit": "1e9d38c5441aea714aa52d237876c649f7248ed8",
       "upstreamPath": "scripts/jdo_listing_mvp.py",
       "upstreamSha256": "5b226e8975ed5ab48f5843db287131be2f66b106c1dd72ed73fcf87c214344ae",
-      "sha256": "789af782d6b3758b835ab56bab4a5a5a0fdaa0b9ae06f60464b21b9e739054b1",
+      "sha256": "477fd2a9b3d03f3a6a15d44a4adc01572894263cf0dd201c76e14501d317c1e7",
       "adapted": true
     },
     "scripts/jd_product_mover.py": {
@@ -226,17 +228,17 @@
       "adapted": true
     },
     "scripts/top_sku_aggregation.py": {
-      "upstreamCommit": "3128bf71a08e0173cd0dc357e9026777b35a3018",
+      "upstreamCommit": "af14a4020e14b81a80250b4ac0f00997d2f4ab4a",
       "upstreamPath": "scripts/top_sku_aggregation.py",
-      "upstreamSha256": "a35462bcc28eabfd2051c1c65582cb93a59d8d100c6af42791a12cdf2c5e0524",
-      "sha256": "a35462bcc28eabfd2051c1c65582cb93a59d8d100c6af42791a12cdf2c5e0524",
+      "upstreamSha256": "75a39e7279d1c6900523ac5b00be0aa4014515d7a1d4d48dd4ca46dae921f6de",
+      "sha256": "75a39e7279d1c6900523ac5b00be0aa4014515d7a1d4d48dd4ca46dae921f6de",
       "adapted": false
     },
     "references/top-sku-aggregation.md": {
-      "upstreamCommit": "3128bf71a08e0173cd0dc357e9026777b35a3018",
+      "upstreamCommit": "af14a4020e14b81a80250b4ac0f00997d2f4ab4a",
       "upstreamPath": "references/top-sku-aggregation.md",
-      "upstreamSha256": "83259fd5931f61c82f600ee722c0e867466b58b88babbcd267ac39320f95358d",
-      "sha256": "83259fd5931f61c82f600ee722c0e867466b58b88babbcd267ac39320f95358d",
+      "upstreamSha256": "26f7a386d4e1d094d4666429c2ca18efa0ccba0a86ac708df394487dd24e7c75",
+      "sha256": "26f7a386d4e1d094d4666429c2ca18efa0ccba0a86ac708df394487dd24e7c75",
       "adapted": false
     },
     "scripts/photo_samples.py": {
@@ -258,6 +260,20 @@
       "upstreamPath": "scripts/listing_eligibility_entry.py",
       "upstreamSha256": "d4d400d491d561c8f035fddc894d8e33d395ef29173965e12d329420dd9bc164",
       "sha256": "d4d400d491d561c8f035fddc894d8e33d395ef29173965e12d329420dd9bc164",
+      "adapted": false
+    },
+    "scripts/top_sku_draft_details.py": {
+      "upstreamCommit": "af14a4020e14b81a80250b4ac0f00997d2f4ab4a",
+      "upstreamPath": "scripts/top_sku_draft_details.py",
+      "upstreamSha256": "e3d0be27680d759cf1dd76d98354a7c6c51cedf10839ab527b55d4c8b5bde241",
+      "sha256": "e3d0be27680d759cf1dd76d98354a7c6c51cedf10839ab527b55d4c8b5bde241",
+      "adapted": false
+    },
+    "references/jd-sku-detail-mode.md": {
+      "upstreamCommit": "af14a4020e14b81a80250b4ac0f00997d2f4ab4a",
+      "upstreamPath": "references/jd-sku-detail-mode.md",
+      "upstreamSha256": "c8a7f122ad5ebb6659d1d763cf7a1668f58f24b2c53b89f8e0c3b87f8388cbda",
+      "sha256": "c8a7f122ad5ebb6659d1d763cf7a1668f58f24b2c53b89f8e0c3b87f8388cbda",
       "adapted": false
     }
   },
