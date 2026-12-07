@@ -295,6 +295,9 @@ def approved_materials(rows, selected_pids):
                 if len(values) == 1:
                     common[slot] = values.pop()
         item = {'uploaded_urls':{k:v for k,v in common.items() if not k.startswith('point')}}
+        item['approvedImageSources'] = {kind: {'source':'platform-approved', 'spuId':str(product), 'kind':kind,
+            'skuIds':[str(row['skuId']) for row in members], 'url': url} for kind, url in item['uploaded_urls'].items()}
+
         if all(k in common for k in ('point1','point2','point3')):
             points = [common[k] for k in ('point1','point2','point3')]
             item.update(selling_points=points, selling_points_origin={'source':'platform-approved','spuId':product,'values':points})
@@ -305,6 +308,10 @@ def approved_materials(rows, selected_pids):
 def coverage_status(coverage):
     if not coverage:
         return 'no-work'
+    if coverage.get('reportTargetGaps'):
+        return 'report-targets-unverified'
+    if coverage.get('reportFollowUp'):
+        return 'report-actions-pending'
     fresh = coverage.get('preGenerationSlotCounts', {})
     if fresh.get('unknown'):
         return 'material-coverage-incomplete'

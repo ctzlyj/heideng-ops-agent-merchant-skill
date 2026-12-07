@@ -256,7 +256,7 @@ def plan_jingmai_first(scoped, scope, ledger):
         plans.setdefault(mode,{}).setdefault(str(row['productId']),[]).append(sku)
     return plans
 
-def run_jingmai_first(args, scope, scoped, out, identity, agent, submit=None):
+def run_jingmai_first(args, scope, scoped, out, identity, agent, submit=None, *, allow_new=True, read_client=None):
     """Submit Jingmai batch cutout first; return (sku,kind) pairs handled now (excluded from model repair)."""
     from pop_safety import atomic_json
     if submit is None:
@@ -265,6 +265,23 @@ def run_jingmai_first(args, scope, scoped, out, identity, agent, submit=None):
     ledger=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {'shopIdentity':identity,'attempts':{},'tasks':[]}
     if ledger.get('shopIdentity',{}).get('venderId')!=identity['venderId']:raise ValueError('Jingmai ledger belongs to another shop')
     handled=set();summary={'ledger':str(path),'submittedSlots':0,'previewFailedSlots':0,'blockedTasks':0,'tasks':[]}
+    if not allow_new:
+        outstanding = [(str(row['skuId']), kind, ledger.get('attempts',{}).get(str(row['skuId'])+':'+kind) or {})
+                       for row in scoped for kind in row['repairKinds']]
+        outstanding = [(sid,kind,old) for sid,kind,old in outstanding if old.get('status') in ('submitted','intent','unknown')]
+        if outstanding:
+            ids = list(dict.fromkeys(sid for sid,_,_ in outstanding))
+            gaps = {}
+            snapshot = agent._query_binding_materials(read_client, ids, material_types=(31,36), read_gaps=gaps) if read_client else {}
+            for sid,kind,old in outstanding:
+                typ, order = agent.JDO_MATERIAL_SLOTS[kind]
+                matches = [row for row in snapshot.get(sid, []) if (int(row.get('materialType') or 0), int(row.get('order') or 0)) == (typ,order)]
+                row = matches[0] if len(matches)==1 and typ not in gaps.get(sid,()) else {}
+                current = int(row.get('status') or 0)
+                if current==5 and agent._material_value(row) and agent._material_value(row)!=old.get('rejectedUrl'):
+                    continue  # A different, actually rejected result can enter the authorized fresh-byte repair path.
+                handled.add((sid,kind))
+                summary['tasks'].append({'skuId':sid,'slot':kind,'status':{3:'pending-readback',4:'approved-readback'}.get(current,'original-outcome-unverified')})
     plans=plan_jingmai_first(scoped,scope,ledger)
     for mode,spus in sorted(plans.items()):
         kinds=('white','transparent') if mode=='white-main+transparent-main' else ('white',) if mode=='white-main' else ('transparent',)
@@ -274,6 +291,9 @@ def run_jingmai_first(args, scope, scoped, out, identity, agent, submit=None):
             receipt=out/'jingmai-tasks'/(tid+'.json');receipt.parent.mkdir(parents=True,exist_ok=True)
             skus=[s for v in chunk.values() for s in v]
             result=json.loads(receipt.read_text(encoding='utf-8')) if receipt.exists() else None
+            if result is None and not allow_new:
+                summary['tasks'].append({'task':tid,'mode':mode,'status':'candidate-preview-required','skuCount':len(skus)})
+                continue
             for attempt in range(2):
                 if result is not None:break
                 try:
@@ -282,7 +302,7 @@ def run_jingmai_first(args, scope, scoped, out, identity, agent, submit=None):
                     # No receipt means nothing was sent; one clean retry is safe.
                     result=json.loads(receipt.read_text(encoding='utf-8')) if receipt.exists() else ({'status':'blocked','failureClass':type(error).__name__,'reason':str(error)[:200]} if attempt else None)
             status=result.get('status')
-            if status in ('intent','unknown'):
+            if status in ('intent','unknown','queue-busy'):
                 # Uncertain platform write: never replay, never overwrite with a model image this run.
                 handled.update((s,k) for s in skus for k in kinds);summary['blockedTasks']+=1
             elif status in ('task-accepted','nothing-eligible'):
@@ -300,6 +320,9 @@ def run_jingmai_first(args, scope, scoped, out, identity, agent, submit=None):
                 # Jingmai-first is mandatory: a blocked task holds its slots this round (no model fallback).
                 handled.update((s,k) for s in skus for k in kinds);summary['blockedTasks']+=1
             summary['tasks'].append({'task':tid,'mode':mode,'status':status,'skuCount':len(skus),'reason':result.get('reason')})
+            if status == 'queue-busy':
+                handled.update((str(s), 'transparent') for group in plans.values() for ids in group.values() for s in ids)
+                return handled, summary
     return handled,summary
 
 def workflow_quota_exhausted(client, failed_spus):
@@ -417,7 +440,7 @@ def run_rejected_repairs(args,agent=None):
         if getattr(args,'profile_dir',None) and getattr(args,'jingmai_first',True):
             # User rule: rejected white/transparent use Jingmai's own batch cutout first; only slots
             # already tried there (rejected again / preview failed) go to the model + neural cutout.
-            handled,jingmai=run_jingmai_first(args,scope,scoped,out,identity,agent)
+            handled,jingmai=run_jingmai_first(args,scope,scoped,out,identity,agent,allow_new=False,read_client=client)
             scoped=[{**row,'repairKinds':[k for k in row['repairKinds'] if (str(row['skuId']),k) not in handled]} for row in scoped]
         targets=[row for row in scoped if row['repairKinds']]
         overrides={}
@@ -492,7 +515,6 @@ def run_rejected_repairs(args,agent=None):
         cancel_event = Event()
         reserve, budget = repair_request_budget(out, limit, agent.ModelRequestLimitError)
         model = None
-        text_checker = None
         if units:
             from heideng_merchant.mature_image import merchant_key
             key = os.environ.get(agent.PROVIDER.api_key_env) or merchant_key()
@@ -501,14 +523,8 @@ def run_rejected_repairs(args,agent=None):
             model.max_model_requests = limit
             model.reserve_persistent_request = reserve
             model.cancel_event = cancel_event
-            try:
-                import pop_attrs as _pa
-                text_checker = _pa.VisionAttrModel(key)
-                if not text_checker.models:
-                    text_checker.close()
-                    text_checker = None
-            except Exception:
-                text_checker = None
+        import pop_visual_quality as visual
+        review_pool = visual.open_pool(agent, allow_internal=False)
         def shared_assets(key,members,kind):
             # One SPU + one SKU reference => one fresh image for every sibling rejected with it.
             spu,_,ref_id=key;lead=members[0]
@@ -542,8 +558,15 @@ def run_rejected_repairs(args,agent=None):
                     # Only 抠图损坏 and the white is approved: re-cut the approved white, no generation.
                     approved=[m for m in scope['originals'][lead['skuId']] if (int(m['materialType']),int(m['order']))==agent.JDO_MATERIAL_SLOTS['white'] and int(m.get('status') or 0)==4]
                     if approved:
-                        try:agent._download_reference(agent._material_value(approved[0]),generated,getattr(args,'timeout',180))
-                        except Exception:generated.unlink(missing_ok=True)
+                        url=agent._material_value(approved[0])
+                        same=all(any((int(m['materialType']),int(m['order']))==agent.JDO_MATERIAL_SLOTS['white']
+                                     and int(m.get('status') or 0)==4 and agent._material_value(m)==url
+                                     for m in scope['originals'][row['skuId']]) for row in members)
+                        if same and url:
+                            try:
+                                agent._download_reference(url,generated,getattr(args,'timeout',180))
+                                visual.record_platform_white(generated,url)
+                            except Exception:generated.unlink(missing_ok=True)
                     if not generated.is_file():
                         raise ValueError('无法读取已通过的白底来源，未为透明图新增付费请求')
                 if not generated.is_file():
@@ -557,13 +580,6 @@ def run_rejected_repairs(args,agent=None):
                     _save(group/(kind+'-prompt.json'),{'source':'host-task' if entry else 'mature-default','prompt':prompt,'revision':agent.image_prompt_revision(entry),'spuId':str(spu),'skuIds':repair_scope['skuIds']})
                     content=request_repair_image(agent,model,'white' if kind=='transparent' else kind,prompt,reference,adapter,group/(kind+'-adapter.png'),getattr(args,'timeout',180),repair_scope=repair_scope)
                     agent.normalize_jpeg(content,generated,pure_white=kind in {'white','transparent'})
-                    if kind in ('scene1','scene2') and image_has_text(generated,text_checker):
-                        # Platform rejects scene images with any text; one regeneration, then do not upload.
-                        generated.unlink(missing_ok=True)  # Never leave a known-invalid candidate reusable after interruption.
-                        content=request_repair_image(agent,model,kind,prompt+' 上一张出现了文字/贴片，必须完全去掉。',reference,None,group/(kind+'-text-retry.png'),getattr(args,'timeout',180),repair_scope=repair_scope)
-                        agent.normalize_jpeg(content,generated)
-                        if image_has_text(generated,text_checker):
-                            generated.unlink(missing_ok=True);raise ValueError('Regenerated scene still contains text; not uploaded')
                     if kind in ('white','transparent'):
                         # One retry when the local gate sees cropping/blur; a shared image fans out to many SKUs.
                         issues=white_quality_issues(generated)
@@ -574,10 +590,13 @@ def run_rejected_repairs(args,agent=None):
                             remaining_quality_issues=white_quality_issues(generated)
                             if remaining_quality_issues:
                                 generated.unlink(missing_ok=True);raise ValueError('Regenerated white failed local completeness/sharpness gate; not uploaded; checks='+','.join(remaining_quality_issues))
+                    visual.note_generation_input(group, spu, 'white' if kind=='transparent' else kind, reference, generated)
                 if kind=='transparent' and not image.is_file():
                     try:
                         if route=='magenta' and not linked_white:raise ValueError('neural cutout already rejected for this slot')
                         agent.make_transparent(generated,image,quality='fast' if route=='regen-fast' else 'neural')
+                        visual.note_white_derivation(generated,image)
+                        visual.note_generation_input(group, spu, kind, generated, image)
                         if not agent.valid_material_image(image,'transparent'):raise ValueError('cutout structurally invalid')
                     except Exception:
                         # Neural failed/unprepared (or fast cut broke): generate on magenta and colour-key it.
@@ -592,6 +611,7 @@ def run_rejected_repairs(args,agent=None):
                             from io import BytesIO as _B
                             _I.open(_B(content)).convert('RGB').save(magenta,'JPEG',quality=95)
                         magenta_cutout(magenta,image)
+                        visual.note_generation_input(group, spu, kind, magenta, image)
             if not agent.valid_material_image(image,kind):raise ValueError('New repair asset failed structural validation')
             return group,reference,image
 
@@ -634,6 +654,22 @@ def run_rejected_repairs(args,agent=None):
             fresh=still_rejected
             if not fresh:return results
             group,reference,image=shared_assets(key,fresh,kind)
+            ids = [str(row['skuId']) for row in fresh]
+            if kind == 'transparent' and image.with_suffix('.white-source.json').is_file():
+                white = group / 'white.jpg'
+                white_proof = visual._load(white.with_suffix('.platform-white.json'))
+                source_url = white_proof.get('url')
+                observed_approved = source_url and white.is_file() and white_proof.get('sha256') == visual._sha(white) and all(
+                    any((int(m['materialType']),int(m['order'])) == agent.JDO_MATERIAL_SLOTS['white'] and
+                        int(m.get('status') or 0) == 4 and agent._material_value(m) == source_url
+                        for m in scope['originals'][row['skuId']]) for row in fresh)
+                if not observed_approved:
+                    parent_review = visual.review(group, spu, ids, 'white', reference, white, review_pool, shop=identity)
+                    if parent_review['status'] != 'accepted':
+                        raise ValueError('透明图的白底依赖尚无同 SKU 的通过回执：' + str(parent_review.get('requestFile', group)))
+            check = visual.review(group, spu, ids, kind, reference, image, review_pool, shop=identity)
+            if check['status'] != 'accepted' or not visual.accepted(group, spu, ids, kind, image):
+                raise ValueError('新修复图尚无通过的同 SKU 结构质检；保留候选及原回执：' + str(check.get('requestFile', group)))
             digest=agent._file_sha256(image);slot=agent.JDO_MATERIAL_SLOTS[kind]
             old_urls={}
             for row in fresh:
@@ -648,11 +684,16 @@ def run_rejected_repairs(args,agent=None):
                 upload=json.loads(upload_path.read_text(encoding='utf-8')) if upload_path.exists() else {}
                 if upload and upload.get('sha256')!=digest:raise agent.JdoWriteUncertainError('Repair upload bytes changed')
                 if upload.get('status') in ('intent','unknown'):raise agent.JdoWriteUncertainError('Repair upload outcome unknown; do not replay')
+                if upload and (upload.get('status')!='accepted' or not upload.get('url')):
+                    raise ValueError('原上传未有受理回执，不使用该链接')
                 if not upload:
+                    upload_file=group/(spu+'_'+kind+'_'+digest[:12]+image.suffix)
+                    if not upload_file.exists():
+                        upload_file.write_bytes(image.read_bytes())
+                    if agent._file_sha256(upload_file)!=digest or not visual.accepted(group,spu,ids,kind,image):
+                        raise ValueError('实际上传副本或本次质检原件已改变，先核对原任务')
                     upload={'status':'intent','sha256':digest};_save(upload_path,upload)
                     try:
-                        upload_file=group/(spu+'_'+kind+'_'+digest[:12]+image.suffix)
-                        if not upload_file.exists(): upload_file.write_bytes(image.read_bytes())
                         resp=client.upload_image(upload_file,category)
                     except Exception:
                         upload['status']='unknown';_save(upload_path,upload);cancel_event.set();raise agent.JdoWriteUncertainError('Repair upload result unknown') from None
@@ -666,6 +707,8 @@ def run_rejected_repairs(args,agent=None):
                     if len(latest)==1 and int(latest[0].get('status') or 0)==5 and agent._material_value(latest[0])==old_urls[sku]:selected.append(sku)
                     else:results.append({'skuId':sku,'kind':kind,'status':'skipped-changed'})
                 if not selected:return results
+                if not visual.accepted(group,spu,selected,kind,image) or agent._file_sha256(image)!=upload['sha256']:
+                    raise ValueError('已上传图件或对应 SKU 原图与本次质检不一致，未重新绑定')
                 sub={sku:current[sku] for sku in selected}
                 request=agent.prepare_rejected_slot_request(spu,selected,sub,sub,kind,upload['url'],allow_manual_appeal_repair=True)
                 request['fullSiblingSkuIds']=sibling_ids.get(spu,[])
@@ -708,10 +751,9 @@ def run_rejected_repairs(args,agent=None):
                             errors.append({'skuId':futures[future],'status':'unknown','reason':'Preserve receipt and reconcile exact request before retrying'})
                         except Exception as error:errors.append({'skuId':futures[future],'status':'blocked','failureClass':type(error).__name__,'reason':str(error)[:200] or 'Repair did not complete; inspect reference, adapter and owned receipts'})
         finally:
+            review_pool.close()
             if model is not None:
                 model.close()
-            if text_checker is not None:
-                text_checker.close()
         result={**review_fields,'imagePromptRevisions':[{'spuId':spu,'kind':kind,'sha256':agent.image_prompt_revision(entry)} for spu,kinds in image_prompts.items() for kind,entry in kinds.items()], 'requestLimit':limit,'assetGroupCount':len(work),'failedAssetGroupCount':len(errors),'liveReusedSkuSlotCount':sum(1 for r in records if r.get('liveReuse')),'submittedSkuSlotCount':sum(1 for r in records if not r.get('liveReuse') and r.get('status') in ('submitted','pending','approved')),'status':'repair-incomplete' if image_review or errors or any(r['status'] in ('rejected','skipped-changed','unknown') for r in records) else 'repairs-submitted-awaiting-review','shopName':identity['shopName'],'rows':records,'errors':errors,'modelStats':model.image_model_stats() if model is not None else {'usage':{},'attempts':{},'failures':{}},'allApproved':bool(records) and not errors and not appeal_delivery and not image_review and all(r['status']=='approved' for r in records),'productTextAppeals':appeal_delivery,'jingmaiFirst':jingmai}
         result['requestBudget'] = budget
         _save(out/'repair-result.json',result);return result

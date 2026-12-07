@@ -321,23 +321,40 @@ def sensitive_words(reason):
         return re.findall(r'"([^"]+)"', match.group(1))
 
 
+class BatchQueueBusy(ValueError):
+    """Platform explicitly reports an earlier task still queued or running."""
+
+
 def validate_batch_receipt(value):
-    if value.get('code') not in (200, '200'):
+    code = str(value.get('code'))
+    message = str(value.get('msg') or value.get('message') or '')
+    if code == '201' and '存在' in message and ('等待执行' in message or '执行中' in message):
+        raise BatchQueueBusy('已有等待或执行中的任务，先核原任务和目标槽位')
+    if code != '200':
         raise ValueError('Batch task did not return an accepted business receipt')
-    return {'code': 200, 'accepted': True}
+    result = {'code': 200, 'accepted': True}
+    data = value.get('data')
+    task = data.get('taskId') if isinstance(data, dict) else data
+    if isinstance(task, (str, int)) and str(task).isdecimal():
+        result['taskId'] = str(task)
+    return result
 
 def batch_coverage(targets,chunks):
     target=set(map(str,targets))
     accepted={str(s) for c in chunks if c.get('status')=='task-accepted' for s in c.get('skuIds',[])}
-    unresolved=[c for c in chunks if c.get('status') in {'intent','unknown'}]
+    unresolved=[c for c in chunks if c.get('status') in {'intent','unknown','queue-busy'}]
     missing=target-accepted
     status='batch-unknown' if unresolved else 'task-accepted' if target and not missing else 'batch-incomplete'
+    if any(c.get('status') == 'queue-busy' for c in chunks):
+        status = 'queue-busy'
     return {'status':status,'acceptedSkuIds':sorted(accepted),'missingSkuIds':sorted(missing),'unresolvedAttemptIds':[c.get('attemptId') for c in unresolved]}
 
 def ensure_batch_request_new(targets,ids,chunks):
     target=set(map(str,targets));selected=set(map(str,ids))
     if not selected or not selected.issubset(target):raise ValueError('Batch request escaped exact target SKU scope')
     submitted={str(s) for c in chunks if c.get('status') in {'intent','unknown','task-accepted'} for s in c.get('skuIds',[])}
+    if any(c.get('status') == 'queue-busy' for c in chunks):
+        raise BatchQueueBusy('已有在途任务，先核原回执')
     if selected.intersection(submitted):raise ValueError('Batch request overlaps accepted or unresolved SKU attempt; do not replay')
 
 def save_batch_receipt(path,targets,chunk):
@@ -403,6 +420,10 @@ def submit_batch_cutout(profile_dir: str, *, mode: str='sku-white', max_pages: i
                 try:
                     response = route.fetch()
                     value = validate_batch_receipt(response.json())
+                except BatchQueueBusy:
+                    save_batch_receipt(receipt_path,target_sku_ids or ids,{'attemptId':attempt_id,'status':'queue-busy','skuIds':list(map(str,ids)),'mode':mode})
+                    route.fulfill(response=response)
+                    return
                 except Exception:
                     route.abort()
                     raise RuntimeError('Batch response unknown/refused; preserve intent and stop before another page') from None
@@ -419,6 +440,8 @@ def submit_batch_cutout(profile_dir: str, *, mode: str='sku-white', max_pages: i
                 if number > 1 and receipt_path and receipt_path.exists():
                     saved=json.loads(receipt_path.read_text(encoding='utf-8'))
                     accepted=set(saved.get('acceptedSkuIds',[]))
+                    if saved.get('status') == 'queue-busy':
+                        return saved
                     if any(c.get('status') in {'intent','unknown'} for c in saved.get('chunks',[])):
                         raise RuntimeError('A batch chunk result is unknown; no further pages submitted')
                 if number > 1 and not _next_page(page, number):
@@ -537,6 +560,11 @@ def submit_jingmai_repair_batch(profile_dir, spu_skus, mode, *, expected_shop_na
                 try:
                     response = route.fetch()
                     value = validate_batch_receipt(response.json())
+                except BatchQueueBusy:
+                    saved['status'] = 'queue-busy'; _save_receipt(receipt_path, saved)
+                    state['receipt'] = saved
+                    route.fulfill(response=response)
+                    return
                 except Exception:
                     saved['status'] = 'unknown'; _save_receipt(receipt_path, saved)
                     route.abort(); return

@@ -27,6 +27,8 @@ class SellingPointsTests(unittest.TestCase):
         prepared=a.PreparedSource('fixture','Sheet1',(),(row,),(job,),1,1,0)
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);state={'jobs':{'11':{'selling_points':['全网低价','爆款','坐浴盆'],'uploaded_urls':{'white':'https://img14.360buyimg.com/imgzone/jfs/white.jpg'}}}};a._bind_state(state,prepared,root/'.state/task.json')
+            from tests.test_merchant_visual_handoff import stage_reviewed_upload
+            stage_reviewed_upload(root,a,job,'white',['1'],state['jobs']['11']['uploaded_urls']['white'])
             client=Mock()
             client.sku_materials.return_value=[{'skuId':'1','materials':[]}]
             plan=a.prepare_material_binding_plan(client,prepared,root)

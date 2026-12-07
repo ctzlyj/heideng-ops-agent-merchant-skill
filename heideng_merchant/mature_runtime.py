@@ -290,6 +290,12 @@ def preflight(capability, arguments, *, state, entry=None, package_root=None):
 
 def run(capability, arguments, *, state, entry=None, package_root=None):
     from .runtime_dependencies import BROWSER_REPAIR_EXITS, prepare_runtime
+    if capability == 'diagnosis' and entry is None:
+        args = list(arguments)
+        if args[:1] == ['--']:
+            args = args[1:]
+        if args[:1] == ['surewin-catalogue']:
+            entry, arguments = 'scripts/surewin_catalogue.py', args[1:]
     result = _run_with_lease(capability, arguments, state=state, entry=entry, package_root=package_root)
     if capability != 'connection' or entry not in (None, ROUTES['connection'][1]) or result not in BROWSER_REPAIR_EXITS:
         return result
@@ -335,6 +341,8 @@ def _run_with_lease(capability, arguments, *, state, entry=None, package_root=No
         arguments = arguments[1:]
     if capability == 'shop-copy' and path.name == 'jd_product_pipeline.py':
         arguments = ['shop-copy', *arguments]
+    if capability == 'diagnosis' and path.name == 'surewin_catalogue.py' and not any(v in ('--help','-h') for v in arguments):
+        environment['HEIDENG_NODE_EXECUTABLE'] = node_for_merchant(environment)
     if capability=='collection':
         source_path('diagnosis',package_root=root)
         source_path('listing',package_root=root)

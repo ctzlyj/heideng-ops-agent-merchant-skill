@@ -53,7 +53,7 @@ class TaskImagePromptTests(unittest.TestCase):
         image=io.BytesIO();Image.new('RGB',(800,800),'white').save(image,'JPEG')
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);refs=root/'refs';refs.mkdir();(refs/'11.jpg').write_bytes(image.getvalue())
-            client=Mock();client.image_model_stats.return_value={};client.text_model_stats.return_value={}
+            client=Mock();client.image_model_stats.return_value={};client.text_model_stats.return_value={};client.quota_exhausted=False
             with patch.object(a,'request_material_image',return_value=image.getvalue()) as call:
                 try:result=a.generate_batch(prepared,refs,root/'out',model_client_factory=lambda:client,image_prompts={'11':{'white':{'prompt':custom}}})
                 except TypeError as error:self.fail('批次入口没有传递任务提示词：'+str(error))
@@ -143,7 +143,7 @@ class TaskImagePromptTests(unittest.TestCase):
         def jpeg(color):
             im=Image.new('RGB',(800,800),'white');ImageDraw.Draw(im).rectangle((200,200,600,600),fill=color);out=io.BytesIO();im.save(out,'JPEG');return out.getvalue()
         newbytes=jpeg('blue');oldbytes=jpeg('red')
-        for scenario in ('received-old-response','rejected-old-binding','unknown-old-response','already-pending','reviewed-added-text','reviewed-product-text'):
+        for scenario in ('cached-upload-copy-changed','old-upload-rejected','original-changed-after-upload','received-old-response','rejected-old-binding','unknown-old-response','already-pending','reviewed-added-text','reviewed-product-text'):
           with self.subTest(scenario=scenario),tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'HEIDENG_MERCHANT_LTS4AI_API_KEY':'synthetic','HEIDENG_MERCHANT_HOME':d},clear=True):
             old={**a._binding_material(31,1,oldurl,'1'),'status':5}
             row={'skuId':'1','productId':'11','skuName':'fixture','slots':{'white':{'state':'rejected','auditReasons':['裁切']}}}
@@ -171,7 +171,22 @@ class TaskImagePromptTests(unittest.TestCase):
             model=Mock();model.image_model_stats.return_value={'attempts':{},'usage':{}}
             args=Namespace(output_dir=root,profile='fixture',expected_shop_name='fixture',confirm='AUTO_MAINTAIN',repair_kind=['white'],paid_generation=True,jingmai_first=False,jingmai_ledger=root/'ledger.json',max_model_requests=1,image_prompts_file=promptfile)
             def download(_url,path,*_args):path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(oldbytes)
-            with patch.object(a,'JdoClient',return_value=client),patch.object(a,'ModelClient',return_value=model),patch.object(a,'_query_binding_materials',return_value={'1':[current]}),patch.object(a,'_download_reference',side_effect=download),patch.object(a,'request_material_image',return_value=newbytes) as call,patch.object(pop_repair,'white_quality_issues',return_value=[]),patch('heideng_merchant.mature_runtime.registered_browser_profile',return_value=None):
+            import pop_visual_quality as visual
+            def review(_,request):
+                candidate = Path(request['candidateFile'])
+                if scenario == 'cached-upload-copy-changed':
+                    (candidate.parent / ('11_white_'+request['candidateSha256'][:12]+candidate.suffix)).write_bytes(oldbytes)
+                if scenario == 'old-upload-rejected':
+                    (candidate.parent / 'white-upload.json').write_text(json.dumps({'status':'rejected',
+                        'sha256':request['candidateSha256'],'url':newurl}), encoding='utf-8')
+                if scenario == 'original-changed-after-upload':
+                    def changed(path, category):
+                        Path(request['referenceFile']).write_bytes(newbytes)
+                        return {'imgName':path.name,'imgUrl':newurl}
+                    client.upload_image.side_effect = changed
+                return {'checks':dict.fromkeys(visual.CHECKS,True), 'reason':'Compared locally generated synthetic squares.'}
+            reviewer = visual.ReviewPool(['offline-fixture'], review)
+            with patch.object(a,'open_visual_quality_provider',return_value=reviewer,create=True),patch.object(a,'JdoClient',return_value=client),patch.object(a,'ModelClient',return_value=model),patch.object(a,'_query_binding_materials',return_value={'1':[current]}),patch.object(a,'_download_reference',side_effect=download),patch.object(a,'request_material_image',return_value=newbytes) as call,patch.object(pop_repair,'white_quality_issues',return_value=[]),patch('heideng_merchant.mature_runtime.registered_browser_profile',return_value=None):
                 from tests.test_audit_handoff_contracts import run_approved_repair
                 result=run_approved_repair(args,a)
             self.assertEqual(oldresponse.read_bytes(),before)
@@ -180,6 +195,11 @@ class TaskImagePromptTests(unittest.TestCase):
                 call.assert_not_called();client.upload_image.assert_not_called();client.bind_sku_materials.assert_not_called()
                 if scenario=='unknown-old-response':self.assertEqual(result['errors'][0]['status'],'unknown')
                 if scenario=='reviewed-product-text':self.assertEqual(result['status'],'appeal-only');self.assertTrue(result['manualAppealRequired'])
+            elif scenario in ('cached-upload-copy-changed','old-upload-rejected','original-changed-after-upload'):
+                self.assertEqual(result['status'],'repair-incomplete')
+                self.assertEqual(result['errors'][0]['status'],'blocked')
+                self.assertEqual(client.upload_image.call_count,int(scenario=='original-changed-after-upload'))
+                client.bind_sku_materials.assert_not_called()
             else:
                 self.assertTrue(call.called,'新提示词未实际进入模型请求：'+str(result));self.assertEqual(call.call_args.args[2],custom)
                 self.assertEqual(result['rows'][0]['status'],'pending');self.assertTrue(result.get('imagePromptRevisions'))

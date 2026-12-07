@@ -171,7 +171,9 @@ class MatureMaterialsTests(unittest.TestCase):
         prepared=a.PreparedSource('fixture','fixture',(),(row,),(job,),1,1,0)
         with tempfile.TemporaryDirectory() as d:
             output=Path(d)
-            existing={'123456':{'uploaded_urls':{'white':'https://img14.360buyimg.com/imgzone/fixture-white.jpg'}}}
+            url = 'https://img14.360buyimg.com/imgzone/fixture-white.jpg'
+            existing={'123456':{'uploaded_urls':{'white':url},'approvedImageSources':{'white':{
+                'source':'platform-approved','spuId':'123456','kind':'white','skuIds':['123'],'url':url}}}}
             def restore(_url,path,_timeout):path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'white')
             def derive(_source,path):path.write_bytes(b'transparent')
             with patch.object(a,'valid_material_image',side_effect=lambda path,_kind:Path(path).exists()),patch.object(a,'restore_uploaded_white',side_effect=restore) as restored,patch.object(a,'make_transparent',side_effect=derive) as transparent:

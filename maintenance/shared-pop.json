@@ -109,7 +109,7 @@
     },
     "materials": {
       "repository": "ctzlyj/jd-material-pop-skill",
-      "commit": "638711bbd4ed195be39a27c95236a7e936ce79dc",
+      "commit": "7b2652c887f4896851675ec7f040f35d9ae12ee5",
       "files": {
         "mature/materials/scripts/pop_audit_scope.py": {
           "source": "jd-material-pop/scripts/pop_audit_scope.py",
@@ -145,7 +145,7 @@
         },
         "mature/materials/scripts/pop_binding_plan.py": {
           "source": "jd-material-pop/scripts/pop_binding_plan.py",
-          "sha256": "4a6b46bd57e7f3285fd496138bff8747ae3a20a7d4c0262f63968f05eb9349e5"
+          "sha256": "027cc861d067293facfff186609c38e0fb8bcbf89266dc36c97143c71114c1ed"
         },
         "mature/materials/scripts/pop_title_session.py": {
           "source": "jd-material-pop/scripts/pop_title_session.py",
@@ -153,7 +153,7 @@
         },
         "tests/test_binding_checkpoint.py": {
           "source": "jd-material-pop/tests/test_binding_checkpoint.py",
-          "sha256": "f959f620773c4e595a2f2bec340ce47601b4bb34cc557c8d91bcbd1a52381641"
+          "sha256": "f94c3fc9b74c03ed410070330a1abdc74990997a9ca1166377a874018e9d76c2"
         },
         "tests/test_pop_title_session_contract.py": {
           "source": "jd-material-pop/tests/test_pop_title_session_contract.py",
@@ -161,7 +161,7 @@
         },
         "mature/materials/scripts/pop_material_truth.py": {
           "source": "jd-material-pop/scripts/pop_material_truth.py",
-          "sha256": "daae7ebc1023c3e8de1b32f0348db66e05f34634e1395162ca5ec1fb73759e6a"
+          "sha256": "879c992737e96c0562a6aaa91a2fe400c71eeab70c13e15167b47e433f5ca138"
         },
         "mature/materials/scripts/pop_material_read_checkpoint.py": {
           "source": "jd-material-pop/scripts/pop_material_read_checkpoint.py",
@@ -178,6 +178,42 @@
         "mature/materials/scripts/pop_inventory_read_checkpoint.py": {
           "source": "jd-material-pop/scripts/pop_inventory_read_checkpoint.py",
           "sha256": "5b2ffec4dd951d9f0621ec9d1d4df24241a2c84c7ad0751b97dfb6ef08170b56"
+        },
+        "mature/materials/scripts/pop_report_points.py": {
+          "source": "jd-material-pop/scripts/pop_report_points.py",
+          "sha256": "adebf8593b2eb0609e9f47ceee2e15ca49ce57767a14fb72228b077cf8ff1609"
+        },
+        "mature/materials/scripts/pop_score_evidence.py": {
+          "source": "jd-material-pop/scripts/pop_score_evidence.py",
+          "sha256": "c750d69ebecf55e36003f75dc84037e5647f61d27d21f152307668c97484ed1d"
+        },
+        "mature/materials/scripts/pop_score_images_pending.py": {
+          "source": "jd-material-pop/scripts/pop_score_images_pending.py",
+          "sha256": "8675ad887fb41cec00c44d60303a22652dc328a3d5677df606992d5fac7f8859"
+        },
+        "mature/materials/scripts/pop_score_report.py": {
+          "source": "jd-material-pop/scripts/pop_score_report.py",
+          "sha256": "0c91beddb5f08f38ca5417a7c0bf5a279ccf99838475039e593ce51cb028e4bb"
+        },
+        "mature/materials/scripts/pop_visual_quality.py": {
+          "source": "jd-material-pop/scripts/pop_visual_quality.py",
+          "sha256": "7fddadf84678e7763fa3d8743187e615d2bb114c09cb3b65edc73d6f6e549662"
+        },
+        "mature/materials/references/score-report.md": {
+          "source": "jd-material-pop/references/score-report.md",
+          "sha256": "ecf1ff01bf9881a26a639000ef0640a4924a6dff587e5f6e4d8825b0cce645b7"
+        },
+        "tests/pop_score_report_contract.py": {
+          "source": "jd-material-pop/tests/pop_score_report_contract.py",
+          "sha256": "8fefcc73ee1feef3ce080f48894e43a464894feda2b63927c7eb0e284c7948ed"
+        },
+        "mature/materials/references/material-visual-quality.md": {
+          "source": "jd-material-pop/references/material-visual-quality.md",
+          "sha256": "98f4117144dc34161b5d37ff443fccbfc6febfbfa2c7b7c0ce780f9cc66db0ee"
+        },
+        "tests/visual_review_fixture.py": {
+          "source": "jd-material-pop/tests/visual_review_fixture.py",
+          "sha256": "9e2fe4886cd3e585b8272c041c4af94f0f3cf1f43cfeaf29ed51d7ca9b36c804"
         }
       }
     },
@@ -243,11 +279,11 @@
     },
     "diagnosis": {
       "repository": "ctzlyj/jd-store-diagnosis-skill",
-      "commit": "3e2851651093663db9979dbc1f71022e9512ad91",
+      "commit": "c1bd800495f54557829f8be32b471a111d4277cd",
       "files": {
         "mature/diagnosis/scripts/inspection.cjs": {
           "source": "scripts/inspection/inspection.cjs",
-          "sha256": "9208522dbe69d46a3b9fd21756e2053ca9a2e381373b54fef13bd126fe2c70f4"
+          "sha256": "3d00ea06213919d18b2df3c91fb4baa9adad07b7fc48bef7fc18f806ce8f0917"
         },
         "mature/diagnosis/scripts/validate_report.py": {
           "source": "scripts/validate_report.py",
@@ -260,8 +296,31 @@
         "mature/diagnosis/scripts/transport.cjs": {
           "source": "scripts/inspection/transport.cjs",
           "sha256": "671501fb4db67799b0da32b11c25d6cf4eb2db125f78201c9f082e333c82947e"
+        },
+        "mature/diagnosis/scripts/surewin_catalogue.py": {
+          "source": "scripts/surewin_catalogue.py",
+          "sha256": "f336d55ed95b58ced7a2452a7301971c9bb96e4593a21dfc11cd4d78e36987d9"
+        },
+        "mature/diagnosis/scripts/surewin_workbench.py": {
+          "source": "scripts/surewin_workbench.py",
+          "sha256": "28b2015ed8a6c49988819a966e8ffca1201a66004f452c54e52a37894c3087e5"
+        },
+        "mature/diagnosis/scripts/surewin_inventory.cjs": {
+          "source": "scripts/surewin_inventory.cjs",
+          "sha256": "f0e6620cb216046311eb42b575c28bcce90b6d1b32b53090a13363ba369e6d96"
+        },
+        "mature/diagnosis/scripts/surewin_export.py": {
+          "source": "scripts/surewin_export.py",
+          "sha256": "7dd7ee4706e1fc257de0a7f3102de3390260213f3c4ae0219caeab9ce6d9d06e"
+        },
+        "tests/pop_surewin_catalogue_contract.py": {
+          "source": "tests/pop_surewin_catalogue_contract.py",
+          "sha256": "8f0520815bfbd5c922f6f64849b2cd7b1fa4c03d8c02b59eda5efb9c816fa82f"
         }
-      }
+      },
+      "entrypoints": [
+        "mature/diagnosis/scripts/surewin_catalogue.py"
+      ]
     },
     "video": {
       "repository": "ctzlyj/jd-main-video-batch-skill",

@@ -108,6 +108,8 @@ class FieldMaterialTests(unittest.TestCase):
         client=Mock();client.bind_sku_materials.return_value={'success':True}
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);state={'jobs':{'11':{'uploaded_urls':{'white':url}}}};a._bind_state(state,prepared,root/'.state/task.json')
+            from tests.test_merchant_visual_handoff import stage_reviewed_upload
+            stage_reviewed_upload(root,a,job,'white',['1'],url)
             client.sku_materials.return_value=[{'skuId':'1','materials':[]}]
             plan=a.prepare_material_binding_plan(client,prepared,root)
             client.sku_materials.assert_called_once_with(['1'],(31,),1)

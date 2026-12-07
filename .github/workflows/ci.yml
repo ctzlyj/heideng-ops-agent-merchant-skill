@@ -67,6 +67,9 @@ jobs:
       - name: Exercise series membership controls in a synthetic Jingmai workbench
         if: runner.os == 'Linux' && matrix.python == '3.12'
         run: python -B tests/test_series_membership.py
+      - name: Verify read-only SureWin catalogue and local workbook from an isolated merchant install
+        if: runner.os == 'Linux' && matrix.python == '3.12'
+        run: python -B tests/pop_surewin_catalogue_contract.py --merchant-root .
       - name: Local Chrome and driver on macOS ARM64
         if: runner.os == 'macOS' && matrix.python == '3.12'
         run: python -B -m tests.smoke_connection_browser --channel chrome

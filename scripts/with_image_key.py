@@ -14,10 +14,11 @@ def entry(argv=None):
     if args.command!='run' or any(x in ('--help','-h','help') for x in args.arguments):return main(argv)
     arguments=list(args.arguments)
     if arguments[:1]==['--']:arguments=arguments[1:]
-    if '--quote-only' in arguments:
+    if '--quote-only' in arguments or args.capability == 'diagnosis':
         return main(argv)
     if args.capability == 'materials' and arguments[:1] in (
-            ['maintain-short-titles'], ['audit-pop-coverage'], ['check-repair-status'], ['plan-auto-maintain']):
+            ['maintain-short-titles'], ['audit-pop-coverage'], ['check-repair-status'], ['plan-auto-maintain'],
+            ['plan-score-report'], ['maintain-report-points'], ['check-score-images'], ['compare-score-reports'], ['visual-quality']):
         return main(argv)
     if args.capability == 'photo-listing' and args.entry is None and arguments[:1] != ['generate']:
         return main(argv)

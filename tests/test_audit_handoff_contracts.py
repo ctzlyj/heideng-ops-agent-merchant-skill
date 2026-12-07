@@ -50,6 +50,8 @@ class AuditHandoffTests(unittest.TestCase):
                 directory=Path(d)
                 sp=directory/'.state/task.json'; data={'jobs':{}};a._bind_state(data,prepared,sp)
                 data['jobs']['11']['uploaded_urls']={'scene1':'https://img10.360buyimg.com/imgzone/jfs/new.jpg'}
+                from tests.test_merchant_visual_handoff import stage_reviewed_upload
+                stage_reviewed_upload(directory,a,job,'scene1',sku_ids,data['jobs']['11']['uploaded_urls']['scene1'])
                 a._save_state(sp,data)
                 client=Mock()
                 client.sku_materials.side_effect=lambda ids,kinds,scope: [

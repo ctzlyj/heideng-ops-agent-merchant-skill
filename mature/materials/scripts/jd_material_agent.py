@@ -28,7 +28,10 @@ import httpx
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
-from PIL import Image, ImageDraw, ImageOps
+try:
+    from PIL import Image, ImageDraw, ImageOps
+except ImportError:
+    Image = ImageDraw = ImageOps = None  # Non-image work and local preflight can still run.
 _script_directory = str(Path(__file__).resolve().parent)
 if _script_directory not in sys.path:
     sys.path.insert(0, _script_directory)
@@ -284,14 +287,18 @@ def validate_selling_points(points: Iterable[object]) -> list[str]:
     if len(normalized) != 3 or len(set(normalized)) != 3:
         raise ValueError('卖点必须为 3 个互不重复的词组。')
     for point in normalized:
-        if not 2 <= len(point) <= 8:
-            raise ValueError(f'卖点必须为 2-8 个字符：{point}')
-        if re.search('[★☞【】/|｜▏♥♡]', point):
-            raise ValueError(f'卖点包含无关符号：{point}')
-        banned = next((term for term in BANNED_SELLING_POINT_TERMS if term in (re.sub('折叠|弯折|折弯', '', point) if term == '折' else point)), None)
-        if banned:
-            raise ValueError(f'卖点包含禁用词“{banned}”：{point}')
+        validate_selling_point(point)
     return normalized
+
+
+def validate_selling_point(point: str) -> None:
+    if not 2 <= len(point) <= 8:
+        raise ValueError(f'卖点必须为 2-8 个字符：{point}')
+    if re.search('[★☞【】/|｜▏♥♡]', point):
+        raise ValueError(f'卖点包含无关符号：{point}')
+    banned = next((term for term in BANNED_SELLING_POINT_TERMS if term in (re.sub('折叠|弯折|折弯', '', point) if term == '折' else point)), None)
+    if banned:
+        raise ValueError(f'卖点包含禁用词“{banned}”：{point}')
 
 def _find_columns(row: tuple[object, ...]) -> dict[str, int]:
     normalized = [normalize_header(value) for value in row]
@@ -699,7 +706,7 @@ def binding_selling_points(spu_id, points, item):
     return validate_selling_points(points)
 
 
-def build_material_binding_requests(job: SpuJob, state_item: dict[str, Any]) -> list[dict[str, Any]]:
+def build_material_binding_requests(job: SpuJob, state_item: dict[str, Any], *, slot_targets=None) -> list[dict[str, Any]]:
     uploaded = state_item.get('uploaded_urls') or {}
     specifications: list[tuple[int, list[tuple[int, str]]]] = []
     if job.needs_white:
@@ -718,6 +725,9 @@ def build_material_binding_requests(job: SpuJob, state_item: dict[str, Any]) -> 
         sku_materials = []
         for sku_id in job.sku_ids:
             values = ordered_values
+            if slot_targets is not None and material_type != 1002:
+                slots = {JDO_MATERIAL_SLOTS[k] for k in slot_targets.get(str(sku_id), ()) if k in JDO_MATERIAL_SLOTS}
+                values = [(order,value) for order,value in values if (material_type,order) in slots]
             if job.target_slots is not None:
                 allowed = {JDO_MATERIAL_SLOTS[slot] for slot in job.target_slots[sku_id] if slot in JDO_MATERIAL_SLOTS}
                 values = [(order, value) for order, value in values if (material_type, order) in allowed]
@@ -731,7 +741,11 @@ def build_material_binding_requests(job: SpuJob, state_item: dict[str, Any]) -> 
             continue
         body = {'skuMaterials': sku_materials}
         fingerprint = hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
-        requests.append({'spuId': job.spu_id, 'materialType': material_type, 'skuIds': list(job.sku_ids), 'body': body, 'fingerprint': fingerprint})
+        request = {'spuId': job.spu_id, 'materialType': material_type,
+                   'skuIds':[str(row['skuId']) for row in sku_materials], 'body':body, 'fingerprint':fingerprint}
+        if set(request['skuIds']) != set(job.sku_ids) or slot_targets is not None:
+            request['fullSiblingSkuIds'] = list(job.sku_ids)
+        requests.append(request)
     return requests
 
 READ_CONCURRENCY = 8
@@ -1087,7 +1101,7 @@ def product_reference_url(payload, representative_sku_id=''):
         if raw:return _jd_image_url(raw)
     return ''
 
-def discover_jdo_pop_source(client: Any, page_size: int=100, expected_shop_name: str | None=None, include_spu_ids: Iterable[str]=(), include_full_score: bool=False, off_shelf_spu_ids: Iterable[str]=(), scope_spu_ids: Iterable[str] | None=None, *, with_health=False, materials_only=False, output_dir=None, resume_material_read=False, exclude_spu_ids=()) -> tuple[PreparedSource, dict[str, str], dict[str, dict[str, Any]]]:
+def discover_jdo_pop_source(client: Any, page_size: int=100, expected_shop_name: str | None=None, include_spu_ids: Iterable[str]=(), include_full_score: bool=False, off_shelf_spu_ids: Iterable[str]=(), scope_spu_ids: Iterable[str] | None=None, *, with_health=False, materials_only=False, output_dir=None, resume_material_read=False, exclude_spu_ids=(), diagnosis=None) -> tuple[PreparedSource, dict[str, str], dict[str, dict[str, Any]]]:
     seller = client.seller_info()
     if not seller.get('success') or not seller.get('whitelistMatch', True):
         raise JdoPermissionError('current shop is not enabled for jdo-cli')
@@ -1101,10 +1115,18 @@ def discover_jdo_pop_source(client: Any, page_size: int=100, expected_shop_name:
         output_dir=output_dir, resume=resume_material_read, products=scope_spu_ids, off_shelf=off_shelf_spu_ids, exclude=exclude_spu_ids)
     if not set(map(str,include_spu_ids)) <= {str(row['productId']) for row in online_rows}:
         raise ValueError('原任务中的商品未能在当前授权范围内核实')
+    if diagnosis is not None and diagnosis['mode'] == 'sku':
+        from pop_score_report import NATIVE_ACTIONS
+        selected_rows = {(r['productId'], r['skuId']) for r in diagnosis['rows'] if NATIVE_ACTIONS & r['issues'].keys()}
+        online_rows = [r for r in online_rows if (str(r['productId']), str(r['skuId'])) in selected_rows]
     observed, _, needed, coverage = observe(client, online_rows, _shop_identity(seller), agent=sys.modules[__name__],
         operation='plan', output_dir=output_dir, resume=resume_material_read, with_health=with_health,
         materials_only=materials_only, page_size=page_size, inventory_checkpoint=inv)
-    coverage['scope'] = 'selected-products' if scope_spu_ids is not None or off_shelf_spu_ids else 'on-sale'
+    if diagnosis is not None:
+        from pop_score_report import project
+        project(diagnosis, observed, needed, coverage)
+    coverage['scope'] = 'diagnosis-report' if diagnosis is not None else (
+        'selected-products' if scope_spu_ids is not None or off_shelf_spu_ids else 'on-sale')
     coverage['authorizedOffShelfProductIds'] = list(map(str,off_shelf_spu_ids))
     from pop_material_truth import visual_targets
     review, primary = visual_targets(online_rows, needed, coverage.get('skuReferences'))
@@ -1894,7 +1916,15 @@ def upload_generated_materials(client: Any, prepared: PreparedSource, output_dir
             if entry and entry.get('status') == 'rejected':
                 failures.append(f'{path.name}: previously rejected; not retried')
                 continue
+            from pop_visual_quality import allow_new_image, target_ids
+            if not allow_new_image(output, prepared, job, kind, target_ids(job, kind), path, state_item, sys.modules[__name__]):
+                failures.append(f'{job.spu_id}/{kind}: visual-review-required; keep candidate and original')
+                continue
             if uploaded_urls.get(kind):
+                from pop_visual_quality import proven_url
+                if not proven_url(output, prepared, job, kind, target_ids(job, kind), state_item, sys.modules[__name__]):
+                    failures.append(f'{job.spu_id}/{kind}: existing URL has no matching image approval and upload receipt')
+                    continue
                 reused_count += 1
                 continue
             if entry and entry.get('url'):
@@ -2094,7 +2124,7 @@ def _bind_state(state: dict, prepared: PreparedSource, state_path: Path) -> None
     _save_state(state_path, state)
 
 @measured_stage('binding-preflight-readback', 'output_dir')
-def prepare_material_binding_plan(client: Any, prepared: PreparedSource, output_dir: str | Path, *, excluded_bindings: frozenset[tuple[str, int]]=frozenset()) -> MaterialBindingPlan:
+def prepare_material_binding_plan(client: Any, prepared: PreparedSource, output_dir: str | Path, *, excluded_bindings: frozenset[tuple[str, int]]=frozenset(), slot_targets=None) -> MaterialBindingPlan:
     from pop_binding_plan import prepare
 
     def build_requests(job, state_item, preflight_failures):
@@ -2107,7 +2137,9 @@ def prepare_material_binding_plan(client: Any, prepared: PreparedSource, output_
                 preflight_failures.append({'spuId':job.spu_id,'materialType':1002,'reason':str(error)})
                 state_item['selling_point_issue']={'status':'blocked-local','reason':str(error)}
                 binding_job=replace(job,needs_selling_points=False)
-        return build_material_binding_requests(binding_job, state_item)
+        from pop_visual_quality import binding_job as quality_binding_job
+        eligible_job = quality_binding_job(binding_job, state_item, prepared, output_dir, preflight_failures, sys.modules[__name__])
+        return build_material_binding_requests(eligible_job, state_item, slot_targets=slot_targets)
 
     return prepare(client, prepared, output_dir, agent=sys.modules[__name__], build_requests=build_requests,
                    excluded_bindings=excluded_bindings)
@@ -2467,6 +2499,8 @@ def generate_batch(prepared: PreparedSource, reference_dir: str | Path, output_d
         if not seed:
             continue
         item = state['jobs'].setdefault(job.spu_id, {})
+        if seed.get('approvedImageSources'):
+            item['approvedImageSources'] = seed['approvedImageSources']
         uploaded = dict(item.get('uploaded_urls') or {})
         for kind, url in (seed.get('uploaded_urls') or {}).items():
             uploaded.setdefault(kind, url)
@@ -2515,8 +2549,17 @@ def generate_batch(prepared: PreparedSource, reference_dir: str | Path, output_d
             if any((not valid_material_image(images / names[kind], kind) and (not uploaded.get(kind)) for kind in _model_kinds(job))):
                 return True
         return False
+    import pop_visual_quality as visual
+    has_images = any(_model_kinds(job) or job.needs_transparent for job in prepared.jobs)
+    local_review = visual.preflight(transparent=any(job.needs_transparent for job in prepared.jobs)) if has_images else {}
+    visual_pool = None
+    if has_images:
+        if local_review['status'] == 'ready':
+            visual_pool = visual.open_pool(sys.modules[__name__], allow_internal=False)
+        _save_state(output / '.state/visual-quality/preflight.json', {**local_review,
+                    'availableReviewModels': list(visual_pool.models) if visual_pool else [], 'platformWrites': 0})
     client = None
-    if needs_model_client():
+    if needs_model_client() and (not has_images or local_review['status']=='ready' or text_model):
         client = model_client_factory() if model_client_factory else ModelClient(os.environ.get(PROVIDER.api_key_env, ''), timeout=timeout, image_concurrency=image_concurrency, text_model=text_model)
     if client is not None and fee_context and fee_context[2]:
         authorized = fee_context[2]['scope']
@@ -2582,6 +2625,8 @@ def generate_batch(prepared: PreparedSource, reference_dir: str | Path, output_d
         names = image_names(job.spu_id)
         uploaded = item.get('uploaded_urls') or {}
         required_model_kinds = _model_kinds(job)
+        if (required_model_kinds or job.needs_transparent) and local_review['status'] != 'ready':
+            raise ValueError('图像运行环境缺少 ' + ', '.join(local_review['missingLocalDependencies']))
         pending = [kind for kind in required_model_kinds if not valid_material_image(images / names[kind], kind) and (not uploaded.get(kind))]
         if pending:
             assert client is not None
@@ -2605,6 +2650,7 @@ def generate_batch(prepared: PreparedSource, reference_dir: str | Path, output_d
                         content = request_material_image(client, kind, prompt, source, model=selected)
                         destination = images / names[kind]
                         normalize_jpeg(content, destination, pure_white=kind == 'white')
+                        visual.note_generation_input(output, job.spu_id, kind, source, destination)
                     except Exception:
                         _save_state(receipt,{**record,'status':'unknown'})
                         raise
@@ -2621,6 +2667,7 @@ def generate_batch(prepared: PreparedSource, reference_dir: str | Path, output_d
                 results, errors = _request_image_set(client, pending, source, job.title, scene_model=scene_image_model, image_model=image_model,**({'prompts':job_prompts} if job_prompts else {}))
                 for kind, content in results.items():
                     normalize_jpeg(content, images / names[kind], pure_white=kind == 'white')
+                    visual.note_generation_input(output, job.spu_id, kind, source, images / names[kind])
                 all_required_moderated = set(pending) == set(required_model_kinds) and len(errors) == len(required_model_kinds) and all((is_moderation_error(error) for error in errors.values()))
                 if errors and (not all_required_moderated):
                     raise RuntimeError('；'.join((f'{kind}: {error}' for kind, error in errors.items())))
@@ -2635,6 +2682,8 @@ def generate_batch(prepared: PreparedSource, reference_dir: str | Path, output_d
                     results, errors = _request_image_set(client, required_model_kinds, source, None, scene_model=scene_image_model, image_model=image_model,**({'prompts':job_prompts} if job_prompts else {}))
                     if not errors and set(results) == set(required_model_kinds):
                         _commit_staged_images(results, images, names, job.spu_id)
+                        for kind in results:
+                            visual.note_generation_input(output, job.spu_id, kind, source, images / names[kind])
                         recovery['titleless_status'] = 'succeeded'
                         recovery['status'] = 'succeeded'
                         save_job(job.spu_id, 'moderation_recovery', recovery)
@@ -2662,8 +2711,11 @@ def generate_batch(prepared: PreparedSource, reference_dir: str | Path, output_d
                             save_job(job.spu_id, 'moderation_recovery', recovery)
                             raise
                         normalize_jpeg(white, images / names['white'], pure_white=True)
+                        visual.note_generation_input(output, job.spu_id, 'white', candidate, images / names['white'])
                         if job.needs_transparent:
                             make_transparent(images / names['white'], images / names['transparent'])
+                            visual.note_white_derivation(images / names['white'], images / names['transparent'])
+                            visual.note_generation_input(output, job.spu_id, 'transparent', images / names['white'], images / names['transparent'])
                         derived = [kind for kind in required_model_kinds if kind != 'white' and (not valid_material_image(images / names[kind], kind))]
                         results, errors = _request_image_set(client, derived, images / names['white'], None, scene_model=scene_image_model, image_model=image_model,**({'prompts':job_prompts} if job_prompts else {}))
                         if errors:
@@ -2671,6 +2723,8 @@ def generate_batch(prepared: PreparedSource, reference_dir: str | Path, output_d
                             save_job(job.spu_id, 'moderation_recovery', recovery)
                             raise RuntimeError('；'.join((f'{kind}: {error}' for kind, error in errors.items())))
                         _commit_staged_images(results, images, names, job.spu_id)
+                        for kind in results:
+                            visual.note_generation_input(output, job.spu_id, kind, images / names['white'], images / names[kind])
                         selected = candidate
                         break
                     if not selected:
@@ -2682,11 +2736,14 @@ def generate_batch(prepared: PreparedSource, reference_dir: str | Path, output_d
                     save_job(job.spu_id, 'moderation_recovery', recovery)
         if job.needs_transparent and (not uploaded.get('transparent')) and (not valid_material_image(images / names['transparent'], 'transparent')):
             if not valid_material_image(images / names['white'], 'white'):
-                if uploaded.get('white'):
+                if visual.approved_dependency(job, 'white', visual.target_ids(job, 'transparent'), item):
                     restore_uploaded_white(uploaded['white'], images / names['white'], timeout)
+                    visual.record_platform_white(images / names['white'], uploaded['white'])
                 else:
                     raise RuntimeError('缺少有效白底图，无法生成透明图。')
             make_transparent(images / names['white'], images / names['transparent'])
+            visual.note_white_derivation(images / names['white'], images / names['transparent'])
+            visual.note_generation_input(output, job.spu_id, 'transparent', images / names['white'], images / names['transparent'])
 
     def process(job: SpuJob) -> None:
         with state_lock:
@@ -2712,7 +2769,11 @@ def generate_batch(prepared: PreparedSource, reference_dir: str | Path, output_d
                 except Exception as error:
                     failures.append((job, str(error)))
                     save_job(job.spu_id, 'failure', str(error))
+        if has_images and local_review['status'] == 'ready':
+            visual.prepare_reviews(prepared, output, reference_dir, sys.modules[__name__], visual_pool, state['jobs'])
     finally:
+        if visual_pool:
+            visual_pool.close()
         if client and model_client_factory is None:
             client.close()
     unresolved_text = {'sellingPoints': {}, 'shortTitles': {}}
@@ -3143,9 +3204,19 @@ def run_plan_auto_maintain(args) -> dict[str, Any]:
         raise ValueError('该输出目录已有执行状态；刷新全店请使用新输出目录')
     target_spu_id = cell_text(getattr(args, 'target_spu_id', None))
     include_full_score = bool(getattr(args, 'include_full_score', False))
+    from pop_score_report import selection, compare_selection, NATIVE_ACTIONS, summary
+    diagnosis = selection(args)
+    scope = [target_spu_id] if target_spu_id else None
+    if diagnosis:
+        scope = sorted({r['productId'] for r in diagnosis['rows'] if NATIVE_ACTIONS & r['issues'].keys()})
     client = JdoClient(getattr(args, 'profile', None), output / '.state' / 'jdo-runtime')
     plan_path = output.resolve() / AUTO_MAINTAIN_PLAN_NAME
-    if plan_path.is_file() and (not refresh) and include_full_score and not (_load_state(plan_path).get('prepared') or {}).get('coverage'):
+    if refresh and plan_path.is_file():
+        previous = (json.loads(plan_path.read_bytes()).get('prepared') or {}).get('coverage') or {}
+        if previous.get('reportSelection') or diagnosis:
+            if not diagnosis or previous.get('reportSelection', {}).get('selectionHash') != diagnosis['selectionHash']:
+                raise ValueError('更换或扩大诊断范围请使用独立任务目录')
+    if plan_path.is_file() and (not refresh) and include_full_score and not (json.loads(plan_path.read_bytes()).get('prepared') or {}).get('coverage'):
         raise ValueError('该输出目录已有不含满分级直查的计划；--include-full-score 需要 --refresh 或新输出目录')
     if plan_path.is_file() and (not refresh):
         seller = client.seller_info()
@@ -3153,13 +3224,17 @@ def run_plan_auto_maintain(args) -> dict[str, Any]:
         if expected_shop_name and cell_text(seller.get('shopName')) != expected_shop_name:
             raise ValueError('current jdo-cli shop does not match --expected-shop-name')
         prepared, _, _, source_path = load_pop_auto_maintain_plan(output, seller, target_spu_id)
+        compare_selection(diagnosis, prepared.coverage)
         superseded = legacy_plan_recheck(prepared, output, client, seller)
         if superseded:
             return superseded
         return {'status': 'planned-existing', 'shopName': _shop_identity(seller)['shopName'], 'source': str(source_path), 'plan': str(plan_path), 'planReused': True, 'skuCount': len(prepared.rows), 'spuCount': len(prepared.jobs), 'coverage':material_plan_counts(prepared), 'hostHandoff':_save_host_handoff(prepared,output,seller,getattr(args,'profile',None))}
-    prepared, reference_urls, existing_materials = discover_jdo_pop_source(client, expected_shop_name=getattr(args, 'expected_shop_name', None), include_spu_ids=_auto_resume_targets(output, target_spu_id), include_full_score=include_full_score, off_shelf_spu_ids=getattr(args, 'include_off_shelf_spu', ()), scope_spu_ids=[target_spu_id] if target_spu_id else None,
-            with_health=getattr(args, 'with_health', False), materials_only=getattr(args, 'materials_only', False),
-            output_dir=output, resume_material_read=getattr(args, 'resume_material_read', False), exclude_spu_ids=getattr(args, 'exclude_spu_id', ()) or ())
+    if diagnosis and not scope:
+        return {'status': 'report-actions-only', 'reportSelection': summary(diagnosis), 'writesPerformed': False}
+    prepared, reference_urls, existing_materials = discover_jdo_pop_source(client, expected_shop_name=getattr(args, 'expected_shop_name', None), include_spu_ids=_auto_resume_targets(output, target_spu_id), include_full_score=include_full_score, off_shelf_spu_ids=getattr(args, 'include_off_shelf_spu', ()), scope_spu_ids=scope,
+        **({'diagnosis': diagnosis} if diagnosis else {}),
+        with_health=getattr(args, 'with_health', False), materials_only=getattr(args, 'materials_only', False),
+        output_dir=output, resume_material_read=getattr(args, 'resume_material_read', False), exclude_spu_ids=getattr(args,'exclude_spu_id',()) or ())
     prepared, reference_urls, existing_materials = _scope_pop_discovery(prepared, reference_urls, existing_materials, target_spu_id, exclude_spu_ids=getattr(args, 'exclude_spu_id', ()) or ())
     if prepared.coverage and prepared.coverage.get('materialReadGaps'):
         return {'status':'material-read-incomplete','coverage':prepared.coverage,'skuCount':len(prepared.rows),
@@ -3557,8 +3632,10 @@ def run_auto_maintain(args) -> dict[str, Any]:
             if coverage['allApproved'] and delivery['status'] in {'verified', 'no-titles'}: status = 'completed-materials'
             elif coverage['pendingSlots'] and not coverage['missingSlots'] and not coverage['rejectedSlots']: status = 'waiting-review'
             elif coverage['missingSlots'] or coverage['rejectedSlots']: status = 'maintenance-incomplete'
-        except Exception: pass
-    if external_images['blocked'] or repair_result['status'] == 'repair-incomplete':
+        except Exception:
+            status = 'verification-incomplete'
+    if (external_images['blocked'] or repair_result['status'] == 'repair-incomplete'
+            or (prepared.coverage or {}).get('reportTargetGaps') or (prepared.coverage or {}).get('reportFollowUp')):
         status = 'maintenance-incomplete'
     return {'status': status, 'coverage': coverage, 'externalImages': external_images, 'rejectedRepairs': repair_result, 'batchImageHandoff': batch_image_handoff, 'source': str(source_path), 'skuCount': len(prepared.rows), 'spuCount': len(prepared.jobs), 'batches': batch_payloads, 'browserRequired': browser_required, 'bindingConfirmation': binding_confirmation, 'planReused': plan_reused, 'verificationMode': verification_mode, 'manualVerificationRequired': verification_mode == 'submit-only' or bool(batch_image_handoff), 'manualVerificationMessage': MANUAL_VERIFICATION_MESSAGE if verification_mode == 'submit-only' else ('Jingmai batch white/transparent images require submission and per-SKU audit readback' if batch_image_handoff else None), 'shortTitleFiles': delivery['shortTitleFiles'], 'shortTitleDelivery': delivery, 'productAttributes': attributes}
 
@@ -3677,6 +3754,7 @@ def run_bind_external_cutouts(args) -> dict[str, Any]:
                     if kind not in entry['kinds']:
                         continue
                     key = str(material_type)
+                    sku_ids = list(entry.get('skuIdsByKind', {}).get(kind, entry['skuIds']))
                     statuses = slot_platform_statuses(job.spu_id, sku_ids, material_type)
                     if statuses and all((status in (3, 4) for status in statuses)):
                         skipped.append({'spuId': job.spu_id, 'materialType': material_type, 'reason': 'platform slot already pending or approved for every SKU'})
@@ -3692,10 +3770,29 @@ def run_bind_external_cutouts(args) -> dict[str, Any]:
                     appeal_managed = previous.get('status') == 'excluded-appeal'
                     if kind == 'transparent' and not valid_material_image(transparent_path, 'transparent') and valid_material_image(white_path, 'white'):
                         make_transparent(white_path, transparent_path)
+                        import pop_visual_quality as visual
+                        visual.note_white_derivation(white_path, transparent_path)
                     if not valid_material_image(path, kind):
                         skipped.append({'spuId': job.spu_id, 'materialType': material_type, 'reason': f'{path.name} 缺失或无效，请先检查原生图回执和已批准的图位'})
                         continue
+                    import pop_visual_quality as visual
+                    try:
+                        source = resolve_reference(batch_dir / '参考图', job)
+                    except FileNotFoundError:
+                        source = None
+                    if source and visual.group_reviewed(prepared, batch_dir, job, target_skus, kind, source) and not visual.accepted(batch_dir, job.spu_id, target_skus, kind, path):
+                        visual.review(batch_dir, job.spu_id, target_skus, kind, source, path, None,
+                                      shop=visual.shop_for(prepared, batch_dir, sys.modules[__name__]))
+                    if (not visual.accepted(batch_dir, job.spu_id, target_skus, kind, path) or
+                            not visual.allow_new_image(batch_dir, prepared, job, kind, target_skus, path, state_item, sys.modules[__name__])):
+                        skipped.append({'spuId': job.spu_id, 'materialType': material_type, 'reason': 'visual-review-required'})
+                        continue
                     url = uploaded_urls.get(kind)
+                    if url:
+                        old_upload = ledger['files'].get(path.name, {})
+                        if old_upload.get('status') != 'accepted' or old_upload.get('url') != url or old_upload.get('sha256') != _file_sha256(path):
+                            skipped.append({'spuId':job.spu_id, 'materialType':material_type, 'reason':'old-upload-not-linked-to-reviewed-bytes'})
+                            continue
                     if not url:
                         digest = hashlib.sha256(path.read_bytes()).hexdigest()
                         ledger_entry = ledger['files'].get(path.name)
@@ -3707,6 +3804,9 @@ def run_bind_external_cutouts(args) -> dict[str, Any]:
                             failures.append(f'{path.name}: previously rejected by the shop; not retried')
                             continue
                         if ledger_entry and ledger_entry.get('url'):
+                            if ledger_entry.get('status') != 'accepted' or ledger_entry.get('sha256') != digest:
+                                skipped.append({'spuId':job.spu_id,'materialType':material_type,'reason':'old-upload-not-linked-to-reviewed-bytes'})
+                                continue
                             url = ledger_entry['url']
                         else:
                             ledger_entry = {'sha256': digest, 'kind': kind, 'categoryId': int(category_id), 'status': 'intent', 'submittedAt': int(time.time())}
@@ -3744,7 +3844,10 @@ def run_bind_external_cutouts(args) -> dict[str, Any]:
                             skipped.append({'spuId': job.spu_id, 'materialType': material_type, 'reason': 'identical binding already submitted with accepted receipt'})
                             continue
                         raise JdoWriteUncertainError(f'SPU {job.spu_id} type {material_type}: existing receipt fingerprint mismatch; reconcile before replay')
-                    request = {'spuId': job.spu_id, 'materialType': material_type, 'skuIds': target_skus, 'fullSiblingSkuIds': sku_ids, 'body': body, 'fingerprint': fingerprint}
+                    if not visual.proven_url(batch_dir, prepared, job, kind, target_skus, state_item, sys.modules[__name__]):
+                        skipped.append({'spuId':job.spu_id,'materialType':material_type,'reason':'image-evidence-changed-before-write'})
+                        continue
+                    request = {'spuId': job.spu_id, 'materialType': material_type, 'skuIds': target_skus, 'fullSiblingSkuIds': list(job.sku_ids), 'body': body, 'fingerprint': fingerprint}
                     record = {'request': request, 'fingerprint': fingerprint, 'status': 'intent', 'chunks': [], 'updatedAt': int(time.time())}
                     if platform_rejected or appeal_managed:
                         record['reconciliation'] = {'previousStatus': 'platform-rejected' if platform_rejected else previous.get('status'), 'route': 'joyagent-cutout-fallback', 'updatedAt': int(time.time())}
@@ -4162,6 +4265,12 @@ def build_parser() -> argparse.ArgumentParser:
     reviewed_materials.register(sub)
     for command in (generate, generate_auto, auto):
         command.add_argument('--fee-approval-file', type=Path, help='本次新增信息分素材的商家费用批准回执')
+    import pop_visual_quality
+    pop_visual_quality.register(sub)
+    from pop_score_report import register as register_report, register_options
+    register_report(sub)
+    for command in (plan_auto, auto):
+        register_options(command)
     from pop_title_session import add_resume_command
     add_resume_command(sub)
     sub.add_parser('provider-info')
@@ -4193,6 +4302,39 @@ def audit_cli_summary(payload,estimate,report,delivery):
     return summary
 
 
+def visual_review_handoff(output):
+    from pop_safety import atomic_json, fingerprint
+    from heideng_merchant.safety import read_json
+    root = Path(output).resolve()
+    rows = []
+    for pattern in ('.state/visual-quality', '批次*/.state/visual-quality',
+                    'shared/*/.state/visual-quality', 'rejected-repairs/shared/*/.state/visual-quality'):
+        for quality_dir in sorted(root.glob(pattern)):
+            task_dir = quality_dir.parent.parent
+            for pointer in sorted((quality_dir / 'slots').glob('*.json')):
+                key = read_json(pointer, {}).get('requestFingerprint', '')
+                if not re.fullmatch(r'[0-9a-f]{64}', key):
+                    continue
+                request_file = quality_dir / 'requests' / (key + '.json')
+                request = read_json(request_file, {})
+                if fingerprint(request) != key or request.get('taskDirectory') != str(task_dir):
+                    continue
+                verdict = read_json(quality_dir / 'decisions' / (key + '.json'), {})
+                if verdict.get('requestFingerprint') == key and verdict.get('status') in ('accepted','rejected'):
+                    continue
+                row = {k:request[k] for k in ('spuId','skuIds','slot','shop','referenceFile','referenceSha256',
+                       'candidateFile','candidateSha256','generationInputFile','generationInputSha256') if k in request}
+                rows.append({**row, 'requestFile':str(request_file), 'requestFingerprint':key,
+                             'inspectArguments':['run','materials','--','visual-quality','--request-file',str(request_file)]})
+    if not rows:
+        return {}
+    path = root / '.state/merchant-visual-review-queue.json'
+    atomic_json(path, {'status':'visual-review-required','requests':rows,'platformWrites':0})
+    return {'visualReview':{'status':'visual-review-required','requestCount':len(rows),'queueFile':str(path),
+                            'examples':[{**r, 'skuIds':r['skuIds'][:5], 'skuCount':len(r['skuIds'])} for r in rows[:3]],
+                            'nextAction':'宿主打开该请求的两张原件逐项核对，追加 --review-file <质检结论文件> 后在原任务续办。'}}
+
+
 def merchant_result_summary(payload, output_dir, command):
     from pop_safety import atomic_json
     from heideng_merchant.safety import read_json, redact
@@ -4201,11 +4343,15 @@ def merchant_result_summary(payload, output_dir, command):
     plan = read_json(path.parent.parent / AUTO_MAINTAIN_PLAN_NAME, {})
     if handoff and handoff.get('planHash') == plan.get('planHash') and handoff.get('shopIdentity') == plan.get('shopIdentity'):
         payload = {**payload, 'taskEvidence':{'shopIdentity':handoff['shopIdentity'], 'planHash':handoff['planHash']}}
+    if command in ('auto-maintain','repair-rejected'):
+        payload = {**payload, **visual_review_handoff(output_dir)}
     atomic_json(path, redact(payload))
     keys = ('status','skuCount','spuCount','noPaidGeneration','remainingImageSlotCount','manualAppealRequired','browserRequired','planReused','verificationMode','manualVerificationRequired','manualVerificationMessage')
     summary = {key: payload[key] for key in keys if key in payload}
     from heideng_merchant.merchant_experience import task_summary
     summary.update(task_summary(payload))
+    if payload.get('visualReview'):
+        summary['visualReview'] = payload['visualReview']
     summary['resultFile'] = str(path)
     if payload.get('status') == 'plan-superseded':
         summary.update(nextAction=payload['nextAction'], evidenceFile=payload['resultFile'])
@@ -4246,6 +4392,20 @@ def _main(argv: list[str] | None=None) -> int:
         result = reviewed_materials.prepare(args, sys.modules[__name__])
         print(json.dumps(result, ensure_ascii=False))
         return 0
+    if args.command == 'visual-quality':
+        from pop_visual_quality import run
+        print(json.dumps(run(args), ensure_ascii=False))
+        return 0
+    if args.command in ('plan-score-report', 'maintain-report-points', 'check-score-images', 'compare-score-reports'):
+        from pop_score_report import run
+        result = run(args, sys.modules[__name__])
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result['status'] in ('planned', 'verified') else 2
+    if args.command == 'auto-maintain' and (args.diagnosis_report or args.priority or args.report_action):
+        initial = run_plan_auto_maintain(args)
+        if initial['status'] not in ('planned', 'planned-existing'):
+            print(json.dumps(initial, ensure_ascii=False))
+            return 2
     if args.command == 'resume-short-title-import':
         from heideng_merchant.mature_runtime import registered_browser_profile
         from pop_title_session import resume
@@ -4335,6 +4495,7 @@ def _main(argv: list[str] | None=None) -> int:
         except JdoWriteUncertainError:
             print(json.dumps(_unknown_write_payload(args), ensure_ascii=False))
             return 3
+        payload.update(visual_review_handoff(args.output_dir))
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0 if payload['status'] == 'generated-local' else 2
     if args.command in {'plan-missing-attrs', 'complete-product-attrs'}:
@@ -4380,6 +4541,7 @@ def _main(argv: list[str] | None=None) -> int:
         except JdoWriteUncertainError:
             print(json.dumps(_unknown_write_payload(args), ensure_ascii=False))
             return 3
+        payload.update(visual_review_handoff(args.output_dir))
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0 if payload['status'] in {'submitted-for-manual-verification', 'no-op', 'no-cutout-slots'} else 2
     prepared = _prepared_from_args(args)
@@ -4401,7 +4563,7 @@ def _main(argv: list[str] | None=None) -> int:
         print(json.dumps(fee,ensure_ascii=False))
         return 2
     result = generate_batch(prepared, args.reference_dir, args.output_dir, fee_context=fee, spu_concurrency=args.spu_concurrency, image_concurrency=args.image_concurrency, timeout=args.timeout, existing_url_exports=args.existing_url_export, agent_text=load_agent_text(args.agent_text_file) if getattr(args, 'agent_text_file', None) else None, scene_image_model=getattr(args, 'scene_model', None), image_model=getattr(args, 'image_model', None), text_model=getattr(args, 'text_model', None), image_prompts=load_image_prompts(args.image_prompts_file,[job.spu_id for job in prepared.jobs]) if getattr(args,'image_prompts_file',None) else None)
-    payload = asdict(result)
+    payload = {**asdict(result), **visual_review_handoff(args.output_dir)}
     for key in ('output_dir', 'manifest_path', 'short_title_path', 'failure_path'):
         payload[key] = str(payload[key]) if payload[key] else None
     print(json.dumps(payload, ensure_ascii=False, indent=2))

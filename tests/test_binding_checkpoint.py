@@ -40,7 +40,11 @@ def prepared_shop(products, skus):
             urls = {kind:'https://img14.360buyimg.com/imgzone/jfs/'+kind+'.png'
                     for kind in ('white','transparent','scene1','scene2','selling')}
             return {'uploaded_urls':urls, 'selling_points':['point 1','point 2','point 3']}
-        state = {'jobs': {j.spu_id: item() for j in jobs}}
+        if __package__:
+            from .visual_review_fixture import original_approved_sources
+        else:
+            from visual_review_fixture import original_approved_sources
+        state = {'jobs': {j.spu_id: original_approved_sources(item(), j.spu_id, j.sku_ids) for j in jobs}}
         agent._bind_state(state, prepared, state_path)
         client = Mock()
         remote = {}

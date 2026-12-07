@@ -14,14 +14,14 @@
       "adapted": true
     },
     "scripts/inspection.cjs": {
-      "upstreamCommit": "3e2851651093663db9979dbc1f71022e9512ad91",
+      "upstreamCommit": "c1bd800495f54557829f8be32b471a111d4277cd",
       "upstreamPath": "scripts/inspection/inspection.cjs",
-      "upstreamSha256": "9208522dbe69d46a3b9fd21756e2053ca9a2e381373b54fef13bd126fe2c70f4",
-      "sha256": "9208522dbe69d46a3b9fd21756e2053ca9a2e381373b54fef13bd126fe2c70f4",
+      "upstreamSha256": "3d00ea06213919d18b2df3c91fb4baa9adad07b7fc48bef7fc18f806ce8f0917",
+      "sha256": "3d00ea06213919d18b2df3c91fb4baa9adad07b7fc48bef7fc18f806ce8f0917",
       "adapted": false
     },
     "scripts/transport.cjs": {
-      "upstreamCommit": "3e2851651093663db9979dbc1f71022e9512ad91",
+      "upstreamCommit": "c1bd800495f54557829f8be32b471a111d4277cd",
       "upstreamPath": "scripts/inspection/transport.cjs",
       "upstreamSha256": "671501fb4db67799b0da32b11c25d6cf4eb2db125f78201c9f082e333c82947e",
       "sha256": "671501fb4db67799b0da32b11c25d6cf4eb2db125f78201c9f082e333c82947e",
@@ -106,7 +106,7 @@
       "adapted": true
     },
     "scripts/validate_report.py": {
-      "upstreamCommit": "3e2851651093663db9979dbc1f71022e9512ad91",
+      "upstreamCommit": "c1bd800495f54557829f8be32b471a111d4277cd",
       "upstreamPath": "scripts/validate_report.py",
       "upstreamSha256": "d8c27ae529bb7fea0e8ec8f922aaceb5a87dcd43d0eccc2d08d8457c56fc0117",
       "sha256": "d8c27ae529bb7fea0e8ec8f922aaceb5a87dcd43d0eccc2d08d8457c56fc0117",
@@ -174,6 +174,34 @@
       "sha256": "191150055caa9688d023462b35438474c1b11b987e522c0ef46b55a97c07dd69",
       "adapted": true,
       "reason": "selected mature business workflow/FAQ; employee/internal publication and host startup portions omitted"
+    },
+    "scripts/surewin_catalogue.py": {
+      "upstreamCommit": "c1bd800495f54557829f8be32b471a111d4277cd",
+      "upstreamPath": "scripts/surewin_catalogue.py",
+      "upstreamSha256": "f336d55ed95b58ced7a2452a7301971c9bb96e4593a21dfc11cd4d78e36987d9",
+      "sha256": "f336d55ed95b58ced7a2452a7301971c9bb96e4593a21dfc11cd4d78e36987d9",
+      "adapted": false
+    },
+    "scripts/surewin_workbench.py": {
+      "upstreamCommit": "c1bd800495f54557829f8be32b471a111d4277cd",
+      "upstreamPath": "scripts/surewin_workbench.py",
+      "upstreamSha256": "28b2015ed8a6c49988819a966e8ffca1201a66004f452c54e52a37894c3087e5",
+      "sha256": "28b2015ed8a6c49988819a966e8ffca1201a66004f452c54e52a37894c3087e5",
+      "adapted": false
+    },
+    "scripts/surewin_inventory.cjs": {
+      "upstreamCommit": "c1bd800495f54557829f8be32b471a111d4277cd",
+      "upstreamPath": "scripts/surewin_inventory.cjs",
+      "upstreamSha256": "f0e6620cb216046311eb42b575c28bcce90b6d1b32b53090a13363ba369e6d96",
+      "sha256": "f0e6620cb216046311eb42b575c28bcce90b6d1b32b53090a13363ba369e6d96",
+      "adapted": false
+    },
+    "scripts/surewin_export.py": {
+      "upstreamCommit": "c1bd800495f54557829f8be32b471a111d4277cd",
+      "upstreamPath": "scripts/surewin_export.py",
+      "upstreamSha256": "7dd7ee4706e1fc257de0a7f3102de3390260213f3c4ae0219caeab9ce6d9d06e",
+      "sha256": "7dd7ee4706e1fc257de0a7f3102de3390260213f3c4ae0219caeab9ce6d9d06e",
+      "adapted": false
     }
   },
   "entrypoints": [
@@ -184,7 +212,8 @@
     "scripts/sz-fetch.js",
     "scripts/surewin-probe.js",
     "scripts/probe-orders.js",
-    "scripts/probe-arrival-price.js"
+    "scripts/probe-arrival-price.js",
+    "scripts/surewin_catalogue.py"
   ],
   "adaptation": "actual internal-dispatched mature L1+L2 source; isolated state and owned browser CDP transport/plan-redaction boundary; original business/report logic; no GE/employee fallback, no new ad analyzer"
 }

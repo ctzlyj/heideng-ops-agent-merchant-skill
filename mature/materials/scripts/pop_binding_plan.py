@@ -115,10 +115,25 @@ def execute(client, plan, *, agent, on_submitted=None, on_readback_start=None):
     state = agent._load_state(state_path)
     agent._bind_state(state, plan.prepared, state_path)
     from pop_binding_checkpoint import submit
+    from pop_visual_quality import request_evidence
+    jobs = {job.spu_id: job for job in plan.prepared.jobs}
+    ready = []
+    held = []
+    for request in plan.requests:
+        spu = request['spuId']
+        if request_evidence(request, plan.prepared, plan.output_dir, state['jobs'][spu], jobs[spu], agent):
+            ready.append(request)
+        else:
+            held.append({'spuId':spu, 'materialType':request['materialType'], 'reason':'image-evidence-changed-before-write'})
+    if held:
+        from dataclasses import replace
+        held_types = {(item['spuId'], item['materialType']) for item in held}
+        authorized = tuple(r for r in plan.authorization_requests if (r['spuId'], r['materialType']) not in held_types)
+        plan = replace(plan, requests=tuple(ready), authorization_requests=authorized, preflight_failures=(*plan.preflight_failures,*held))
     requests_by_spu = {}
     for request in plan.authorization_requests:
         requests_by_spu.setdefault(request['spuId'], []).append(request)
-    submitted, browser_required, request_errors = submit(agent, client, plan.requests, state_path, state, on_submitted=on_submitted)
+    submitted, browser_required, request_errors = submit(agent, client, ready, state_path, state, on_submitted=on_submitted)
     if on_readback_start is not None:
         on_readback_start(submitted)
     materials_by_sku, read_gaps = {}, {}

@@ -58,14 +58,14 @@ macOS 连接失败时先沿原 Profile 只读核店。保留主动登录、复�
 | 商家问题 | 按需经验 |
 |---|---|
 | 连接店铺、已有授权、新授权 | [连接与身份](references/experience-connection.md) |
-| 短标题、信息分、素材与透明图 | [商品内容与信息分](references/experience-materials.md) |
+| 短标题、信息分诊断表、P0 素材、卖点文案与透明图 | [商品内容与信息分](references/experience-materials.md) |
 | 自家两店搬商品、核对差异、原链接修编码 | [自家店铺复制](references/owned-shop-copy.md) |
 | 上新资格、经营类目、品牌授权、实拍与矩阵（查询使用 `run photo-listing -- eligibility`） | [商品上新](references/experience-listing.md) |
 | 主图、详情图、SKU图、整店刷新 | [图文优化](references/experience-images.md) |
 | 本地制作可复用的分层 PSD 打标模板 | [图文优化](references/experience-images.md) |
 | 素材、逐SKU到手价和断点采集 | [采集](references/experience-collection.md) |
 | 同规格比价、确认后的改价 | [比价与定价](references/experience-comparison.md) |
-| 经营与广告诊断 | [商家诊断](references/experience-diagnosis.md) |
+| 经营与广告诊断、全店可参加稳赚的 SPU 和预填投产比导表 | [商家诊断](references/experience-diagnosis.md) |
 | 本地图片拼片、视频交接、上传、绑定 | [视频交接](references/experience-video.md) |
 
 这些问题是导航示例，不是命令词。目录外能力先看官方/宿主实际可用工具与授权，不能因为包装器没有 choices 就拒绝。

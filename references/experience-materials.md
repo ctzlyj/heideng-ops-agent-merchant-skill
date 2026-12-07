@@ -1,4 +1,6 @@
-# 商品内容、信息分与素材维护
+# 商家商品内容与信息分
+
+收到诊断表时用 `run materials -- plan-score-report --diagnosis-report <表> --output-dir <任务目录>` 区分 P0 与全表。原样续办沿冻结范围。卖点不足三条走文案回读，主图长图和搜推素材分别定位。生成图先核对原图结构、品牌与文字，按实际 SKU 和原件确认后挂位。[按诊断表维护](../mature/materials/references/score-report.md)
 
 ## 适用问题与事实
 
