@@ -2,6 +2,13 @@
 
 商家只描述目标，以下命令和 JSON 文件由宿主 Agent 生成并执行，不要求商家敲命令或手写字段。真实写入仍需明确同店、同商品、全部 SKU 和本次修改范围批准；开发验收不包含写入授权。
 
+## 提交硬门禁
+
+- 已有商品改类目或整版编辑（`POST /rest/sp-product/v0/product-applies`）前，读目标类目当前模板并检查每一行的 SKU 身份。目标模板缺 `SkuId` 或 `SkuUUid` 时，平台会重建原 SKU。先阻断提交，再向商家说明原 SKU 范围和目标类目中文全称，并明确告知“旧链接将失效，需重新生成新 SKU ID”。首次同意编辑不覆盖这次重建。收到针对本店、本商品和本次重建的二次明确确认后，才可用支持重建的入口继续。下方 `schema-edit-*` 流程只支持保留原 SKU。
+- 整版提交逐 SKU 检查全部销售属性。任何 `mappingId` 都必须非空。原记录的 `mappingId` 为空时，只能回退到该属性已核实的原 `attrValues`，并核对颜色图组引用。回退值缺失、为空或无法核实对应关系时直接报错，避免平台将多个颜色合并到空映射下并清空原主图组。
+
+支持重建的 `edit-product` 遇到缺失身份时会返回本店和原请求体绑定的确认指纹。在商家二次明确同意后，宿主沿用原请求体和 `--confirm EDIT_EXISTING_PRODUCT`，另传 `--confirm-sku-rebuild <指纹>`。请求体变更需重新检查影响并确认。提交后从原申请回查新 SKU，确认相应规格页面能打开后再交付新链接。
+
 ## 来源基线
 
 先 `product-schema --profile <merchant-profile> --product-id <actual-id>`。capture 现在保存经隐私检查的完整原详情、模板、真实 SKU 集合和来源 SHA，前后读取须一致；旧 capture 没有完整详情不能直接升级为已证来源。
@@ -29,7 +36,7 @@ changes 数组只支持：
 
 分别对 validation 任务和 `schema-edit-plan --validation-task-id <id>` 返回的正式任务绑定 task-approve 后 task-execute。可以沿用用户对同一完整范围“校验并通过后提交”的一次许可，不重复追问；来源/内容/执行契约变化须重新批准。
 
-body 是 scene/schema/productApplyDTO 扁平结构，编辑时 productApplyDTO 带**原 productId**，不会新建另一商品或删除 SKU。共用原校验成功回执 SHA、同店同 body、600 秒、最终截止时间、已审核官方 stdin 及 HTTP 不重放边界。普通 task-plan 不能绕过。
+保留原 SKU 的编辑使用 scene/schema/productApplyDTO 扁平结构，productApplyDTO 带**原 productId**。共用原校验成功回执 SHA、同店同 body、600 秒、最终截止时间、已审核官方 stdin 及 HTTP 不重放边界。普通 task-plan 不能绕过。
 
 同一基线是持久编辑意图，校验 nonce 改变不允许第二次正式 POST。旧未启动编辑会被新已验证范围 superseded；已受理的旧编辑在原申请单字段证明前阻断其它写入。unknown 保留原请求未知，不以线上目标匹配或换工具重提。
 

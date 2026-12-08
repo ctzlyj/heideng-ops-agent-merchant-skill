@@ -1221,7 +1221,7 @@ def ensure_desktop_shortcut(profile, identity):
     """Create or refresh the shortcut for a live-verified merchant identity."""
     from heideng_merchant.host_connection_controller import WORKSPACE_URL
     from heideng_merchant.mature_runtime import merchant_profile_directory, unique_browser_directory
-    from heideng_merchant.shop_workspace import recorded_workspace
+    from heideng_merchant.shop_workspace import prepare_shortcut_browser, recorded_workspace
     from heideng_merchant.safety import SafetyError
     from heideng_merchant.state import FileLock, merchant_home
     entries = load_registry()['profiles']
@@ -1229,7 +1229,8 @@ def ensure_desktop_shortcut(profile, identity):
     vender_id = str(identity.get('venderId') or '')
     shop_id = str(identity.get('shopId') or '')
     shop_name = identity.get('shopName')
-    if (not vender_id.isascii() or not vender_id.isdigit() or not isinstance(shop_name, str) or not shop_name
+    if (not vender_id.isascii() or not vender_id.isdigit() or not shop_id.isascii() or not shop_id.isdigit()
+            or not isinstance(shop_name, str) or not shop_name
             or str(entry.get('venderId') or '') != vender_id or entry.get('shopName') != shop_name
             or str(entry.get('shopId') or '') != shop_id):
         return {'status': 'unavailable', 'reason': 'shop-identity-unverified'}
@@ -1238,18 +1239,16 @@ def ensure_desktop_shortcut(profile, identity):
         if desktop is None:
             reason = 'desktop-directory-unavailable' if os.name == 'nt' else 'desktop-platform-unsupported'
             return {'status': 'unavailable', 'reason': reason}
-        directory = merchant_profile_directory(entry.get('browserProfileDir'))
-        if not directory:
-            return {'status': 'unavailable', 'reason': 'shop-browser-profile-unavailable'}
-        if not unique_browser_directory(entries,directory,identity):
-            return {'status':'unavailable','reason':'shop-browser-profile-conflict'}
-        if not recorded_workspace(entry,profile,identity,directory):
-            return {'status':'unavailable','reason':'shop-browser-verification-required'}
-        executable = _desktop_browser(entry.get('browserChannel'))
-        if not executable:
-            return {'status': 'unavailable', 'reason': 'shop-browser-unavailable'}
         if not desktop.is_absolute() or not desktop.is_dir() or desktop.resolve().is_relative_to(merchant_home()):
             return {'status': 'unavailable', 'reason': 'desktop-directory-unavailable'}
+        directory = merchant_profile_directory(entry.get('browserProfileDir'))
+        channel = entry.get('browserChannel')
+        if not (unique_browser_directory(entries,directory,identity)
+                and recorded_workspace(entry,profile,identity,directory,allow_candidate=True)):
+            directory, channel = prepare_shortcut_browser(load_registry, profile, identity)
+        executable = _desktop_browser(channel)
+        if not executable:
+            return {'status': 'unavailable', 'reason': 'shop-browser-unavailable'}
         label = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '-', shop_name)[:70].strip(' .') or '店铺'
         key = hashlib.sha256(f'{merchant_home()}\n{vender_id}\n{shop_id}'.encode()).hexdigest()[:16]
         marker = f'Heideng shop {key}'
@@ -1314,10 +1313,9 @@ def create_verified_desktop_shortcut(profile, shop_name):
     identity = target['identity']
     shortcut = ensure_desktop_shortcut(profile, identity)
     if shortcut.get('path'):
-        return {'ok': True, **shortcut}
+        return {'ok': True, 'officialReady':True, 'webLoginStatus':'not-checked', **shortcut}
     return {'ok': False, **shortcut, 'officialReady':True,'webLoginStatus':'not-checked',
-            'nextArgv':['ensure-browser','--shop',identity['shopName'],'--profile',profile],
-            'error': '桌面文件尚未就绪，请按当前店铺进入网页核验。'}
+            'error': '桌面文件尚未就绪，请按回执核对本机桌面和店铺专用浏览器。'}
 
 
 def shortcut_dirs():

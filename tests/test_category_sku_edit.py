@@ -23,6 +23,7 @@ class Platform:
         self.schema = [{'componentCode':'WareTitle','value':'fixture'},
                        {'componentCode':'SKUS','value':[
                            {'componentCode':'SKU','value':[{'componentCode':'SkuId','value':int(s)},
+                            {'componentCode':'SkuUUid','value':s},
                             {'componentCode':'SkuVendorSku','value':'item-'+s},
                             {'componentCode':'SkuJdprice','value':'15'},
                             {'componentCode':'SkuStockNum','value':2},
@@ -114,6 +115,13 @@ class ProductImageExclusionTests(unittest.TestCase):
         self.assertEqual((self.api.edits,self.api.uploads),(1,1))
         self.assertEqual(self.spec(reconcile=True)['status'],'verified')
         self.assertTrue(self.main_image(publish=True)['ok'])
+
+    def test_missing_live_template_uuid_blocks_before_upload_or_submit(self):
+        sku = self.api.schema[1]['value'][0]['value']
+        sku[:] = [field for field in sku if field['componentCode'] != 'SkuUUid']
+        with self.assertRaisesRegex(ValueError, '旧链接将失效，需重新生成新 SKU ID'):
+            self.spec()
+        self.assertEqual((self.api.edits, self.api.uploads), (0, 0))
 
     def test_pending_gallery_blocks_full_schema_with_no_second_upload(self):
         def lost_response(**kwargs):

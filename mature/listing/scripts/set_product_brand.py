@@ -144,12 +144,15 @@ def vender_category_values(sku: dict) -> list[dict]:
     values = []
     for attr in sku.get("saleAttrs") or []:
         index = str(attr.get("indexId") or attr.get("dim") or "")
+        mapping_id = attr.get("attrValues")
+        if isinstance(mapping_id, bool) or not isinstance(mapping_id, (str, int)) or not str(mapping_id).strip():
+            raise ValueError(f"销售属性 {attr.get('attrId')} 缺少有效的 attrValues，无法保留 mappingId 和图片分组")
         values.append({
             "componentCode": f"sale-prop-{attr.get('attrId')}",
             "properties": [
                 prop("attrValueAlias", f"[{attr.get('attrValueAlias')}]"),
                 prop("attrName", str(attr.get("attrName") or "")),
-                prop("mappingId", str(attr.get("attrValues") or "")),  # invariant 2
+                prop("mappingId", str(mapping_id)),  # invariant 2
                 prop("index", index),
                 prop("attrValuesSeqNo", int(attr.get("attrValuesSeqNo") or 1)),
             ],

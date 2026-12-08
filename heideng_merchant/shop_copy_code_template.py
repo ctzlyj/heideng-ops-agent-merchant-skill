@@ -156,6 +156,8 @@ def align_schema(schema,detail,pid,catalog,*,historical):
                 group['value'].append(fields['SkuId'])
             if 'SkuUUid' in fields:
                 fields['SkuUUid']['value']=sid
+            else:
+                group['value'].append({'componentCode':'SkuUUid','value':sid})
         else:
             sid=str(fields.get('SkuId',{}).get('value') or '')
         if sid not in rows or sid in seen:

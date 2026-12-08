@@ -34,6 +34,11 @@ class EditTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    c,ops,s,cap,b,a=self.make(d);base=self.baseline(s,cap,b,a)
    self.assertTrue(base['skuIdentityMappingVerified']);self.assertEqual(base['skuCount'],3);self.assertEqual(cap['scope']['productDetail'],c.product);self.assertEqual(base['schema'][-1]['value'],c.product['future']);self.assertNotIn('label',base['schema'][0])
+ def test_full_edit_explains_link_loss_when_sku_uuid_is_missing(self):
+  with tempfile.TemporaryDirectory() as d:
+   c,ops,s,cap,b,a=self.make(d);schema=copy.deepcopy(cap['scope']['schema']);schema[2]['value'][0]['value'].pop(1)
+   with self.assertRaisesRegex(SafetyError,'旧链接将失效，需重新生成新 SKU ID'):
+    s.baseline(cap['captureId'],schema,b,a)
  def test_baseline_missing_last_value_unknown_control_or_forged_uuid_refused(self):
   for mode in ('binding','control','sku','uuid','stock','outerId','sales'):
    with self.subTest(mode=mode),tempfile.TemporaryDirectory() as d:

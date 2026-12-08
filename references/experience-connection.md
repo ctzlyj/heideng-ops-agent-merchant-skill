@@ -30,7 +30,7 @@
 - 确实需新授权，沿用用户针对本店的明确许可，原 ensure-shop 去掉 --no-auth；商家本人在同一隔离浏览器页自行选择密码、短信或扫码，宿主衔接官方 OAuth。不要另建授权系统，不复制Cookie/Token。
 - `awaiting_auth` 只有在原会话确实仍运行时才表示等待，不是授权失败；默认builtin由包内流程驱动，不交给宿主手拼OAuth。按原 jobId、当前 browser-action 操作并回报真实上下文/身份，返回 callback_unknown 时先核对同一Profile，不能再扫一轮制造重复任务。
 - 网页后续任务需要真实商家持久 profileDir。用原连接器保存的 browserProfileDir，在同店匹配后交给 POP 原导入；不猜用户工作浏览器目录。
-- 连接达到 `ready` 后，黑灯用本店的浏览器和持久资料创建桌面快捷方式。商家交办连接已经包含这一步。把 `desktopShortcut.path` 返回的实际位置交给商家，状态为 `unavailable` 时说明具体原因。商家反馈找不到时，沿同店 `shortcut` 回执核对系统桌面和文件是否仍在。只读的 `--no-auth` 探测保持只读。
+- 官方 API 实时核店达到 `ready` 后，可用该 Profile 的商家专用浏览器资料创建桌面快捷方式。尚未查验网页登录时，仍可交付实际 `desktopShortcut.path`，网页任务开始前继续沿原 Profile 核对网页身份。状态为 `unavailable` 时说明实际原因。只读的 `--no-auth` 探测保持只读。
 
 路径可由宿主已有浏览器工具完成。包装器没有某个宿主操作入口并不禁止宿主处理原 HostBrowser 动作；配置/报告必须是实际拥有的上下文，不能凭标签存在填 owned/isolation/身份。
 

@@ -28,7 +28,7 @@
     },
     "app/shoplib.py": {
       "upstreamSha256": "3302e5f77efe076313b2d18f5bc8c41eedda3164e9835c6d1a466b704c48e1b2",
-      "sha256": "92531262b4691fd5aa06e1d28733bbe11e48254db7b6daa8891f6eedd3867213",
+      "sha256": "962905dd7ee92bd7f195d3769a30accc39c3c61c4353cb8ef6b349e91032603a",
       "adapted": true
     },
     "app/static/index.html": {

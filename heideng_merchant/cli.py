@@ -53,7 +53,8 @@ def build_parser():
     fee.add_argument('--max-amount')
     fee.add_argument('--unit-price-upper-bound')
     fee.add_argument('--price-evidence')
-    fee.add_argument('--ui',choices=('page','native'),default='page',help='本机确认页异步返回单号；native 同步等待原生弹窗')
+    fee.add_argument('--ui',choices=('page','native'),default='page',
+                     help='本机确认页异步返回单号；native 可接替同报价未完成的网页等待，改用原生弹窗')
     fee.add_argument('--new-request',action='store_true',help='商家要求补足额度或重新确认已过期、取消、未能打开的报价')
     fee.add_argument('--wait-seconds',type=int,default=300,help='本次确认单有效秒数（1–900）')
     poll = sub.add_parser('image-fee-status',help='查询原费用确认单的本人决定')
@@ -141,7 +142,8 @@ def main(argv=None):
                 approval = confirm_fee(json.loads(quote_bytes.decode('utf-8-sig')), state, args.output,
                     max_requests=args.max_requests, billing=args.billing, price=price if args.billing=='amount' else None,
                     selected_units=args.units, quote_path=args.quote, quote_digest=sha256(quote_bytes).hexdigest(),
-                    mode=args.ui,new_request=args.new_request,wait_seconds=args.wait_seconds)
+                    mode=args.ui,new_request=args.new_request,wait_seconds=args.wait_seconds,
+                    replace_pending_page=args.ui=='native')
             except (ValueError, OSError, TypeError) as error:
                 raise SafetyError(str(error)) from None
             result = ({'status':'approved','approvalRef':approval['approvalRef'],'output':str(args.output),

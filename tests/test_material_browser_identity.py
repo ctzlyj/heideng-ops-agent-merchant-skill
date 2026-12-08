@@ -73,6 +73,55 @@ class MaterialPageIdentityTests(unittest.TestCase):
         self.emit('framenavigated',self.page.main_frame)
         self.assertFalse(self.b._has_shop_identity(self.page,evidence))
 
+    def test_vendor_identity_api_and_legacy_query_parameters(self):
+        for parameter in ('method', 'functionId', 'api'):
+            for method in ('gmall.vender.data.get', 'dsm.gmall.vender.data.get'):
+                with self.subTest(parameter=parameter, method=method):
+                    url = f'https://api.m.jd.com/api?{parameter}={method}'
+                    self.assertEqual(self.b._identity_method(url), 'vendor-identity')
+
+    def test_vendor_basic_info_identifies_current_shop_and_rejects_conflicts(self):
+        url = 'https://api.m.jd.com/api?api=dsm.gmall.vender.data.get'
+        evidence = self.b._observe_identity(self.page, self.shop['shopName'], self.shop['shopId'])
+        data = {'venderData': {'venderBasicInfo': self.shop}}
+        self.deliver({'data': data}, url=url)
+        self.assertTrue(self.b._has_shop_identity(self.page, evidence))
+        data['currentShop'] = {**self.shop, 'shopId': '202'}
+        self.deliver({'data': data}, url=url)
+        self.assertFalse(self.b._has_shop_identity(self.page, evidence))
+
+    def test_repair_batch_fills_the_visible_search_input(self):
+        def go(url, **kwargs):
+            self.page.url = url
+            self.emit('framenavigated', self.page.main_frame)
+            self.deliver(
+                {'data': {'venderData': {'venderBasicInfo': self.shop}}},
+                url='https://api.m.jd.com/api?api=dsm.gmall.vender.data.get',
+            )
+
+        hidden_input, visible_input = Mock(), Mock()
+        hidden_input.fill.side_effect = AssertionError('repair must skip the hidden search input')
+        self.page.goto.side_effect = go
+        self.page.locator.side_effect = lambda selector: Mock(
+            first=visible_input if selector.endswith(':visible') else hidden_input
+        )
+        sku = '1234567890'
+        self.page.evaluate.side_effect = [['11'], 'ok', None, 0, [sku], [sku], None]
+        context = Mock(pages=[self.page])
+        with (
+            patch.object(self.b, '_playwright', return_value=lambda: nullcontext(Mock())),
+            patch.object(self.b, '_open', return_value=context),
+        ):
+            result = self.b.submit_jingmai_repair_batch(
+                str(self.home / 'profile'), {'11': [sku]}, 'white-main', expected_shop_name=self.shop['shopName'],
+                expected_shop_id=self.shop['shopId'], receipt_path=self.home / 'receipt.json',
+                wait_ms=0, preview_timeout=0, dry_run=True,
+            )
+        self.page.locator.assert_called_once_with('input[placeholder*="多个可"]:visible')
+        visible_input.fill.assert_called_once_with('11')
+        hidden_input.fill.assert_not_called()
+        self.assertEqual(result['expectedSkuIds'], [sku])
+
     def test_wrong_shop_blocks_real_title_drawer_and_both_cutout_starts(self):
         def go(url,**kwargs):
             self.page.url = url

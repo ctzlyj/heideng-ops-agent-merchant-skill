@@ -7,7 +7,7 @@ import copy,re
 from .safety import SafetyError,redact
 from .products import identifier
 from .operations import digest
-from .edit_contract import RULE_FIELDS,pointer,source_rows,converted,mapping,DTO_CONTAINERS
+from .edit_contract import RULE_FIELDS,pointer,source_rows,converted,mapping,DTO_CONTAINERS,original_sku_identity
 
 CONTRACT=1
 META=RULE_FIELDS|{'tipsDetailList','validateTips','validateValueType','distZhChar'}
@@ -274,7 +274,7 @@ class _Compiler:
             for i,row in enumerate(values):
                 self.checked(row)
                 if row['componentCode']!='SKU':raise SafetyError('native-SKU-component-required')
-                fields=rule_components(row.get('value',[]));sid=identifier(fields.get('SkuId',{}).get('value'));uid=identifier(fields.get('SkuUUid',{}).get('value'))
+                fields=rule_components(row.get('value',[]));sid,uid=original_sku_identity(fields)
                 if sid!=uid or sid not in self.rows or sid in seen:raise SafetyError('native-real-sku-id-and-uuid-required')
                 seen.add(sid);entry=self.sku(row['value'],path+'/value/'+str(i),sid,False)
                 if 'properties' in row:entry['properties']=self.properties(row,path+'/value/'+str(i),sid)

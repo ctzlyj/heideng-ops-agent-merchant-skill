@@ -128,7 +128,7 @@ def _ask_merchant(message):
 
 def confirm_fee(quote, state, output, *, max_requests, billing='requests', price=None, selected_units=None,
                 quote_path=None, quote_digest=None, mode='native', new_request=False, wait_seconds=300,
-                present_chat=None):
+                present_chat=None, replace_pending_page=False):
     from .image_budget import validate_terms
     from .image_models import TIER_CREDITS
     from . import fee_wait
@@ -258,7 +258,8 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
                          "这是新增的费用额度，原预占及未明请求仍保留。")
         wait, proof = fee_wait.begin_locked(state, index, approval, lines, quote_path, quote_digest, output,
                                            mode=mode, new_request=new_request, seconds=wait_seconds,
-                                           prior_approval=previous,can_present=mode != 'chat' or callable(present_chat))
+                                           prior_approval=previous,can_present=mode != 'chat' or callable(present_chat),
+                                           replace_pending_page=replace_pending_page)
     if wait is None:
         return {'status':'chat-unavailable','businessExecuted':False,
                 'nextAction':'当前连接未提供会话费用表单。对同一报价调用 confirm-image-fee 使用本机确认页。'}

@@ -75,6 +75,8 @@
 
 用 `diagnose-application --target-profile … --target-config … --product-id …` 查授权店当前商品库及原申请；有不同申请编号时带 `--apply-id`。申请被驳回时读取平台审核原文，并说明原因对应原申请还是该商品最新的审核记录。商品库、SKU 索引和申请单分别核实，申请里的状态无法单独证明商品已在售。
 
+调用商品合规驳回原因查询时固定传 `queryScene=pop` 和 `sourceLabel=1001`，并核对结果对应的商品、申请与目标店。缺少违规总数时标记待核，只有同一申请 `draftComputeStatus=2` 且违规数明确为 0 才报“线上已生效”。
+
 商家明确放弃某几款时，用 `batch-skip --batch … --source-product-id …` 记下原商品，可重复传入。后续同批续办和从 `batch-status --output …` 接手的主图任务会沿用这些排除。遇到全店权限拒绝或创建结果待对账时，仍沿原回执处理全批暂停。
 
 用 `batch-census` 带批次 ID、目标店配置及 Profile，比对当前真实在售目录和批次映射。旧工作目录可用 `history-census --history-dir … --target-config … --target-profile …`，可重复传 `--target-product-id` 缩小范围。发布回执与验证文件各自记录目标，可能出现一个源商品关联两个编号。目录中的同标题商品会列作候选，需核实两店商品与逐 SKU 规格后才能用于素材处理。

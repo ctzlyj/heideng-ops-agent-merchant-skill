@@ -108,8 +108,13 @@ def verify_live_template(template, detail, pid):
     for sku in top['SKUS']['value']:
         vals = components(sku['value'])
         sid = str(vals.get('SkuId', {}).get('value') or '')
+        uid = str(vals.get('SkuUUid', {}).get('value') or '')
+        if not sid or not uid:
+            raise ValueError('目标模板缺少 SkuId/SkuUUid。旧链接将失效，需重新生成新 SKU ID。请取得二次明确确认。')
         if sid not in rows:
             raise ValueError('实时模板未返回明确 SKU ID')
+        if uid != sid:
+            raise ValueError('编辑模板的 SkuUUid 与已核对的原 SKU 不符')
         row = rows[sid]
         match(vals, 'SkuVendorSku', row.get('outerId'))
         match(vals, 'SkuUpcCode', row.get('upcCode'))
@@ -170,11 +175,27 @@ def edit_schema(template, detail, pid, targets):
         items = components(values)
         sid = str(items.get('SkuId', {}).get('value') or '')
         merchant_code = str(items.get('SkuVendorSku', {}).get('value') or '')
-        if not sid and len(codes.get(merchant_code, [])) == 1:
+        recovered_from_code = not sid and len(codes.get(merchant_code, [])) == 1
+        if recovered_from_code:
             sid = codes[merchant_code][0]
-            values.append({'componentCode':'SkuId', 'value':int(sid)})
+            if 'SkuId' in items:
+                items['SkuId']['value'] = int(sid)
+            else:
+                values.append({'componentCode':'SkuId', 'value':int(sid)})
         if sid not in rows or sid in seen or (merchant_code and merchant_code != str(rows[sid].get('outerId') or '')):
             raise ValueError('编辑模板 SKU 与官方规格无法逐一对应')
+        uuid = items.get('SkuUUid')
+        if uuid is None:
+            values.append({'componentCode':'SkuUUid', 'value':sid})
+        elif recovered_from_code or uuid.get('value') in (None, ''):
+            uuid['value'] = sid
+        elif str(uuid['value']) != sid:
+            raise ValueError('编辑模板的 SkuUUid 与已核对的原 SKU 不符')
+        for attr in items.get('VenderCategoryValue', {}).get('value') or []:
+            mapping_id = properties(attr).get('mappingId')
+            if (isinstance(mapping_id, bool) or not isinstance(mapping_id, (str, int))
+                    or not str(mapping_id).strip()):
+                raise ValueError('编辑模板有销售属性缺少 mappingId，请用原 attrValues 回填并核对颜色图组')
         row = rows[sid]
         price = (row.get('priceInfo') or {}).get('jdPrice')
         try:

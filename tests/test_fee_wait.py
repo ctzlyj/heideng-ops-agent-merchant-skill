@@ -278,6 +278,77 @@ class FeeWaitTests(unittest.TestCase):
             self.assertFalse(self.output.exists())
             self.assertFalse((self.state/'fee-consents').exists())
 
+    def test_explicit_native_retires_pending_page_before_showing_one_dialog(self):
+        proofs = {}
+        opened = threading.Event()
+        def start(state, rid, proof):
+            proofs[rid] = proof
+            def opener(_url):
+                opened.set()
+                return True
+            self.worker = threading.Thread(target=fee_wait.serve, args=(state, rid, proof),
+                                           kwargs={'opener':opener}, daemon=True)
+            self.worker.start()
+
+        with patch.object(fee_wait, '_start', side_effect=start) as open_page:
+            old = self.cli(self.args)[1]['requestId']
+            self.assertEqual(self.cli(self.args)[1]['requestId'], old)
+            self.assertTrue(opened.wait(5))
+
+            def approve_native(_message):
+                stale = fee_wait.finish(self.state, old, 'approved', proofs[old])
+                self.assertEqual(stale['status'], 'superseded')
+                self.assertFalse(self.output.exists())
+                # Other callers keep watching the new request while its dialog is open.
+                waiting = self.cli(self.args)[1]
+                self.assertEqual(waiting['requestId'], stale['replacementRequestId'])
+                self.assertEqual(waiting['status'], 'awaiting-merchant')
+                return True
+
+            with patch.object(fee_consent, '_ask_merchant', side_effect=approve_native) as dialog:
+                code, result = self.cli([*self.args, '--ui', 'native'])
+                self.assertEqual((code, result['status']), (0, 'approved'))
+                self.assertEqual(self.cli([*self.args, '--ui', 'native'])[1]['approvalRef'], result['approvalRef'])
+                dialog.assert_called_once()
+            self.assertEqual(read_json(self.output)['approvalRef'], result['approvalRef'])
+            open_page.assert_called_once()
+            self.worker.join(5)
+            self.assertFalse(self.worker.is_alive())
+
+    def test_native_preserves_old_decisions_and_only_replaces_the_same_quote(self):
+        proofs = {}
+        def start(_state, rid, proof):
+            proofs[rid] = proof
+
+        with patch.object(fee_wait, '_start', side_effect=start), patch.object(fee_consent, '_ask_merchant') as dialog:
+            original = self.cli(self.args)[1]['requestId']
+            old_bytes = self.quote.read_bytes()
+            self.quote.write_bytes(old_bytes + b'\n')
+            self.assertEqual(self.cli([*self.args, '--ui', 'native'])[1]['requestId'], original)
+            self.quote.write_bytes(old_bytes)
+            fee_wait.finish(self.state, original, 'declined', proofs[original])
+            self.assertEqual(self.cli([*self.args, '--ui', 'native'])[1]['status'], 'declined')
+            dialog.assert_not_called()
+
+    def test_native_recovers_an_already_recorded_page_approval_without_new_dialog(self):
+        proofs = {}
+        def start(_state, rid, proof):
+            proofs[rid] = proof
+        def interrupt_output(path, content):
+            if path == self.output:
+                raise OSError('synthetic interruption after approval ledger')
+            return atomic_json(path, content)
+
+        with patch.object(fee_wait, '_start', side_effect=start):
+            original = self.cli(self.args)[1]['requestId']
+        with patch.object(fee_wait, 'atomic_json', side_effect=interrupt_output), self.assertRaises(OSError):
+            fee_wait.finish(self.state, original, 'approved', proofs[original])
+        with patch.object(fee_consent, '_ask_merchant') as dialog:
+            code, result = self.cli([*self.args, '--ui', 'native'])
+            self.assertEqual((code, result['status'], result['requestId']), (0, 'approved', original))
+            self.assertEqual(read_json(self.output)['approvalRef'], result['approvalRef'])
+            dialog.assert_not_called()
+
     def test_exhausted_original_export_needs_a_new_personal_decision(self):
         proofs = {}
         def capture(_state,rid,proof):

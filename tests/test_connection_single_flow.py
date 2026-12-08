@@ -281,8 +281,9 @@ class SingleFlowTests(unittest.TestCase):
     with patch.object(shoplib,'_write_browser_shortcut',return_value='created'):
      self.assertEqual(shoplib.ensure_desktop_shortcut('fixture-profile',identity)['reason'],'desktop-shortcut-not-found')
     entry['browserProfileDir']=str(desktop)
-    self.assertEqual(shoplib.ensure_desktop_shortcut('fixture-profile',identity)['reason'],'shop-browser-profile-unavailable')
-    self.assertEqual(write.call_count,2)
+    self.assertEqual(shoplib.ensure_desktop_shortcut('fixture-profile',identity)['status'],'created')
+    self.assertNotIn(f'--user-data-dir={desktop}',write.call_args.args[1])
+    self.assertEqual(write.call_count,4)
 
  def test_shortcut_write_is_idempotent_and_updates_only_the_managed_link(self):
   shoplib = self.load('fixture_shortcut_writer', SOURCE/'app/shoplib.py')

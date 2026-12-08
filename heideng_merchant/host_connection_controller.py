@@ -4,7 +4,7 @@ Only page/session operations live here; shop identity, OAuth and authorization r
 in the mature connector. No cookie/storage/history/credential is read or exported.
 """
 from __future__ import annotations
-import json, os, re, sys, uuid
+import json, os, re, sys, time, uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 from .state import FileLock
@@ -12,6 +12,7 @@ from .state import FileLock
 LOGIN_URL='https://passport.shop.jd.com/login/index.action'
 WORKSPACE_URL='https://shop.jd.com/jdm/home'
 CHANNELS=('chrome','msedge','chromium')
+LOGIN_TAB_ACTIVATION_INTERVAL = 5
 
 BROWSER_START_HINTS = {
     'browser_python_dependency': '当前连接进程无法加载 Playwright 或其本机依赖。请用商家隔离运行环境恢复连接。',
@@ -183,6 +184,7 @@ class HostConnectionController:
         self._state=None
         self._playwright=None;self.context=None;self.page=None;self.context_id=None;self.channel=None;self.profile=None;self.oauth_confirm_handled=False
         self.oauth_identity=None;self.channel_reason=''
+        self._next_login_activation = 0
 
     def describe_contract(self):return _public(None)
 
@@ -193,9 +195,7 @@ class HostConnectionController:
         if self._state and set(self._state)!={'contextId','profileDir','browserChannel','shopIdentity'}:self._state=None
         return self._state
 
-    def _launch(self,channel=None,*,local_only=False):
-        if self.context is not None:return
-        prepare_isolated_browser_home()
+    def _prepare_profile(self,channel=None):
         if channel is not None and channel not in CHANNELS:
             raise ValueError('invalid-browser-channel')
         state=self._load()
@@ -225,6 +225,12 @@ class HostConnectionController:
             directory.mkdir(parents=True,exist_ok=True)
         except PermissionError:
             raise BrowserStartError('browser_host_permission') from None
+        return directory
+
+    def _launch(self,channel=None,*,local_only=False):
+        if self.context is not None:return
+        prepare_isolated_browser_home()
+        directory = self._prepare_profile(channel)
         try:
             from playwright.sync_api import sync_playwright
         except (ImportError, OSError):
@@ -306,14 +312,29 @@ class HostConnectionController:
         if url=='about:blank' or (not _trusted_shop_page(url) and urlsplit(url).hostname!='aq.jd.com'):
             self.page.goto(LOGIN_URL,wait_until='domcontentloaded')
         # Do not select QR/password/SMS on the merchant's behalf.
-        self.page.bring_to_front()
+        self.activate_page()
         return self._result()
+
+    def activate_page(self):
+        self._next_login_activation = time.monotonic() + LOGIN_TAB_ACTIVATION_INTERVAL
+        self.page.bring_to_front()
 
     def _observe(self):
         if self.context is None:
             state=self._load()
             if not state:return {'ok':False,'error':'context-not-opened'}
             self._launch()
+        login = urlsplit(self.page.url)
+        now = time.monotonic()
+        if (login.scheme == 'https' and login.hostname == 'passport.shop.jd.com'
+                and not self.page.is_closed() and now >= self._next_login_activation):
+            from playwright.sync_api import Error as PlaywrightError
+            try:
+                # Chromium may throttle the site's QR poll in a background tab. Reactivate
+                # the original tab and pump redirects without waiting on its JavaScript.
+                self.activate_page()
+            except PlaywrightError:
+                pass  # The tab may have closed or navigated during login.
         url=self.page.url;host=(urlsplit(url).hostname or '').lower()
         if host=='aq.jd.com' and urlsplit(url).path.startswith('/certified'):
             return self._result({'loggedIn':False,'identity':{},'challenge':'account-risk-blocked','requiresUserAction':'请在京东商城 App 完成账号安全验证，再回到当前页面继续。'})

@@ -87,6 +87,11 @@ def signal_login(job):
     return {'ok':True,'status':'workspace_check_requested','jobId':job}
 
 
+def _workspace_route(root,profile,identity):
+    key = json.dumps([profile,str(identity['shopId']),str(identity['venderId'])],ensure_ascii=True)
+    return key, safe_join(root,'browser-controller/workspace-'+hashlib.sha256(key.encode()).hexdigest()[:24]+'.lock')
+
+
 def ensure_workspace(sl, profile, shop, channel, timeout, progress, *, prepare=None):
     if not 1 <= timeout <= 3600 or channel is not None and channel not in CHANNELS:
         raise ValueError('网页检查需要有效的浏览器通道和等待时长。')
@@ -96,9 +101,8 @@ def ensure_workspace(sl, profile, shop, channel, timeout, progress, *, prepare=N
     if prepare:
         prepare()
     identity = target['identity']
-    key = json.dumps([profile,identity['shopId'],identity['venderId']],ensure_ascii=True)
     root = merchant_home()
-    lock = safe_join(root,'browser-controller/workspace-'+hashlib.sha256(key.encode()).hexdigest()[:24]+'.lock')
+    key, lock = _workspace_route(root,profile,identity)
     try:
         with FileLock(lock, timeout=0):
             return _visit(sl,root,profile,shop,identity,key,channel,timeout,progress)
@@ -111,8 +115,7 @@ def ensure_workspace(sl, profile, shop, channel, timeout, progress, *, prepare=N
                 'message':'原店网页任务正在使用自己的浏览器，请沿该任务继续。'}
 
 
-def _visit(sl,root,profile,shop,identity,key,requested,timeout,progress):
-    entries = sl.load_registry()['profiles']
+def _workspace_controller(root,profile,identity,key,requested,entries):
     entry = entries.get(profile) or {}
     original = merchant_profile_directory(entry.get('browserProfileDir'))
     if original and (not unique_browser_directory(entries,original,identity)
@@ -133,6 +136,26 @@ def _visit(sl,root,profile,shop,identity,key,requested,timeout,progress):
         if stored and (not candidate_matches(candidate,profile,identity,stored.get('browserChannel'))
                        or not unique_browser_directory(entries,candidate,identity)):
             controller._state = {}
+    return controller, original, previous, channel
+
+
+def prepare_shortcut_browser(load_registry,profile,identity):
+    """Reserve the original shop's workspace profile without opening or verifying a page."""
+    root = merchant_home()
+    key, lock = _workspace_route(root,profile,identity)
+    with FileLock(lock, timeout=0):
+        entries = load_registry()['profiles']
+        if store_fields(entries.get(profile,{})) != store_fields(identity):
+            raise SafetyError('shop-identity-changed')
+        controller, _, _, channel = _workspace_controller(root,profile,identity,key,None,entries)
+        directory = controller._prepare_profile(channel)
+        controller._save()
+        return directory, controller.channel
+
+
+def _visit(sl,root,profile,shop,identity,key,requested,timeout,progress):
+    controller, original, previous, channel = _workspace_controller(
+        root,profile,identity,key,requested,sl.load_registry()['profiles'])
     job = 'web-'+uuid.uuid4().hex[:16]
     job_path = safe_join(root,f'browser-controller/workspace-jobs/{job}.json')
     signal = job_path.with_suffix('.login-completed')
@@ -145,7 +168,7 @@ def _visit(sl,root,profile,shop,identity,key,requested,timeout,progress):
             controller.page.goto(WORKSPACE_URL,wait_until='domcontentloaded',timeout=20000)
         except Exception:
             return {**result,'status':'workspace-navigation-unconfirmed','browserChannel':controller.channel}
-        controller.page.bring_to_front()
+        controller.activate_page()
         atomic_json(job_path,{**result,'pid':os.getpid(),'expiresAt':time.time()+timeout})
         progress({**result,'browserChannel':controller.channel,'browserSelectionReason':controller.channel_reason})
         checked_workspace = False

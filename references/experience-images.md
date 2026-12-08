@@ -67,6 +67,10 @@
 
 宿主先查看真实前台轮播、详情、款式分组与已确认卖点，区分需要新画、可以沿用和只需更换绑定的图片。为每个待生成图位提交完整提示词。提示词跟随本次目标和事实，商家无需设计或输入技术参数。无法核实来源时继续其余免费工作。
 
+返工主图前先查原任务目录和本店图片空间。历史成图须匹配当前商品、SKU 外观、图位及本次要求，核对合格后按 0 积分复用，只为仍缺的图位估算新生成费用。
+
+生图遇到 `10061` 或 `127.0.0.1:<端口>` 拒绝连接时，从失败进程使用的代理设置核对地址。Windows 可运行 `Test-NetConnection 127.0.0.1 -Port <端口>` 检查监听，并检查任务进程的 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY` 及宿主代理设置。端口无监听时启动原代理或改为实际监听端口；确认本机允许直连时可移除该任务的失效代理。先用同一运行环境对模型服务做无费用连通性检查，再回原任务查请求回执后恢复。若需商家操作，直接给出实际端口和需检查的代理应用。
+
 - 整店刷新从 `plan-batch.json` 读取图位、用途、商品及原图 URL。下载原图后，以图片 key 为键，将逐图提示词字符串写入任务目录 `host-prompts.json`。对同一张图在不同商品或主图、详情中的用途分别设计。执行 `generate.py <run> --quote-only` 可读取报价，也可用 `--image-prompts-file` 指定该 JSON。
 - 矩阵任务以 `matrix_listing.py snapshot` 取得真实 `material.mainImages`。将沿用的 stem 放入 `variants.json` 的 `keep` 数组，将要生成的逐图设计写为 `variants.<variant>.prompts.<stem>`。运行 `generate --run <run> --variant <v> --quote-only` 查看增量。复刻上新使用 [复刻模式](../mature/listing/references/jd-hot-replica-mode.md) 的来源清单。
 - 用 `image-quote.json` 发起费用确认。WorkBuddy 优先在已注册的 `heideng-fee` 连接器中调用 `confirm_image_fee`，商家在对话内查看范围与费用上限并批准或拒绝。缺少宿主表单时可用本机 `confirm-image-fee`。宿主把输出传给 `--fee-approval-file`；继续原进度时复用对应回执。详见[执行策略](execution-policy.md)。

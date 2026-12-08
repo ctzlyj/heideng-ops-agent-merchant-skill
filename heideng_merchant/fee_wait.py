@@ -59,6 +59,9 @@ def _public(record):
         reply.update(nextAction=f'在{where}选择，随后查询同一 requestId。', pollAfterSeconds=2)
     elif record['status'] == 'response-unverified':
         reply['nextAction'] = '宿主返回的表单决定无法核实，本次尚未批准。先核对原费用单。'
+    elif record['status'] == 'superseded':
+        reply.update(nextAction='原网页等待单已作废，请在原生费用确认窗口选择。',
+                     replacementRequestId=record['replacementRequestId'])
     elif record['status'] in ('ui-unavailable','interrupted','expired','cancelled'):
         reply['nextAction'] = '原单未批准。商家仍要确认时可用原报价 --new-request；桌面原生方式可加 --ui native。'
     elif record['status'] in ('quote-changed','output-changed'):
@@ -99,18 +102,27 @@ def _start(state, request_id, proof):
 
 
 def begin_locked(state, index, approval, lines, quote_path, quote_digest, output, *, mode, new_request, seconds,
-                 prior_approval=None, can_present=True):
+                 prior_approval=None, can_present=True, replace_pending_page=False):
     """Caller holds the existing per-quote/terms lock through record creation and one worker launch."""
     if mode not in ('page','native','chat') or type(seconds) is not int or not 1 <= seconds <= 900:
         raise ValueError('确认方式或等待时限无效')
     pointer = read_json(index,{})
     previous_id = pointer.get('requestId')
+    origin = str(Path(quote_path).resolve()) if quote_path else None
+    replacing = False
     if previous_id:
-        path = _file(state,previous_id)
-        previous = read_json(path,{})
+        previous_path = _file(state,previous_id)
+        previous = read_json(previous_path,{})
         _verify_binding(pointer,previous,previous_id)
-        current = _advance(state,path,index,previous)
-        if current['status'] == 'awaiting-merchant' or (not new_request and current['status'] != 'approved'):
+        current = _advance(state,previous_path,index,previous)
+        if current['status'] == 'approved' and not pointer.get('approvalRef'):
+            return previous_id, None  # The original approval completed during recovery.
+        replacing = (replace_pending_page and mode == 'native' and previous['body']['mode'] == 'page'
+                     and origin is not None and quote_digest is not None
+                     and (previous['body']['quote'], previous['body']['quoteSha256']) == (origin, quote_digest)
+                     and current['status'] in ('awaiting-merchant','ui-unavailable','interrupted','expired','superseded'))
+        if not replacing and (current['status'] == 'awaiting-merchant' or
+                              (not new_request and current['status'] != 'approved')):
             return previous_id, None
     if not can_present:
         return None, None
@@ -119,7 +131,7 @@ def begin_locked(state, index, approval, lines, quote_path, quote_digest, output
     destination = Path(output).resolve()
     body = {'approval':approval, 'message':'\n\n'.join(lines), 'output':str(destination),
             'outputSha256':file_sha(destination) if destination.exists() else None,
-            'quote':str(Path(quote_path).resolve()) if quote_path else None,
+            'quote':origin,
             'quoteSha256':quote_digest,
             'expiresAt':int(time.time())+seconds,'mode':mode}
     if prior_approval:
@@ -128,6 +140,9 @@ def begin_locked(state, index, approval, lines, quote_path, quote_digest, output
     if mode == 'chat':
         record['workerPid'] = os.getpid()
     atomic_json(path,record)
+    if replacing:
+        # Retire the original issuing capability before publishing the new one.
+        atomic_json(previous_path,{**previous,'status':'superseded','replacementRequestId':rid})
     proof = secrets.token_urlsafe(32)
     atomic_json(index,{'requestId':rid,'requestSha256':_digest(body),'decisionVerifier':sha256(proof.encode()).hexdigest()})
     if mode == 'page':
@@ -304,6 +319,8 @@ def serve(state, request_id, proof, *, opener=None):
                     unavailable.set()
             threading.Thread(target=open_browser,daemon=True).start()
             while not finished.is_set() and time.time() < record['body']['expiresAt'] and not unavailable.is_set():
+                if read_json(path,{}).get('status') == 'superseded':
+                    break
                 server.handle_request()
         if unavailable.is_set():
             finish(state,request_id,'ui-unavailable',proof)

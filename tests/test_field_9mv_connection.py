@@ -65,6 +65,28 @@ class ObservationTests(unittest.TestCase):
         page.goto.assert_called_once()
         controller.context.new_page.assert_not_called()
 
+    def test_background_qr_poll_reactivates_original_tab_and_observes_redirect(self):
+        from heideng_merchant import host_connection_controller as host
+        with tempfile.TemporaryDirectory() as directory:
+            controller = HostConnectionController(state=directory)
+            login = Mock(url=host.LOGIN_URL)
+            login.is_closed.return_value = False
+            controller.page = login
+            controller.context = Mock(pages=[login])
+            with patch.object(controller, '_result', side_effect=lambda extra: extra), patch.object(
+                    host.time, 'monotonic', side_effect=[0, 0, 1, 5, 5, 10]), patch.object(
+                    host, 'page_identity', return_value={'shopName':'合成灯具店','shopId':'301'}):
+                self.assertFalse(controller._observe()['loggedIn'])
+                self.assertFalse(controller._observe()['loggedIn'])
+                login.bring_to_front.assert_called_once()
+                login.bring_to_front.side_effect = lambda: setattr(login, 'url', host.WORKSPACE_URL)
+                self.assertTrue(controller._observe()['loggedIn'])
+                self.assertTrue(controller._observe()['loggedIn'])
+            self.assertEqual(login.bring_to_front.call_count, 2)
+            login.goto.assert_not_called()
+            login.reload.assert_not_called()
+            controller.context.new_page.assert_not_called()
+
 class LateProofTests(unittest.TestCase):
     setUp=helpers.AuditConnectionTests.setUp
     tearDown=helpers.AuditConnectionTests.tearDown

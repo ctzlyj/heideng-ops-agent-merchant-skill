@@ -147,9 +147,9 @@ def _identity_method(url):
         return None
     parsed = urlsplit(url)
     query = parse_qs(parsed.query)
-    # On the JD RPC transport, method identifies the operation; functionId may
+    # On the JD RPC transport, method or api identifies the operation; functionId may
     # separately identify the gateway. Never match arbitrary query parameter values.
-    identifiers = query.get('method',[]) or query.get('functionId',[])
+    identifiers = query.get('method',[]) or query.get('api',[]) or query.get('functionId',[])
     if identifiers and parsed.path not in ('/api', '/api/', '/'):
         return None
     if not identifiers:
@@ -157,7 +157,7 @@ def _identity_method(url):
     if len(identifiers) != 1:
         return None
     method = identifiers[0]
-    if method == 'gmall.vender.data.get':
+    if method in ('gmall.vender.data.get', 'dsm.gmall.vender.data.get'):
         return 'vendor-identity'
     if any(part in ('VenderIdentityViewService','LoginFacadeService') for part in method.split('.')):
         return 'current-shop-envelope'
@@ -175,6 +175,9 @@ def _current_shop_pair(payload, method):
     records = [body.get('currentShop'),body.get('currentShopInfo')]
     if method == 'vendor-identity':
         records.extend([body,body.get('shopBaseInfo')])
+        vender_data = body.get('venderData')
+        if isinstance(vender_data, dict):
+            records.append(vender_data.get('venderBasicInfo'))
     pairs = set()
     for item in records:
         if not isinstance(item,dict) or 'shopId' not in item or 'shopName' not in item:
@@ -579,7 +582,7 @@ def submit_jingmai_repair_batch(profile_dir, spu_skus, mode, *, expected_shop_na
                 page.wait_for_timeout(2000)
             if not _has_shop_identity(page,evidence):
                 raise RuntimeError('Target shop browser identity/login could not be verified; no submission')
-            page.locator('input[placeholder*="多个可"]').first.fill(','.join(spus))
+            page.locator('input[placeholder*="多个可"]:visible').first.fill(','.join(spus))
             page.get_by_text('查询', exact=True).first.click()
             page.wait_for_timeout(5000)
             checked = page.evaluate(r"""(spus) => { const out=[]; for (const tr of document.querySelectorAll('tr')) { const m=(tr.innerText||'').match(/商品编码：(\d+)/); const cb=tr.querySelector('input[type=checkbox]'); if(!m||!cb) continue; const want=spus.includes(m[1]); if(want!==cb.checked) cb.click(); if(cb.checked) out.push(m[1]); } return [...new Set(out)]; }""", spus)

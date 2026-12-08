@@ -101,8 +101,14 @@ def source_rows(detail):
 def mapping(record):
  value=record.get('mappingId')
  if value in (None,''):value=record.get('attrValues')
- if isinstance(value,bool) or not isinstance(value,(str,int)) or not str(value):raise SafetyError('actual-original-sale-mapping-or-attr-values-required')
+ if isinstance(value,bool) or not isinstance(value,(str,int)) or not str(value).strip():raise SafetyError('actual-original-sale-mapping-or-attr-values-required')
  return str(value)
+
+def original_sku_identity(fields):
+ sid=fields.get('SkuId',{}).get('value');uid=fields.get('SkuUUid',{}).get('value')
+ if any(value is None or not str(value).strip() for value in (sid,uid)):
+  raise SafetyError('模板或编辑体缺少 SkuId/SkuUUid。旧链接将失效，需重新生成新 SKU ID。请告知商家并取得二次明确确认。')
+ return identifier(sid),identifier(uid)
 
 def converted(value,mode):
  if mode=='identity':return value
@@ -158,12 +164,15 @@ def validate_baseline(capture,schema,bindings,sale_sources):
  _validate_logical_properties(detail)
  if redact(detail)!=detail:raise SafetyError('private-capture-source-refused')
  codes=container_codes(scope['schema']);submitted=project(schema,codes);original=project(scope['schema'],codes)
+ for source in (original,submitted):
+  for row in components(source).get('SKUS',{}).get('value',[]):
+   original_sku_identity(components(row.get('value',[])))
  if layout(submitted,codes)!=layout(original,codes):raise SafetyError('entire-original-component-and-property-layout-required')
  submitted=canonical_edit(submitted);top=components(submitted);rows=top.get('SKUS',{}).get('value');native=source_rows(detail)
  if not isinstance(rows,list) or len(rows)!=len(native) or set(native)!=set(scope['skuIds']):raise SafetyError('complete-original-sku-range-required')
  original_rows=components(original).get('SKUS',{}).get('value',[]);ids=[]
  for i,row in enumerate(rows):
-  fields=components(row.get('value',[]));sid=identifier(fields.get('SkuId',{}).get('value'));uid=identifier(fields.get('SkuUUid',{}).get('value'))
+  fields=components(row.get('value',[]));sid,uid=original_sku_identity(fields)
   if sid!=uid or sid not in native or set([r['componentCode'] for r in row['value'][:2]])!={'SkuId','SkuUUid'}:raise SafetyError('real-sku-id-and-uuid-in-first-two-fields-required')
   old=components(original_rows[i].get('value',[])).get('SkuId',{}).get('value')
   if old is not None and identifier(old)!=sid:raise SafetyError('original-schema-sku-order-must-be-retained')

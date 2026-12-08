@@ -1,5 +1,6 @@
 """Offline contract tests for bounded mature listing reuse (no live services)."""
 from tests.fee_consent import isolated_fees, signed_fixture
+from argparse import Namespace
 import copy
 import hashlib
 import importlib
@@ -74,6 +75,66 @@ def sanitized_env(home):
 
 
 class MatureListingTests(unittest.TestCase):
+    def test_full_edit_requires_second_confirmation_for_missing_target_template_identity(self):
+        cli = module('jdo_listing_mvp')
+        module('matrix_listing')
+        fields = [{'componentCode': 'SkuId', 'value': 7}, {'componentCode': 'SkuUUid', 'value': '7'},
+                  {'componentCode': 'VenderCategoryValue', 'value': [{'componentCode': 'sale-prop-1',
+                   'properties': [{'key': 'mappingId', 'value': 'existing-color'}]}]}]
+        schema = [{'componentCode': 'SKUS', 'value': [{'componentCode': 'SKU', 'value': fields}]}]
+        template_without_identity = [{'componentCode': 'SKUS', 'childrenComponents': [fields[-1]]}]
+
+        def get(_skill, url, params):
+            self.assertEqual(params['productId'], 123)
+            if url.endswith('/product-schemas'):
+                self.assertEqual(params['lastCategoryId'], target_category)
+                return {'data': [json.dumps(template_without_identity)] if target_category == 1 else [
+                    {'productId': 123, 'lastCategoryId': 2, 'componentList': template_without_identity}]}
+            return {'data': detail()}
+
+        marker = '旧链接将失效，需重新生成新 SKU ID'
+        for target_category in (1, 2):
+            with self.subTest(target_category=target_category), tempfile.TemporaryDirectory() as d, \
+                    patch.object(cli, 'get', side_effect=get), \
+                    patch.object(cli, 'active_jdo_profile', return_value='merchant-test'), \
+                    patch.object(cli, 'recheck_verified_jdo_store'), \
+                    patch.object(cli, 'require_verified_jdo_store', return_value={'profile': 'merchant-test'}), \
+                    patch.object(cli, '_invoke_with_official_cli', return_value={'data': {'productId': 123}}) as submit:
+                path = Path(d) / 'edit.json'
+                body = {'productApplyDTO': {'productId': 123, 'categoryDTO': {'lastCategoryId': target_category}},
+                        'schema': json.dumps(schema)}
+                path.write_text(json.dumps(body), encoding='utf-8')
+                args = Namespace(profile='merchant-test', product_id=123, body=path, output=path.with_name('result.json'),
+                                 confirm='EDIT_EXISTING_PRODUCT', confirm_sku_rebuild='')
+                with self.assertRaisesRegex(cli.JdoError, marker) as first:
+                    cli.command_edit_product(args)
+                self.assertFalse(path.with_name('edit.submit-state.json').exists())
+                args.confirm_sku_rebuild = str(first.exception).rsplit(' ', 1)[1]
+                path.write_text(json.dumps(body, indent=2), encoding='utf-8')
+                with self.assertRaisesRegex(cli.JdoError, marker):
+                    cli.command_edit_product(args)
+                path.write_text(json.dumps(body), encoding='utf-8')
+                submit.assert_not_called()
+                self.assertFalse(path.with_name('edit.submit-state.json').exists())
+                self.assertEqual(cli.command_edit_product(args), 0)
+                self.assertEqual(json.loads(submit.call_args.kwargs['body']), body)
+
+    def test_full_edit_dispatch_blocks_empty_sale_mapping_even_with_sku_identity(self):
+        cli = module('jdo_listing_mvp')
+        for mapping in ('', ' ', None):
+            with self.subTest(mapping=mapping), patch.object(cli, 'active_jdo_profile', return_value='merchant-test'), \
+                    patch.object(cli, 'recheck_verified_jdo_store'), patch.object(cli, 'get', return_value={'data': detail()}), \
+                    patch.object(cli, '_invoke_with_official_cli') as submit:
+                fields = [{'componentCode': 'SkuId', 'value': 7}, {'componentCode': 'SkuUUid', 'value': '7'},
+                          {'componentCode': 'VenderCategoryValue', 'value': [{'componentCode': 'sale-prop-1',
+                           'properties': [{'key': 'mappingId', 'value': mapping}]}]}]
+                body = {'productApplyDTO': {'productId': 123, 'categoryDTO': {'lastCategoryId': 1}}, 'schema': json.dumps([
+                    {'componentCode': 'SKUS', 'value': [{'componentCode': 'SKU', 'value': fields}]}])}
+                with self.assertRaisesRegex(cli.JdoError, 'mappingId 必须非空'):
+                    cli.run_jdo_large(url='/rest/sp-product/v0/product-applies', method='POST', body_text=json.dumps(body),
+                                      skill_id='jdo-product-publish', yes=True)
+                submit.assert_not_called()
+
     def test_real_source_aliases_and_optional_merchant_codes_survive_draft_creation(self):
         mover = module("jd_product_mover")
         for alias in ("10×20毫米", "10×20×30cm", "30×40cm 双只装", "30×40cm 单只装", "【A】*/："):

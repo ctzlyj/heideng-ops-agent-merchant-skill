@@ -21,7 +21,7 @@
       "upstreamCommit": "1e9d38c5441aea714aa52d237876c649f7248ed8",
       "upstreamPath": "scripts/jdo_listing_mvp.py",
       "upstreamSha256": "5b226e8975ed5ab48f5843db287131be2f66b106c1dd72ed73fcf87c214344ae",
-      "sha256": "477fd2a9b3d03f3a6a15d44a4adc01572894263cf0dd201c76e14501d317c1e7",
+      "sha256": "3ed3454bb8bbef2dcdaee6c167fd273dd314312b959488f63ea11139f1415fde",
       "adapted": true
     },
     "scripts/jd_product_mover.py": {
@@ -114,7 +114,7 @@
       "upstreamCommit": "1e9d38c5441aea714aa52d237876c649f7248ed8",
       "upstreamPath": "scripts/set_product_brand.py",
       "upstreamSha256": "b2ddda0c5258d78a438fa6e2b0caf60bac8cd22961cda8847efb7e61fd3efa3b",
-      "sha256": "f94013ac936ff4067da1a932f2d807fcd42e01e4418dd9470f5b79faa60a5d44",
+      "sha256": "3d352885be7282ea8c2632633d550a97895e84dad410dc153f4aa612fa3b0955",
       "adapted": true
     },
     "scripts/publish_local_draft.py": {
@@ -214,7 +214,7 @@
     },
     "scripts/hot_replica_publish.py": {
       "upstreamSha256": "f09c44b83d56c71460f78936db91c1aa8946dd8ba179a0c7b7b9294280b02b6b",
-      "sha256": "45eca06f5931fa2f9ff383a6afc4bd9b0259012ae5a997285364452651e0266d",
+      "sha256": "c1eb0a370f58ba7aa966ce9a217e1766d82be91e24b6f743e219ceaaac8c2a56",
       "adapted": true
     },
     "references/jd-hot-replica-handoff.md": {

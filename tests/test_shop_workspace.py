@@ -57,6 +57,7 @@ class ShopWorkspaceTests(unittest.TestCase):
                 return 'existing'
             path.write_text(owner)
             return 'created'
+        self.real_writer = self.sl._write_browser_shortcut
         self.writer = self.enterContext(patch.object(self.sl,'_write_browser_shortcut',side_effect=write))
         self.enterContext(patch.object(host.HostConnectionController,'_default_channel',return_value='chrome'))
         self.launcher = self.enterContext(patch('playwright.sync_api.sync_playwright'))
@@ -114,18 +115,37 @@ class ShopWorkspaceTests(unittest.TestCase):
             registry['profiles'][name].update(browserProfileDir=str(directory),browserChannel='msedge')
         self.sl.save_registry(registry)
         self.assertIsNone(registered_browser_profile('fixture-a',self.shop))
-        self.assertEqual(self.sl.create_verified_desktop_shortcut('fixture-a',self.shop['shopName'])['reason'],'shop-browser-profile-conflict')
+        shortcut = self.sl.create_verified_desktop_shortcut('fixture-a',self.shop['shopName'])
+        self.assertTrue(shortcut['officialReady'])
+        self.assertEqual(shortcut['webLoginStatus'],'not-checked')
+        command = self.writer.call_args.args[1]
+        self.assertNotIn(f'--user-data-dir={directory}',command)
         registry['profiles']['fixture-b'].pop('browserProfileDir')
         self.sl.save_registry(registry)
-        self.assertEqual(self.sl.create_verified_desktop_shortcut('fixture-a',self.shop['shopName'])['reason'],'shop-browser-verification-required')
+        self.assertEqual(self.sl.create_verified_desktop_shortcut('fixture-a',self.shop['shopName'])['path'],shortcut['path'])
+        self.assertEqual(self.writer.call_args.args[1],command)
         self.assertIsNone(merchant_profile_directory(directory.parent))
         self.assertIsNone(merchant_profile_directory(''))
-        self.writer.assert_not_called()
+        self.launch.assert_not_called()
         # A hand-written empty directory also cannot pick Edge or be adopted when repairing the shop.
         result = self.run_workspace()
         self.assertTrue(result['webLoginVerified'])
         self.assertNotEqual(result['browserProfileDir'],str(directory))
+        self.assertIn(f"--user-data-dir={result['browserProfileDir']}",command)
         self.assertEqual(result['browserChannel'],'chrome')
+
+    def test_official_ready_shop_without_browser_binding_gets_an_isolated_shortcut(self):
+        self.assertFalse(self.sl.create_verified_desktop_shortcut('fixture-b',self.shop['shopName'])['ok'])
+        self.writer.assert_not_called()
+        self.writer.side_effect = self.real_writer
+        shortcut = self.sl.create_verified_desktop_shortcut('fixture-a',self.shop['shopName'])
+        self.assertTrue(shortcut['ok'], shortcut)
+        self.assertEqual(shortcut['webLoginStatus'],'not-checked')
+        path = Path(shortcut['path'])
+        self.assertGreater(path.stat().st_size, 0)
+        self.assertEqual(path.suffix, '.lnk' if os.name == 'nt' else '.command')
+        self.assertNotIn('browserVerification',self.sl.load_registry()['profiles']['fixture-a'])
+        self.launch.assert_not_called()
 
     def test_stale_alias_cannot_take_precedence_over_another_official_shop_name(self):
         registry = self.sl.load_registry()
