@@ -7,9 +7,11 @@
 - 已有商品改类目或整版编辑（`POST /rest/sp-product/v0/product-applies`）前，读目标类目当前模板并检查每一行的 SKU 身份。目标模板缺 `SkuId` 或 `SkuUUid` 时，平台会重建原 SKU。先阻断提交，再向商家说明原 SKU 范围和目标类目中文全称，并明确告知“旧链接将失效，需重新生成新 SKU ID”。首次同意编辑不覆盖这次重建。收到针对本店、本商品和本次重建的二次明确确认后，才可用支持重建的入口继续。下方 `schema-edit-*` 流程只支持保留原 SKU。
 - 整版提交逐 SKU 检查全部销售属性。任何 `mappingId` 都必须非空。原记录的 `mappingId` 为空时，只能回退到该属性已核实的原 `attrValues`，并核对颜色图组引用。回退值缺失、为空或无法核实对应关系时直接报错，避免平台将多个颜色合并到空映射下并清空原主图组。
 
-支持重建的 `edit-product` 遇到缺失身份时会返回本店和原请求体绑定的确认指纹。在商家二次明确同意后，宿主沿用原请求体和 `--confirm EDIT_EXISTING_PRODUCT`，另传 `--confirm-sku-rebuild <指纹>`。请求体变更需重新检查影响并确认。提交后从原申请回查新 SKU，确认相应规格页面能打开后再交付新链接。
+WorkBuddy 的入口是 `run --entry scripts/jdo_listing_mvp.py listing -- edit-product`。遇到缺失身份时会返回绑定本店和原请求体的确认指纹。在商家二次明确同意后，宿主沿用原请求体和 `--confirm EDIT_EXISTING_PRODUCT`，另传 `--confirm-sku-rebuild <指纹>`。请求体变更需重新检查影响并确认。提交后从原申请回查新 SKU，确认相应规格页面能打开后再交付新链接。
 
 ## 来源基线
+
+以下步骤适用于已注册 `product-schema` 和 `schema-edit-*` 命令的宿主入口。
 
 先 `product-schema --profile <merchant-profile> --product-id <actual-id>`。capture 现在保存经隐私检查的完整原详情、模板、真实 SKU 集合和来源 SHA，前后读取须一致；旧 capture 没有完整详情不能直接升级为已证来源。
 
