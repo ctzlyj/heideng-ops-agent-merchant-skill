@@ -55,7 +55,7 @@ class JdoError(RuntimeError):
 
 
 def validate_full_edit_schema(payload: dict, request_text: str, *, confirm_sku_rebuild: str = "",
-                              target_template_requires_rebuild: bool = False) -> list[dict]:
+                              check_target_template: bool = False) -> list[dict]:
     schema = payload.get("schema")
     if isinstance(schema, str):
         schema = json.loads(schema)
@@ -88,7 +88,9 @@ def validate_full_edit_schema(payload: dict, request_text: str, *, confirm_sku_r
                     or not isinstance(mappings[0], (int, str)) or not str(mappings[0]).strip()):
                 raise JdoError(f"销售属性 {attribute['componentCode']} 的 mappingId 必须非空，"
                                "请用原销售属性的 attrValues 回填并核对颜色图组后再提交")
-    if missing_identity or target_template_requires_rebuild:
+    if check_target_template and target_category_requires_sku_rebuild(payload["productApplyDTO"]):
+        missing_identity = True
+    if missing_identity:
         scope = json.dumps(require_verified_jdo_store(), ensure_ascii=False, sort_keys=True)
         fingerprint = hashlib.sha256((scope + "\n" + request_text).encode("utf-8")).hexdigest()
         if confirm_sku_rebuild != fingerprint:
@@ -98,7 +100,7 @@ def validate_full_edit_schema(payload: dict, request_text: str, *, confirm_sku_r
     return sku_rows
 
 
-def target_category_requires_sku_rebuild(product_apply: dict, *, check_same_category: bool = False) -> bool:
+def target_category_requires_sku_rebuild(product_apply: dict) -> bool:
     product_id = product_apply["productId"]
     target_category = str((product_apply.get("categoryDTO") or {}).get("lastCategoryId") or "")
     if not re.fullmatch(r"[1-9][0-9]*", target_category):
@@ -110,9 +112,6 @@ def target_category_requires_sku_rebuild(product_apply: dict, *, check_same_cate
     current_category = str((product.get("categoryDetail") or detail.get("categoryDTO") or {}).get("lastCategoryId") or "")
     if str(current_id) != str(product_id) or not re.fullmatch(r"[1-9][0-9]*", current_category):
         raise JdoError("未能核对原商品和当前类目，已阻止整版编辑")
-    if current_category == target_category and not check_same_category:
-        return False
-
     response = get("jdo-product-publish", "/rest/sp-product/v0/product-schemas",
                    {"scene": "pop", "lastCategoryId": int(target_category), "productId": product_id})
     data = response.get("data")
@@ -128,7 +127,7 @@ def target_category_requires_sku_rebuild(product_apply: dict, *, check_same_cate
             raise JdoError("官方模板不属于本次商品和目标类目，已阻止整版编辑")
         data = data.get("componentList")
     if not isinstance(data, list) or not data:
-        raise JdoError("未取得官方目标类目模板，已阻止修改类目")
+        raise JdoError("未取得官方目标类目模板，已阻止整版编辑")
     group = next((row for row in data if row.get("componentCode") == "SKUS"), {})
     required = {"SkuId", "SkuUUid"}
     rows = group.get("value") or []
@@ -341,7 +340,7 @@ def _invoke_with_official_cli(
 def run_jdo_large(
     *, url: str, method: str, body_path: Path | None = None, body_text: str | None = None, skill_id: str,
     params: dict[str, Any] | None = None, yes: bool = False, confirm_sku_rebuild: str = "",
-    check_full_edit_template: bool = False, before_full_edit_submit: Callable[[], None] | None = None,
+    before_full_edit_submit: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     profile = active_jdo_profile()
     if method.upper() not in {"GET", "HEAD", "OPTIONS"}:
@@ -357,8 +356,7 @@ def run_jdo_large(
         product_apply = payload.get("productApplyDTO") or {}
         if product_apply.get("productId"):
             validate_full_edit_schema(payload, body_text, confirm_sku_rebuild=confirm_sku_rebuild,
-                                      target_template_requires_rebuild=target_category_requires_sku_rebuild(
-                                          product_apply, check_same_category=check_full_edit_template))
+                                      check_target_template=True)
             # Send the exact checked text even on the large-body route.
             body_path = None
     if not probe.needs_bridge(body_text):
@@ -1469,7 +1467,7 @@ def command_validate_jd(args: argparse.Namespace) -> int:
 
 
 def submit_product_once(body: Path, output: Path, *, confirm_sku_rebuild: str = "",
-                        checked_request: str | None = None, check_full_edit_template: bool = False) -> dict[str, Any]:
+                        checked_request: str | None = None) -> dict[str, Any]:
     """Reuse matrix publishing's persisted unknown-write guard for direct entrances."""
     import matrix_listing as matrix
     state_path = Path(body).with_name(Path(body).stem + ".submit-state.json")
@@ -1486,7 +1484,7 @@ def submit_product_once(body: Path, output: Path, *, confirm_sku_rebuild: str = 
 
     request_source = {"body_path": body}
     if (payload.get("productApplyDTO") or {}).get("productId"):
-        request_source.update(before_full_edit_submit=mark_submitting, check_full_edit_template=check_full_edit_template)
+        request_source["before_full_edit_submit"] = mark_submitting
         if checked_request is not None:
             request_source.pop("body_path")
             request_source.update(body_text=checked_request, confirm_sku_rebuild=confirm_sku_rebuild)
@@ -1550,12 +1548,10 @@ def command_edit_product(args: argparse.Namespace) -> int:
     for sku in sku_rows:
         if any(item.get("componentCode") == "SkuStockNum" for item in sku.get("value") or []):
             raise JdoError("已有商品整版编辑禁止携带SkuStockNum；请用库存专用接口单独设置")
-    # In-process callers prepare a body against the current product before reaching this command.
-    # An externally supplied body always requires a live template read, even in the same category.
+    # Keep externally supplied requests bound to the bytes checked by this command.
     external = bool(getattr(args, "profile", None))
     response = submit_product_once(args.body, args.output, confirm_sku_rebuild=confirm_sku_rebuild,
-                                   checked_request=request_text if external else None,
-                                   check_full_edit_template=external)
+                                   checked_request=request_text if external else None)
     print(json.dumps({
         "ok": True,
         "productId": args.product_id,

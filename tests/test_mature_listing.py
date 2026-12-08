@@ -104,6 +104,10 @@ class MatureListingTests(unittest.TestCase):
                 body = {'productApplyDTO': {'productId': 123, 'categoryDTO': {'lastCategoryId': target_category}},
                         'schema': json.dumps(schema)}
                 path.write_text(json.dumps(body), encoding='utf-8')
+                if target_category == 1:
+                    with self.assertRaisesRegex(cli.JdoError, marker):
+                        cli.run_jdo_large(url='/rest/sp-product/v0/product-applies', method='POST', body_path=path,
+                                          skill_id='jdo-product-publish', yes=True)
                 args = Namespace(profile='merchant-test', product_id=123, body=path, output=path.with_name('result.json'),
                                  confirm='EDIT_EXISTING_PRODUCT', confirm_sku_rebuild='')
                 with self.assertRaisesRegex(cli.JdoError, marker) as first:
