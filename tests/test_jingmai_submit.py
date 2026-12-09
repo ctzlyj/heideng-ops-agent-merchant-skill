@@ -1,8 +1,10 @@
 """Exercise the repair-rejected CLI and native submission through synthetic shop data."""
 
 from contextlib import ExitStack, redirect_stdout
+from importlib import import_module
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -12,16 +14,12 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 MERCHANT = (ROOT/'mature').is_dir()
 SCRIPTS = ROOT/('mature/materials/scripts' if MERCHANT else 'scripts')
-sys.path.insert(0, str(SCRIPTS))
-import jd_material_agent as agent
-import pop_browser as browser
-import pop_repair as repair
 
 
 IDENTITY = {'shopName':'样例灯具店','shopId':'31','venderId':'91'}
 
 
-def material(kind, sku, status):
+def material(agent, kind, sku, status):
     material_type, order = agent.JDO_MATERIAL_SLOTS[kind]
     return {'materialType':material_type, 'order':order, 'status':status,
             'imageMaterial':{'skuImages':[{'imgUrl':f'https://img14.360buyimg.com/imgzone/jfs/{sku}-{kind}.jpg','index':1}]}}
@@ -30,36 +28,39 @@ def material(kind, sku, status):
 class JingmaiSubmitTests(unittest.TestCase):
     def setUp(self):
         self.stack = self.enterContext(ExitStack())
-        # main() dispatches through sys.modules; earlier regression fixtures may reload these modules.
-        self.stack.enter_context(patch.dict(sys.modules, {
-            'jd_material_agent': agent, 'pop_browser': browser, 'pop_repair': repair,
-        }))
+        self.stack.enter_context(patch.object(sys, 'path', [str(SCRIPTS), *sys.path]))
+        # Other suites may reload the entry modules between cases. Patch the current instances.
+        self.agent = import_module('jd_material_agent')
+        browser = import_module('pop_browser')
+        repair = import_module('pop_repair')
         self.root = Path(self.stack.enter_context(TemporaryDirectory()))
+        self.stack.enter_context(patch.dict(os.environ, {'JDO_CLI_PATH': str(self.root/'unused-jdo.exe')}))
         self.ledger = self.root/'ledger.json'
         self.profile = self.root/'browser'
         self.profile.mkdir()
         self.rows = [{'skuId':'1','productId':'9','slots':{
             'transparent':{'state':'rejected','auditReasons':['您好，抠图损坏，有疑问']},
             'white':{'state':'approved'}}}]
-        self.live = {'1':[material('white','1',4),material('transparent','1',5)],
-                     '2':[material('transparent','2',3)]}
-        self.client = self.stub(agent, 'JdoClient')
+        self.live = {'1':[material(self.agent,'white','1',4),material(self.agent,'transparent','1',5)],
+                     '2':[material(self.agent,'transparent','2',3)]}
+        self.client = self.stub(self.agent, 'JdoClient')
         self.client.return_value.seller_info.return_value = IDENTITY
         self.client.return_value.skus.return_value = [
             {'productId':'9','skuId':'1'}, {'productId':'9','skuId':'2'},
         ]
-        self.stub(agent, 'audit_pop_coverage', return_value={'rows':self.rows})
-        self.stub(agent, '_query_binding_materials', side_effect=lambda _client, ids, **_: {
+        self.stub(self.agent, 'audit_pop_coverage', return_value={'rows':self.rows})
+        self.stub(self.agent, '_query_binding_materials', side_effect=lambda _client, ids, **_: {
             sku:self.live[sku] for sku in ids})
         self.stub(repair, 'jingmai_ledger_path', return_value=self.ledger)
-        self.model = self.stub(agent, 'ModelClient', side_effect=AssertionError('free repair used a model'))
+        self.model = self.stub(self.agent, 'ModelClient', side_effect=AssertionError('free repair used a model'))
         self.submit = self.stub(browser, 'submit_jingmai_repair_batch', side_effect=self.accept)
         if MERCHANT:
-            from heideng_merchant import mature_runtime, merchant_tasks
+            mature_runtime = import_module('heideng_merchant.mature_runtime')
+            merchant_tasks = import_module('heideng_merchant.merchant_tasks')
             self.resolver = self.stub(mature_runtime, 'registered_browser_profile', return_value=self.profile)
             self.stub(merchant_tasks, 'register_repair_task')
         else:
-            import pop_workflow
+            pop_workflow = import_module('pop_workflow')
             self.resolver = self.stub(pop_workflow, 'registered_browser_profile', return_value=self.profile)
 
     def stub(self, module, name, **options):
@@ -83,7 +84,7 @@ class JingmaiSubmitTests(unittest.TestCase):
                 '--output-dir',str(out),'--confirm','AUTO_MAINTAIN',*flags]
         stdout = StringIO()
         with redirect_stdout(stdout):
-            exit_code = agent.main(args)
+            exit_code = self.agent.main(args)
         return exit_code,json.loads(stdout.getvalue())
 
     def test_cli_preview_then_explicit_submit_and_cross_directory_readback(self):
