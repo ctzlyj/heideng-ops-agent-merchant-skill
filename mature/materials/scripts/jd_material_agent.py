@@ -4200,6 +4200,7 @@ def build_parser() -> argparse.ArgumentParser:
     repair.add_argument('--paid-generation',action=argparse.BooleanOptionalAction,default=False,help='默认只走免费路径/申诉；另获本次费用批准后显式开启模型修复。')
     repair.add_argument('--profile-dir', help='Own shop Chrome profile; enables Jingmai batch cutout first for rejected white/transparent')
     repair.add_argument('--jingmai-first', action=argparse.BooleanOptionalAction, default=True)
+    repair.add_argument('--jingmai-submit', action='store_true', help='确认原预览范围后，提交京麦免费批量修复；默认只预览和对账。')
     repair.add_argument('--jingmai-ledger', type=Path)
     repair.add_argument('--exclude-spu-id', dest='excluded_spu_ids', action='append', default=[], help='用户明确不维护的SPU，可重复。')
     auto = sub.add_parser('auto-maintain')
@@ -4362,7 +4363,7 @@ def merchant_result_summary(payload, output_dir, command):
     if isinstance(stats,dict) and isinstance(stats.get('attempts'),dict):summary['modelRequestAttemptCount']=sum(stats['attempts'].values())
     for key in ('batches','rows','reconciledUploads','reconciledBindings','unresolvedUploads','unresolvedBindings'):
         if isinstance(payload.get(key), list):summary[key+'Count'] = len(payload[key])
-    for key in ('coverage','externalImages','rejectedRepairs','shortTitleDelivery','productAttributes'):
+    for key in ('coverage','jingmaiFirst','externalImages','rejectedRepairs','shortTitleDelivery','productAttributes'):
         detail = payload.get(key)
         if isinstance(detail, dict):summary[key] = {k:v for k,v in detail.items() if k=='status' or (isinstance(v,(int,bool)) and not isinstance(v,str))}
     from heideng_merchant.material_coverage_summary import compact_coverage
@@ -4525,7 +4526,7 @@ def _main(argv: list[str] | None=None) -> int:
         from pop_repair import run_rejected_repairs
         payload = run_rejected_repairs(args, sys.modules[__name__])
         print(json.dumps(merchant_result_summary(payload,args.output_dir,args.command), ensure_ascii=False, indent=2))
-        return 0 if payload['status'] in {'no-rejections', 'repairs-submitted-awaiting-review'} else 2
+        return 0 if payload['status'] in {'no-rejections', 'jingmai-submitted-awaiting-review', 'repairs-submitted-awaiting-review'} else 2
     if args.command == 'auto-maintain':
         try:
             payload = run_auto_maintain(args)

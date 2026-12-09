@@ -86,7 +86,8 @@
 - **先复用，后谈生成费用。** audit里的新估算按同SPU缺口并集与唯一approved来源区分：已有图绑定复用、真正新图、本地透明派生、来源歧义/审核中。imageGenerationRequestCount不再把透明图算作第五次付费，也不把SKU缺口当生图次数；estimateComplete=false时禁止拿数字报价，先读sourceIssues。历史snapshot缺来源可只读重盘，不删除原执行状态。
 - 已确认全任务可直接用hostHandoff里的原目录/Profile执行一次，由成熟代码内部做批次/槽位；不要为每个SPU新建目录串行重跑全店盘点、修复和标题核验。必要试点后仍回到同一冻结任务。绑定仍用原京麦CLI/API，不另造网页写入调度。binding-submitted只说明该类型受理，binding-readback说明正在核对；不等于审核通过，不要用head截断活命令。
 - **已有Key不是新费用授权。** 实际模型分支会从HEIDENG_MERCHANT_HOME的商家安全存储复用已记住Key；正常已批准生图无需因为入口差异再配置。没有Key时才走with_image_key.py安全输入，不显示解密值；同设备/同系统用户/同状态目录可复用，不能保证上游Key永不失效。
-- **驳回修复默认免费。** repair-rejected默认等同--no-paid-generation，只执行京麦免费路径和申诉准备，返回remainingTargets/remainingImageSlotCount与已受理回执，不靠故意清Key抛异常收尾。auto-maintain默认--no-paid-repairs；仅当本次额外修复费用范围已批准，宿主才传--paid-repairs，或独立repair-rejected --paid-generation。原AUTO_MAINTAIN确认仍需保持，不增加商家层重复问卷。
+- **驳回修复默认免费。** 宿主先用 `run materials -- repair-rejected --profile <本店Profile> --expected-shop-name <本店全名> --output-dir <原修复目录> --confirm AUTO_MAINTAIN` 查看候选和原回执。从 `resultFile` 核对候选 SPU 和 SKU。`candidate-preview-required` 表示已找到候选，京麦尚未受理。商家确认本次范围后，沿用原命令与目录，添加 `--jingmai-submit` 直接走本店专用浏览器。工具生成京麦预览、校验提交范围，再提交免费提单。
+- 已受理的任务用原回执核对审核结果。原结果未知时继续对账。免费提单保留剩余 SKU 与槽位；确需新增付费修复时另按已批准范围走 `repair-rejected --paid-generation` 或 `auto-maintain --paid-repairs`。
 - **商品本体字误驳回不是生图任务。** 白底/透明的“禁止出现文字信息”先由Agent看图确定来源，不能直接断言是商品本体文字。真实印刷误驳回走原productTextAppeals；模型额外文字允许重新设计本任务提示词修复，原样重复失败方案没有价值。不能把修复分支的缺Key错误推断成“240个白底都必须付费”；具体剩余以repair-scope和remainingTargets为准。申诉清单生成≠已提交申诉。
 - 标题导入后单SPU平台回读已修正为同目标商品/SKU核验，不再与全店集合比较。工具结果仍须区分import-completed-awaiting-review和verified，不用上传数推断真实扣费或信息分已上涨。
 

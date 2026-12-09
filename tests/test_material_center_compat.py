@@ -142,8 +142,10 @@ function save() {
 </script>"""
 
 
-@pytest.mark.parametrize(('control', 'submit'), [('checkbox', '保存'), ('radio', '确定')])
-def test_repair_via_official_iframe_exact_rows_scoped_modal_and_null_receipt(tmp_path, control, submit):
+@pytest.mark.parametrize(('control', 'submit', 'protected'), [
+    ('checkbox', '保存', [SIBLING]), ('radio', '确定', None), ('checkbox', '保存', []),
+])
+def test_repair_via_official_iframe_exact_rows_scoped_modal_and_null_receipt(tmp_path, control, submit, protected):
     playwright = pytest.importorskip('playwright.sync_api')
     with playwright.sync_playwright() as runtime:
         if not Path(runtime.chromium.executable_path).exists():
@@ -198,10 +200,14 @@ def test_repair_via_official_iframe_exact_rows_scoped_modal_and_null_receipt(tmp
                 patch.object(browser, '_playwright', return_value=lambda: nullcontext(runtime)),
                 patch.object(browser, '_open', return_value=SimpleNamespace(pages=[Page()], close=finish)),
             ):
-                result = browser.submit_jingmai_repair_batch(
-                    str(tmp_path), {'11': [SKU]}, 'transparent-sku-white', expected_shop_name=SHOP['shopName'],
-                    expected_shop_id=SHOP['shopId'], receipt_path=receipt, wait_ms=0, preview_timeout=0,
-                )
+                options = dict(expected_shop_name=SHOP['shopName'], expected_shop_id=SHOP['shopId'],
+                               receipt_path=receipt, wait_ms=0, preview_timeout=0, protected_skus=protected)
+                if protected == []:
+                    with pytest.raises(RuntimeError, match='unverified sibling SKU'):
+                        browser.submit_jingmai_repair_batch(str(tmp_path), {'11':[SKU]}, 'transparent-sku-white', **options)
+                    assert not forwarded and not receipt.exists()
+                    return
+                result = browser.submit_jingmai_repair_batch(str(tmp_path), {'11':[SKU]}, 'transparent-sku-white', **options)
             assert observed == {'wrongClicks': 0, 'controls': [False, False, False]}
             assert len(forwarded) == 1
             saved = json.loads(receipt.read_text(encoding='utf-8'))

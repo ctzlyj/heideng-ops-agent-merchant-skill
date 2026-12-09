@@ -666,7 +666,8 @@ def _repair_dialog_action(page, action, value=None):
 
 
 def submit_jingmai_repair_batch(profile_dir, spu_skus, mode, *, expected_shop_name, expected_shop_id,
-                                receipt_path, exclude_skus=(), wait_ms=12000, preview_timeout=90, dry_run=False):
+                                receipt_path, exclude_skus=(), wait_ms=12000, preview_timeout=90, dry_run=False,
+                                protected_skus=None):
     """One Jingmai batch-image task for <=10 SPUs. Preview first; preview failures and excluded SKUs are
     unchecked; createTask must carry exactly the remaining SKUs or it is aborted. Receipt intent precedes send."""
     if mode not in JINGMAI_REPAIR_MODES:
@@ -760,6 +761,8 @@ def submit_jingmai_repair_batch(profile_dir, spu_skus, mode, *, expected_shop_na
             visible = set(_repair_dialog_action(page, 'skus', sorted(all_skus)) or ())
             if not all_skus.issubset(visible):
                 raise RuntimeError('Preview did not render every target SKU; no submission')
+            if protected_skus is not None and not visible.issubset(all_skus | set(map(str, protected_skus))):
+                raise RuntimeError('Preview includes an unverified sibling SKU; no submission')
             # The UI only submits fully selected SPU groups; keep every SKU checked and rely on
             # excitMaterialNotReplace="0" so approved/pending siblings are never replaced.
             expected = visible

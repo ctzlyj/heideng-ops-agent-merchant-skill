@@ -256,19 +256,103 @@ def plan_jingmai_first(scoped, scope, ledger):
         plans.setdefault(mode,{}).setdefault(str(row['productId']),[]).append(sku)
     return plans
 
+def _jingmai_repair_options(args):
+    requested = getattr(args, 'jingmai_submit', False)
+    if requested and (not getattr(args, 'jingmai_first', True)
+                      or any(getattr(args, name, None) for name in
+                             ('paid_generation', 'fee_approval_file', 'joyagent_adapter', 'jingmai_ledger'))):
+        raise ValueError('--jingmai-submit 仅用于免费京麦维修，须启用京麦优先并使用原店铺维修台账。')
+    return requested
+
+
+def _jingmai_live_siblings(scope, chunk, client, agent):
+    """Only selected rejected slots and currently protected siblings may enter an SPU-wide request."""
+    live = {spu: set() for spu in chunk}
+    for row in client.skus(chunk):
+        product, sku = str(row.get('productId') or ''), str(row.get('skuId') or '')
+        if product not in live or not sku.isdecimal() or any(sku in ids for ids in live.values()):
+            raise ValueError('京麦维修的实时 SKU 清单不完整或跨商品。')
+        live[product].add(sku)
+    if any(not set(skus).issubset(live[spu]) for spu, skus in chunk.items()):
+        raise ValueError('京麦维修的原目标 SKU 已变化，请重新核对。')
+    targets = {sku for skus in chunk.values() for sku in skus}
+    ids = set().union(*live.values())
+    gaps = {}
+    current = agent._query_binding_materials(client, sorted(ids), material_types=(31,36), read_gaps=gaps)
+
+    def slot(rows, kind):
+        matches = [item for item in rows if
+                   (int(item.get('materialType') or 0), int(item.get('order') or 0)) == agent.JDO_MATERIAL_SLOTS[kind]]
+        return matches[0] if len(matches) == 1 else {}
+
+    for sku in ids:
+        required = (31,36) if sku in targets else (36,)
+        if sku not in current or set(required).intersection(gaps.get(sku, ())):
+            raise ValueError('京麦维修的实时图位回读不完整，未提交。')
+        transparent = slot(current[sku], 'transparent')
+        if sku not in targets:
+            if str(transparent.get('status')) not in ('3', '4') or not agent._material_value(transparent):
+                raise ValueError('同一 SPU 存在范围外、未受平台保护的透明图，未提交。')
+            continue
+        white = slot(current[sku], 'white')
+        original = slot(scope['originals'][sku], 'transparent')
+        if (str(white.get('status')) != '4' or not agent._material_value(white)
+                or str(transparent.get('status')) != '5' or str(original.get('status')) != '5'
+                or not agent._material_value(original) or agent._material_value(transparent) != agent._material_value(original)):
+            raise ValueError('京麦维修目标的驳回图或已通过白底图状态已变化，未提交。')
+    return sorted(ids - targets)
+
+
+def _jingmai_free_result(scoped, jingmai, identity, appeal_delivery):
+    remaining = [{'spuId': str(row['productId']), 'skuId': str(row['skuId']), 'kinds': row['repairKinds']}
+                 for row in scoped if row['repairKinds']]
+    tasks = {row['status'] for row in jingmai['tasks']}
+    if 'candidate-preview-required' in tasks:
+        status = 'candidate-preview-required'
+    elif tasks & {'intent','unknown','queue-busy','original-outcome-unverified'}:
+        status = 'jingmai-reconciliation-required'
+    elif jingmai['blockedTasks']:
+        status = 'jingmai-submit-blocked'
+    elif remaining:
+        status = 'partial-free-repair'
+    elif jingmai['submittedSlots'] or 'pending-readback' in tasks:
+        status = 'jingmai-submitted-awaiting-review'
+    else:
+        status = 'appeal-only' if appeal_delivery else 'no-rejections'
+    return {'status': status, 'rows': [], 'shopName': identity['shopName'], 'productTextAppeals': appeal_delivery,
+            'jingmaiFirst': jingmai, 'remainingTargets': remaining, 'noPaidGeneration': True,
+            'remainingImageSlotCount': sum(len(row['kinds']) for row in remaining),
+            'pendingReviewCount': jingmai['submittedSlots']}
+
+
 def run_jingmai_first(args, scope, scoped, out, identity, agent, submit=None, *, allow_new=True, read_client=None):
-    """Submit Jingmai batch cutout first; return (sku,kind) pairs handled now (excluded from model repair)."""
-    from pop_safety import atomic_json
+    """Serialize each shop's browser repair decisions across run directories."""
+    from pop_title_io import FileLock
+    if not str(identity['venderId']).isdecimal():
+        raise ValueError('京麦维修缺少有效的商家身份。')
+    path = jingmai_ledger_path(identity, getattr(args, 'jingmai_ledger', None))
+    with FileLock(path.with_suffix('.lock'), timeout=0):
+        return _run_jingmai_locked(args, scope, scoped, out, identity, agent, submit, allow_new, read_client, path)
+
+
+def _run_jingmai_locked(args, scope, scoped, out, identity, agent, submit, allow_new, read_client, path):
+    """Keep a shop-level intent alongside the browser's per-request receipt."""
     if submit is None:
         from pop_browser import submit_jingmai_repair_batch as submit
-    path=jingmai_ledger_path(identity,getattr(args,'jingmai_ledger',None))
-    ledger=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {'shopIdentity':identity,'attempts':{},'tasks':[]}
-    if ledger.get('shopIdentity',{}).get('venderId')!=identity['venderId']:raise ValueError('Jingmai ledger belongs to another shop')
-    handled=set();summary={'ledger':str(path),'submittedSlots':0,'previewFailedSlots':0,'blockedTasks':0,'tasks':[]}
-    if not allow_new:
-        outstanding = [(str(row['skuId']), kind, ledger.get('attempts',{}).get(str(row['skuId'])+':'+kind) or {})
+    strict = getattr(args, 'jingmai_submit', False)
+    ledger = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {'shopIdentity': identity,'attempts':{},'tasks':[]}
+    saved_identity = ledger.get('shopIdentity', {})
+    if any(key in saved_identity and str(saved_identity[key]) != str(identity.get(key))
+           for key in ('shopId', 'venderId', 'shopName')) or not saved_identity.get('venderId'):
+        raise ValueError('Jingmai ledger belongs to another shop')
+    attempts = ledger['attempts']
+    handled = set()
+    summary = {'ledger':str(path),'submittedSlots':0,'previewFailedSlots':0,'blockedTasks':0,'tasks':[]}
+    if not allow_new or strict:
+        outstanding = [(str(row['skuId']), kind, attempts.get(str(row['skuId'])+':'+kind) or {})
                        for row in scoped for kind in row['repairKinds']]
-        outstanding = [(sid,kind,old) for sid,kind,old in outstanding if old.get('status') in ('submitted','intent','unknown')]
+        outstanding = [(sid,kind,old) for sid,kind,old in outstanding
+                       if old.get('status') in ('submitted','intent','unknown','queue-busy')]
         if outstanding:
             ids = list(dict.fromkeys(sid for sid,_,_ in outstanding))
             gaps = {}
@@ -279,51 +363,97 @@ def run_jingmai_first(args, scope, scoped, out, identity, agent, submit=None, *,
                 row = matches[0] if len(matches)==1 and typ not in gaps.get(sid,()) else {}
                 current = int(row.get('status') or 0)
                 if current==5 and agent._material_value(row) and agent._material_value(row)!=old.get('rejectedUrl'):
-                    continue  # A different, actually rejected result can enter the authorized fresh-byte repair path.
+                    continue  # The old attempt remains recorded; only an independently authorized repair may continue.
                 handled.add((sid,kind))
                 summary['tasks'].append({'skuId':sid,'slot':kind,'status':{3:'pending-readback',4:'approved-readback'}.get(current,'original-outcome-unverified')})
-    plans=plan_jingmai_first(scoped,scope,ledger)
+    plans = plan_jingmai_first(scoped,scope,ledger)
     for mode,spus in sorted(plans.items()):
-        kinds=('white','transparent') if mode=='white-main+transparent-main' else ('white',) if mode=='white-main' else ('transparent',)
-        items=sorted(spus.items())
+        kinds = ('white','transparent') if mode=='white-main+transparent-main' else ('white',) if mode=='white-main' else ('transparent',)
+        items = sorted(spus.items())
         for start in range(0,len(items),10):
-            chunk=dict(items[start:start+10]);tid=hashlib.sha256(json.dumps([mode,chunk],sort_keys=True).encode()).hexdigest()[:20]
-            receipt=out/'jingmai-tasks'/(tid+'.json');receipt.parent.mkdir(parents=True,exist_ok=True)
-            skus=[s for v in chunk.values() for s in v]
-            result=json.loads(receipt.read_text(encoding='utf-8')) if receipt.exists() else None
+            chunk = dict(items[start:start+10])
+            tid = hashlib.sha256(json.dumps([mode,chunk],sort_keys=True).encode()).hexdigest()[:20]
+            receipt = out/'jingmai-tasks'/(tid+'.json')
+            skus = [s for v in chunk.values() for s in v]
+            result = json.loads(receipt.read_text(encoding='utf-8')) if receipt.exists() else None
+            detail = {'task':tid,'mode':mode,'skuCount':len(skus),'spuIds':list(chunk),'skuIds':sorted(skus)}
             if result is None and not allow_new:
-                summary['tasks'].append({'task':tid,'mode':mode,'status':'candidate-preview-required','skuCount':len(skus)})
+                summary['status'] = 'candidate-preview-required'
+                summary['tasks'].append({**detail,'status':'candidate-preview-required'})
                 continue
-            for attempt in range(2):
-                if result is not None:break
-                try:
-                    result=submit(str(args.profile_dir),chunk,mode,expected_shop_name=identity['shopName'],expected_shop_id=identity['venderId'],receipt_path=receipt)
-                except Exception as error:
-                    # No receipt means nothing was sent; one clean retry is safe.
-                    result=json.loads(receipt.read_text(encoding='utf-8')) if receipt.exists() else ({'status':'blocked','failureClass':type(error).__name__,'reason':str(error)[:200]} if attempt else None)
-            status=result.get('status')
+
+            def attempt_records(status):
+                records = {}
+                for sku in skus:
+                    for kind in kinds:
+                        old = [m for m in scope['originals'][sku] if
+                               (int(m['materialType']), int(m['order'])) == agent.JDO_MATERIAL_SLOTS[kind]]
+                        records[sku+':'+kind] = {'status': status, 'mode': mode, 'task': tid,
+                            'receipt': str(receipt.resolve()), 'rejectedUrl': agent._material_value(old[0]) if old else None,
+                            'at': int(time.time())}
+                return records
+
+            if result is None:
+                options = {}
+                if strict:
+                    try:
+                        options['protected_skus'] = _jingmai_live_siblings(scope, chunk, read_client, agent)
+                    except (ValueError, agent.JdoError) as error:
+                        handled.update((s,k) for s in skus for k in kinds)
+                        summary['blockedTasks'] += 1
+                        summary['tasks'].append({**detail,'status':'blocked','reason':str(error)})
+                        continue
+                receipt.parent.mkdir(parents=True, exist_ok=True)
+                attempts.update(attempt_records('intent'))
+                _save(path,ledger)
+                for retry in range(2):
+                    try:
+                        result = submit(str(args.profile_dir), chunk, mode, expected_shop_name=identity['shopName'],
+                                        expected_shop_id=identity['shopId'] if strict else identity.get('shopId') or identity['venderId'],
+                                        receipt_path=receipt, **options)
+                    except Exception as error:
+                        # The browser writes intent before sending, so a missing receipt proves no send.
+                        if receipt.exists():
+                            result = json.loads(receipt.read_text(encoding='utf-8'))
+                        elif retry:
+                            result = {'status':'blocked','failureClass':type(error).__name__,'reason':str(error)[:200]}
+                    if result is not None:
+                        break
+            status = result.get('status')
             if status in ('intent','unknown','queue-busy'):
-                # Uncertain platform write: never replay, never overwrite with a model image this run.
-                handled.update((s,k) for s in skus for k in kinds);summary['blockedTasks']+=1
+                attempts.update(attempt_records(status))
+                _save(path,ledger)
+                handled.update((s,k) for s in skus for k in kinds)
+                summary['blockedTasks'] += 1
             elif status in ('task-accepted','nothing-eligible'):
-                failed=set(map(str,(result.get('previewFailures') or {}).keys()))
-                accepted=set(map(str,result.get('skuIds') or []))-failed
-                for s in skus:
-                    for k in kinds:
-                        old=[m for m in scope['originals'][s] if (int(m['materialType']),int(m['order']))==agent.JDO_MATERIAL_SLOTS[k]]
-                        ledger['attempts'][s+':'+k]={'status':'submitted' if s in accepted else 'preview-failed','mode':mode,'task':tid,'rejectedUrl':agent._material_value(old[0]) if old else None,'at':int(time.time())}
-                        if s in accepted:handled.add((s,k));summary['submittedSlots']+=1
-                        else:summary['previewFailedSlots']+=1
+                failed = set(map(str,(result.get('previewFailures') or {}).keys()))
+                accepted = (set(map(str,result.get('skuIds') or [])) & set(skus)) - failed
+                updated = attempt_records('preview-failed')
+                for sku in skus:
+                    for kind in kinds:
+                        if sku in accepted:
+                            updated[sku+':'+kind]['status'] = 'submitted'
+                            handled.add((sku,kind))
+                            summary['submittedSlots'] += 1
+                        else:
+                            summary['previewFailedSlots'] += 1
+                attempts.update(updated)
                 ledger['tasks'].append({'task':tid,'mode':mode,'status':status,'spuIds':list(chunk),'acceptedSkuIds':sorted(accepted)})
-                path.parent.mkdir(parents=True,exist_ok=True);atomic_json(path,ledger)
+                _save(path,ledger)
             else:
-                # Jingmai-first is mandatory: a blocked task holds its slots this round (no model fallback).
-                handled.update((s,k) for s in skus for k in kinds);summary['blockedTasks']+=1
-            summary['tasks'].append({'task':tid,'mode':mode,'status':status,'skuCount':len(skus),'reason':result.get('reason')})
+                if status == 'blocked' and not receipt.exists():
+                    for sku in skus:
+                        for kind in kinds:
+                            attempts.pop(sku+':'+kind,None)
+                    _save(path,ledger)
+                handled.update((s,k) for s in skus for k in kinds)
+                summary['blockedTasks'] += 1
+            summary['tasks'].append({**detail,'status':status,'reason':result.get('reason')})
             if status == 'queue-busy':
                 handled.update((str(s), 'transparent') for group in plans.values() for ids in group.values() for s in ids)
-                return handled, summary
+                return handled,summary
     return handled,summary
+
 
 def workflow_quota_exhausted(client, failed_spus):
     return bool(getattr(client,'quota_exhausted',False)) and not (getattr(client,'joyagent_fallback_satisfied',False) and failed_spus==0)
@@ -373,6 +503,7 @@ def run_rejected_repairs(args,agent=None):
     if agent is None:
         import jd_material_agent as agent
     if args.confirm!='AUTO_MAINTAIN':raise ValueError('Repair requires authorized AUTO_MAINTAIN confirmation')
+    jingmai_submit = _jingmai_repair_options(args)
     limit=getattr(args,'max_model_requests',None)
     if limit is not None and (type(limit) is not int or limit<0):raise ValueError('模型请求上限必须为非负整数')
     out=Path(args.output_dir);out.mkdir(parents=True,exist_ok=True)
@@ -432,16 +563,25 @@ def run_rejected_repairs(args,agent=None):
         review_fields={'imageReviewRequired':image_review,'manualAppealRequired':proven_product_appeal,'needsMerchantAction':proven_product_appeal}
         if image_review:review_fields['needsAgentAction']=True
 
-        jingmai={'status':'not-configured'}
-        if not getattr(args,'profile_dir',None):
+        jingmai = {'status':'not-configured'}
+        requested_profile = getattr(args,'profile_dir',None)
+        if jingmai_submit or not requested_profile:
             from heideng_merchant.mature_runtime import registered_browser_profile
-            directory=registered_browser_profile(args.profile,identity)
-            if directory:args.profile_dir=str(directory)
+            directory = registered_browser_profile(args.profile, identity)
+            if jingmai_submit and (not directory or
+                                   (requested_profile and Path(requested_profile).resolve() != Path(directory).resolve())):
+                raise ValueError('--jingmai-submit 需要与当前官方店铺匹配的已登记浏览器资料。')
+            if directory and not requested_profile:
+                args.profile_dir = str(directory)
         if getattr(args,'profile_dir',None) and getattr(args,'jingmai_first',True):
-            # User rule: rejected white/transparent use Jingmai's own batch cutout first; only slots
-            # already tried there (rejected again / preview failed) go to the model + neural cutout.
-            handled,jingmai=run_jingmai_first(args,scope,scoped,out,identity,agent,allow_new=False,read_client=client)
+            handled,jingmai=run_jingmai_first(args,scope,scoped,out,identity,agent,
+                                              allow_new=jingmai_submit,read_client=client)
             scoped=[{**row,'repairKinds':[k for k in row['repairKinds'] if (str(row['skuId']),k) not in handled]} for row in scoped]
+        if jingmai_submit:
+            result = _jingmai_free_result(scoped, jingmai, identity, appeal_delivery)
+            result.update(review_fields)
+            _save(out/'repair-result.json',result)
+            return result
         targets=[row for row in scoped if row['repairKinds']]
         overrides={}
         for value in getattr(args,'reference_override',[]) or []:
