@@ -11,12 +11,14 @@ import hashlib
 import time
 import uuid
 from datetime import datetime, timezone, timedelta
-from urllib.parse import parse_qs, urlsplit, urlunsplit
+from urllib.parse import parse_qs, urljoin, urlsplit, urlunsplit
 from pathlib import Path
 from pop_title_dispatch import batch_receipt_path, completed_batch, submit_title_batches, submit_title_source
 
 WARE_LIST_URL = 'https://wares-jdm.jd.com/ware/wareList?activeTab=OnsaleWare&businessModel=0'
 MATERIAL_URL = 'https://wares-jdm.jd.com/ware/wareList/materialCenter/materialScene?activeTab=OnsaleWare&businessModel=0'
+MERCHANT_DOCUMENT_HOSTS = {'wares-jdm.jd.com', 'jingmai.jd.com', 'shop.jd.com'}
+PASSPORT_HOSTS = {'passport.shop.jd.com', 'passport.jd.com'}
 
 
 def _playwright():
@@ -164,12 +166,10 @@ def _identity_method(url):
     return None
 
 
-def _current_shop_pair(payload, method):
-    if not isinstance(payload,dict) or payload.get('success') is False or payload.get('code',200) not in (200,'200',0,'0'):
-        return None
-    body = payload.get('data',payload)
+def _identity_records(payload, method):
+    body = payload.get('data', payload) if isinstance(payload, dict) else None
     if not isinstance(body,dict):
-        return None
+        return []
     # Explicit current identity objects only. A product row or a member of a shops list
     # can describe a different store and cannot establish the active account.
     records = [body.get('currentShop'),body.get('currentShopInfo')]
@@ -178,9 +178,15 @@ def _current_shop_pair(payload, method):
         vender_data = body.get('venderData')
         if isinstance(vender_data, dict):
             records.append(vender_data.get('venderBasicInfo'))
+    return [item for item in records if isinstance(item, dict)]
+
+
+def _current_shop_pair(payload, method):
+    if not isinstance(payload,dict) or payload.get('success') is False or payload.get('code',200) not in (200,'200',0,'0'):
+        return None
     pairs = set()
-    for item in records:
-        if not isinstance(item,dict) or 'shopId' not in item or 'shopName' not in item:
+    for item in _identity_records(payload, method):
+        if 'shopId' not in item or 'shopName' not in item:
             continue
         sid, name = item['shopId'], item['shopName']
         if type(sid) not in (str,int) or not re.fullmatch('[0-9]+',str(sid)) or not isinstance(name,str) or not name:
@@ -189,9 +195,37 @@ def _current_shop_pair(payload, method):
     return pairs.pop() if len(pairs) == 1 else None
 
 
+def _trusted_merchant_document(url):
+    return _official_host(url, MERCHANT_DOCUMENT_HOSTS) and not _is_login_document(url)
+
+
+def _is_login_document(url):
+    return _official_host(url, PASSPORT_HOSTS) or (
+        _official_host(url, MERCHANT_DOCUMENT_HOSTS) and 'login' in urlsplit(url).path.lower())
+
+
+def _auth_denied(payload):
+    if not isinstance(payload, dict):
+        return False
+    for record in (payload, payload.get('data'), payload.get('result')):
+        if not isinstance(record, dict):
+            continue
+        if any(str(record.get(field)).lower() in ('0', 'false') for field in ('isLogin','isLoggedIn','loggedIn','login')):
+            return True
+        for field in ('code', 'status', 'statusCode', 'errorCode', 'loginStatus', 'message', 'msg', 'errorMessage'):
+            signal = record.get(field)
+            if type(signal) in (int, str):
+                signal = re.sub(r'[\s_-]+', '', str(signal)).lower()
+                if signal in {'401', '403', 'unauthenticated', 'unauthorized', 'notlogin', 'notloggedin', 'nologin',
+                              'loginrequired', 'loginexpired', 'sessionexpired', '未登录', '用户未登录', '请先登录',
+                              '登录失效', '登录已过期', '登录超时', '请登录', '请重新登录', '会话已过期'}:
+                    return True
+    return False
+
+
 def _has_shop_identity(page, evidence):
     return (evidence.get('name') is True and evidence.get('id') is True and not evidence.get('conflict')
-            and _official_host(page.url, {'wares-jdm.jd.com'}) and 'login' not in page.url.lower())
+            and _official_host(page.url, {'wares-jdm.jd.com'}) and not _is_login_document(page.url))
 
 
 def _observe_identity(page, expected_shop_name, expected_shop_id):
@@ -200,41 +234,87 @@ def _observe_identity(page, expected_shop_name, expected_shop_id):
     evidence = {'name':False,'id':False,'conflict':False,'document':0}
     requests = {}
     sequence = 0
+    latest_vendor_request = 0
     verified_frames = ()
+    verified_vendor = None
+    navigation = None
+    carry_identity = False
+    expected = (str(expected_shop_id), expected_shop_name)
 
     def frame_path(frame):
-        if not _official_host(page.url, {'wares-jdm.jd.com'}) or 'login' in page.url.lower():
+        if not _trusted_merchant_document(page.url):
             return None
         ancestors = []
         while frame is not page.main_frame:
-            if (frame is None or frame.is_detached()
-                    or not _official_host(frame.url, {'wares-jdm.jd.com', 'jingmai.jd.com', 'shop.jd.com'})
-                    or 'login' in frame.url.lower()):
+            if frame is None or frame.is_detached() or not _trusted_merchant_document(frame.url):
                 return None
             ancestors.append(frame)
             frame = frame.parent_frame
         return tuple(ancestors)
 
-    def reset(frame):
-        nonlocal verified_frames
-        if frame is page.main_frame:
-            evidence.update(name=False,id=False,conflict=False,document=evidence['document']+1)
+    def invalidate(*, session_ended=False):
+        nonlocal verified_vendor, verified_frames, carry_identity
+        evidence.update(name=False, id=False)
+        verified_frames = ()
+        carry_identity = False
+        if session_ended:
+            verified_vendor = None
             requests.clear()
-            verified_frames = ()
-        else:
-            for key, (_, _, frames) in list(requests.items()):
-                if frame in frames:
-                    del requests[key]
-            if frame in verified_frames:
-                evidence.update(name=False, id=False)
-                verified_frames = ()
+
+    def detach(frame):
+        nonlocal carry_identity
+        for key, (_, _, frames) in list(requests.items()):
+            if frame in frames:
+                del requests[key]
+        if frame in verified_frames:
+            invalidate()
+            # Chromium can detach the previous document's iframes before committing a main navigation.
+            # Restore the proof only if that pending navigation actually commits to a merchant document.
+            carry_identity = navigation is not None
+
+    def navigated(frame):
+        nonlocal navigation, verified_frames, carry_identity
+        if frame is not page.main_frame:
+            detach(frame)
+            if _is_login_document(frame.url) and frame_path(frame.parent_frame) is not None:
+                invalidate(session_ended=True)
+            return
+        evidence['document'] += 1
+        requests.clear()
+        if not _trusted_merchant_document(page.url):
+            invalidate(session_ended=True)
+            evidence['conflict'] = False
+        elif carry_identity and not evidence['conflict']:
+            evidence.update(name=True, id=True)
+        # The verified identity belongs to the session after a trusted top-level commit,
+        # rather than to the destroyed frame objects from the previous document.
+        verified_frames = ()
+        navigation = None
+        carry_identity = False
+
+    def failed(request):
+        nonlocal navigation, carry_identity
+        requests.pop(id(request), None)
+        if request is navigation:
+            navigation = None
+            carry_identity = False
 
     def started(request):
-        nonlocal sequence
-        if request.resource_type not in ('xhr','fetch') or not _identity_method(request.url):
+        nonlocal sequence, latest_vendor_request, navigation
+        method = _identity_method(request.url) if request.resource_type in ('xhr','fetch') else None
+        if not method and request.resource_type != 'document':
             return
         try:
-            frames = frame_path(request.frame)
+            frame = request.frame
+            if request.resource_type == 'document':
+                if frame is page.main_frame:
+                    if _trusted_merchant_document(request.url):
+                        navigation = request
+                    else:
+                        navigation = None
+                        invalidate(session_ended=True)
+                return
+            frames = frame_path(frame)
         except Exception:
             return  # A service-worker request may have no owning page frame.
         if frames is None:
@@ -242,37 +322,74 @@ def _observe_identity(page, expected_shop_name, expected_shop_id):
         if len(requests) >= 128:
             requests.clear()
         sequence += 1
-        evidence.update(name=False,id=False)
+        if method == 'vendor-identity':
+            latest_vendor_request = sequence
+            invalidate()
         requests[id(request)] = (request,sequence,frames)
 
     def response(resp):
-        nonlocal verified_frames
+        nonlocal verified_vendor, verified_frames
         request = resp.request
+        if request is navigation and resp.status in (401, 403):
+            invalidate(session_ended=True)
+            return
         key = id(request)
         owner = requests.get(key)
         if not owner or owner[0] is not request:
             return
         method = _identity_method(resp.url)
         document = evidence['document']
+        denied = False
+        payload = None
         try:
-            if not method or frame_path(request.frame) != owner[2] or resp.status != 200:
+            if not method or frame_path(request.frame) != owner[2]:
                 return
-            pair = _current_shop_pair(resp.json(),method)
+            if resp.status in (401, 403):
+                denied = True
+            elif 300 <= resp.status < 400:
+                location = getattr(resp, 'headers', {}).get('location')
+                denied = bool(location and _is_login_document(urljoin(resp.url, location)))
+            elif resp.status == 200:
+                payload = resp.json()
+                denied = _auth_denied(payload)
         except Exception:
-            pair = None
+            payload = None
         finally:
             current = requests.pop(key, None)
         if document != evidence['document'] or current is not owner:
             return
-        matches = pair == (str(expected_shop_id),expected_shop_name)
-        if pair is not None and not matches:
+        if denied:
+            invalidate(session_ended=True)
+            return
+
+        records = _identity_records(payload, method)
+        body = payload.get('data', payload) if isinstance(payload, dict) else None
+        if method == 'current-shop-envelope' and isinstance(body, dict):
+            # Explicit envelope fields can reveal an account switch, but only the authoritative
+            # identity objects above can establish a complete shop pair.
+            records.append(body)
+        vendor_ids = {str(item['venderId']) for item in records if
+                      type(item.get('venderId')) in (int, str) and re.fullmatch('[0-9]+', str(item['venderId']))}
+        wrong_shop = any(
+            (item.get('shopId') not in (None, '') and str(item['shopId']) != expected[0]) or
+            (item.get('shopName') not in (None, '') and item['shopName'] != expected[1])
+            for item in records
+        )
+        if wrong_shop or len(vendor_ids) > 1 or (verified_vendor and vendor_ids - {verified_vendor}):
             evidence['conflict'] = True
-        if owner[1] == sequence:
-            evidence.update(name=matches,id=matches)
-            verified_frames = owner[2] if matches else ()
-    page.on('framenavigated',reset)
-    page.on('framedetached',reset)
+            invalidate()
+            return
+        if (not evidence['conflict'] and owner[1] >= latest_vendor_request
+                and _official_host(page.url, {'wares-jdm.jd.com'}) and _current_shop_pair(payload, method) == expected):
+            evidence.update(name=True, id=True)
+            verified_frames = owner[2]
+            if vendor_ids:
+                verified_vendor = next(iter(vendor_ids))
+
+    page.on('framenavigated',navigated)
+    page.on('framedetached',detach)
     page.on('request',started)
+    page.on('requestfailed',failed)
     page.on('response', response)
     return evidence
 

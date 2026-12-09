@@ -321,6 +321,7 @@ def _jingmai_free_result(scoped, jingmai, identity, appeal_delivery):
         status = 'appeal-only' if appeal_delivery else 'no-rejections'
     return {'status': status, 'rows': [], 'shopName': identity['shopName'], 'productTextAppeals': appeal_delivery,
             'jingmaiFirst': jingmai, 'remainingTargets': remaining, 'noPaidGeneration': True,
+            'paidRequestCount': 0,
             'remainingImageSlotCount': sum(len(row['kinds']) for row in remaining),
             'pendingReviewCount': jingmai['submittedSlots']}
 
@@ -531,6 +532,13 @@ def run_rejected_repairs(args,agent=None):
         if getattr(args, 'reference_granularity', None) not in (None, granularity):
             raise ValueError('续跑须使用原修复粒度，保留已有请求和回执。')
         authorized=getattr(args,'authorized_sku_ids',None)
+        products = getattr(args, 'authorized_product_ids', None)
+        if products is not None:
+            requested_spus = set(map(str, products))
+            targeted = {str(row['skuId']) for row in scope['rows'] if str(row['productId']) in requested_spus}
+            if authorized is not None:
+                targeted.intersection_update(map(str, authorized))
+            authorized = sorted(targeted)
         excluded=getattr(args,'excluded_bindings',[])
         skip_spus=sorted(map(str,getattr(args,'excluded_spu_ids',None) or []))
         scope_identity={'authorizedSkuIds':sorted(map(str,authorized)) if authorized is not None else None,'excludedBindings':sorted([str(spu),int(kind)] for spu,kind in excluded)}

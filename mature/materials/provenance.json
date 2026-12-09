@@ -8,10 +8,10 @@
   "upstreamPath": "jd-material-pop",
   "files": {
     "scripts/jd_material_agent.py": {
-      "upstreamCommit": "35cfea091fd24bc317ab87a6e7bab31b75057486",
+      "upstreamCommit": "94d4aee7dafc0b269f207aa52be99fdc381dc9a0",
       "upstreamPath": "jd-material-pop/scripts/jd_material_agent.py",
-      "upstreamSha256": "7073131026cf401a44a84ba15ae94e4addf3701a5c9490e4fd0cdaa988ed97c3",
-      "sha256": "8622f3667badef63741c5ebe345b958dc9afaef49aafd7ec8a0697bfcc1cb6fd",
+      "upstreamSha256": "5c82837cbe2a9063fd123cd546b144d7b5c8657fc3e4bacd57db33548fd51f39",
+      "sha256": "727d0ceccb6bf48d92a9bfc1390ba4659fa280a7f6c0998c5fdef8a802e9715a",
       "adapted": true
     },
     "scripts/jdo_bridge_probe.py": {
@@ -30,10 +30,10 @@
       "adapted": true
     },
     "scripts/pop_browser.py": {
-      "upstreamCommit": "35cfea091fd24bc317ab87a6e7bab31b75057486",
+      "upstreamCommit": "94d4aee7dafc0b269f207aa52be99fdc381dc9a0",
       "upstreamPath": "jd-material-pop/scripts/pop_browser.py",
-      "upstreamSha256": "d5c176eec126e6df8380c50f5324eb76a9c80c21ca21130895d35a2b961b2f1f",
-      "sha256": "b097f22bfd1317bcc9c06601e32fa97a433077128699b7948eb665dddcda7440",
+      "upstreamSha256": "86178aee221ca02aff805a216d6e2d0a5a460a3ee5c17af5011dfc8142f353c5",
+      "sha256": "0eb261a05221f3491d8d1b5a39c0d9cfd1a2c5e5c359a854a8ea95c9482cfa54",
       "adapted": true
     },
     "scripts/pop_cutout.py": {
@@ -42,10 +42,10 @@
       "adapted": false
     },
     "scripts/pop_repair.py": {
-      "upstreamCommit": "35cfea091fd24bc317ab87a6e7bab31b75057486",
+      "upstreamCommit": "94d4aee7dafc0b269f207aa52be99fdc381dc9a0",
       "upstreamPath": "jd-material-pop/scripts/pop_repair.py",
-      "upstreamSha256": "147f2454c64065be41d90e0f9b0f8e3ae126eaef2e18f725664594d5ec0fb6d7",
-      "sha256": "793d2fb4594e370fa995ed21c1756f889e1488fdcd97ab18aa962aa1302112bd",
+      "upstreamSha256": "54aae0ce3db23faf9eb94d459272df9120a80ab512f8be72fc973dc63e88f875",
+      "sha256": "2325bf1bf1d5c309aa63594801ea97b3414638dc0571943c6bfd7d8dfbba3f9c",
       "adapted": true
     },
     "scripts/pop_safety.py": {

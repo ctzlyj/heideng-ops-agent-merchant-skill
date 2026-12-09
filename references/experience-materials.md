@@ -88,6 +88,7 @@
 - **已有Key不是新费用授权。** 实际模型分支会从HEIDENG_MERCHANT_HOME的商家安全存储复用已记住Key；正常已批准生图无需因为入口差异再配置。没有Key时才走with_image_key.py安全输入，不显示解密值；同设备/同系统用户/同状态目录可复用，不能保证上游Key永不失效。
 - **驳回修复默认免费。** 宿主先用 `run materials -- repair-rejected --profile <本店Profile> --expected-shop-name <本店全名> --output-dir <原修复目录> --confirm AUTO_MAINTAIN` 查看候选和原回执。从 `resultFile` 核对候选 SPU 和 SKU。`candidate-preview-required` 表示已找到候选，京麦尚未受理。商家确认本次范围后，沿用原命令与目录，添加 `--jingmai-submit` 直接走本店专用浏览器。工具生成京麦预览、校验提交范围，再提交免费提单。
 - 已受理的任务用原回执核对审核结果。原结果未知时继续对账。免费提单保留剩余 SKU 与槽位；确需新增付费修复时另按已批准范围走 `repair-rejected --paid-generation` 或 `auto-maintain --paid-repairs`。
+- 只修指定链接时，在预览和提交两步都传 `--target-spu-id <SPU>`。多个指定商品可重复传入该参数。
 - **商品本体字误驳回不是生图任务。** 白底/透明的“禁止出现文字信息”先由Agent看图确定来源，不能直接断言是商品本体文字。真实印刷误驳回走原productTextAppeals；模型额外文字允许重新设计本任务提示词修复，原样重复失败方案没有价值。不能把修复分支的缺Key错误推断成“240个白底都必须付费”；具体剩余以repair-scope和remainingTargets为准。申诉清单生成≠已提交申诉。
 - 标题导入后单SPU平台回读已修正为同目标商品/SKU核验，不再与全店集合比较。工具结果仍须区分import-completed-awaiting-review和verified，不用上传数推断真实扣费或信息分已上涨。
 

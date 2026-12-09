@@ -100,6 +100,7 @@ class JingmaiSubmitTests(unittest.TestCase):
         self.assertEqual(receipt['status'],'jingmai-submitted-awaiting-review')
         self.assertEqual(receipt['jingmaiFirst']['submittedSlots'],1)
         self.assertTrue(receipt['noPaidGeneration'])
+        self.assertEqual(receipt['paidRequestCount'],0)
         ledger = json.loads(self.ledger.read_text(encoding='utf8'))
         self.assertEqual(list(ledger['attempts']), ['1:transparent'])
         self.assertEqual(ledger['tasks'][0]['acceptedSkuIds'],['1'])
@@ -109,6 +110,27 @@ class JingmaiSubmitTests(unittest.TestCase):
         self.assertEqual(result['status'],'jingmai-submitted-awaiting-review')
         self.submit.assert_called_once()
         self.model.assert_not_called()
+
+    def test_target_spu_bounds_repair_even_with_other_products_in_the_snapshot(self):
+        self.rows.append({**self.rows[0], 'skuId':'3', 'productId':'99'})
+        self.live['3'] = [material(self.agent,'white','3',4),material(self.agent,'transparent','3',5)]
+        sku_rows = self.client.return_value.skus.return_value + [{'productId':'99','skuId':'3'}]
+        self.client.return_value.skus.side_effect = lambda products: [r for r in sku_rows if r['productId'] in products]
+        out = self.root/'one-spu'
+        flags = ('--target-spu-id','9')
+        code,_ = self.invoke(out,*flags)
+        self.assertEqual(code,2)
+        self.agent.audit_pop_coverage.assert_called_once()
+        self.assertEqual(self.agent.audit_pop_coverage.call_args.kwargs['product_ids'], ['9'])
+        preview = json.loads((out/'repair-result.json').read_text(encoding='utf8'))
+        self.assertEqual(preview['jingmaiFirst']['tasks'][0]['spuIds'], ['9'])
+        self.assertEqual(len(preview['jingmaiFirst']['tasks']),1)
+        self.submit.assert_not_called()
+        code, result = self.invoke(out,*flags,'--jingmai-submit')
+        self.assertEqual(code,0)
+        self.assertEqual(result['jingmaiFirst']['submittedSlots'],1)
+        self.assertEqual(result['paidRequestCount'],0)
+        self.submit.assert_called_once()
 
     def test_unknown_platform_write_does_not_replay_from_another_directory(self):
         def unknown(*_args, receipt_path, **_kwargs):

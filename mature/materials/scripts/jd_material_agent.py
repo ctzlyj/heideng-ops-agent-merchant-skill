@@ -4201,6 +4201,8 @@ def build_parser() -> argparse.ArgumentParser:
     repair.add_argument('--profile-dir', help='Own shop Chrome profile; enables Jingmai batch cutout first for rejected white/transparent')
     repair.add_argument('--jingmai-first', action=argparse.BooleanOptionalAction, default=True)
     repair.add_argument('--jingmai-submit', action='store_true', help='确认原预览范围后，提交京麦免费批量修复；默认只预览和对账。')
+    repair.add_argument('--target-spu-id', dest='authorized_product_ids', action='append',
+                        help='只处理指定商品的驳回槽位。多个商品可重复传入。')
     repair.add_argument('--jingmai-ledger', type=Path)
     repair.add_argument('--exclude-spu-id', dest='excluded_spu_ids', action='append', default=[], help='用户明确不维护的SPU，可重复。')
     auto = sub.add_parser('auto-maintain')
@@ -4347,7 +4349,7 @@ def merchant_result_summary(payload, output_dir, command):
     if command in ('auto-maintain','repair-rejected'):
         payload = {**payload, **visual_review_handoff(output_dir)}
     atomic_json(path, redact(payload))
-    keys = ('status','skuCount','spuCount','noPaidGeneration','remainingImageSlotCount','manualAppealRequired','browserRequired','planReused','verificationMode','manualVerificationRequired','manualVerificationMessage')
+    keys = ('status','skuCount','spuCount','noPaidGeneration','paidRequestCount','remainingImageSlotCount','manualAppealRequired','browserRequired','planReused','verificationMode','manualVerificationRequired','manualVerificationMessage')
     summary = {key: payload[key] for key in keys if key in payload}
     from heideng_merchant.merchant_experience import task_summary
     summary.update(task_summary(payload))

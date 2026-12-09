@@ -5,6 +5,7 @@ from contextlib import nullcontext
 import json
 from pathlib import Path
 import sys
+import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 from unittest.mock import Mock, patch
@@ -20,6 +21,7 @@ import pop_browser as browser
 SHOP = {'shopName': '样例灯具店', 'shopId': '101'}
 IDENTITY = {'code': 200, 'data': {'venderData': {'venderBasicInfo': SHOP}}}
 API = 'https://wares-jdm.jd.com/api?api=dsm.gmall.vender.data.get'
+LOGIN_INFO = 'https://wares-jdm.jd.com/api?method=LoginFacadeService.getLoginInfo'
 SKU = '1234567890'
 SIBLING = '1234567891'
 
@@ -73,6 +75,141 @@ def test_frame_identity_requires_current_trusted_ancestry():
     assert browser._has_shop_identity(page, evidence)
     emit('response', other_shop)
     assert not browser._has_shop_identity(page, evidence)
+
+
+@pytest.fixture
+def identity_events():
+    page = Mock(url=browser.MATERIAL_URL)
+    events = defaultdict(list)
+    page.on.side_effect = lambda event, handler: events[event].append(handler)
+    evidence = browser._observe_identity(page, SHOP['shopName'], SHOP['shopId'])
+
+    def emit(event, item):
+        for handler in events[event]:
+            handler(item)
+
+    def start_reply(url, data, status=200, headers=None):
+        request = SimpleNamespace(url=url, frame=page.main_frame, resource_type='xhr')
+        emit('request', request)
+        return SimpleNamespace(request=request, url=url, status=status, headers=headers or {},
+                               json=Mock(return_value=data))
+
+    return page, evidence, emit, start_reply
+
+
+def test_neutral_login_info_keeps_vendor_proof_regardless_of_request_order(identity_events):
+    page, evidence, emit, start = identity_events
+    vendor = start(API, IDENTITY)
+    # The auxiliary call can start before or after the vendor response without superseding it.
+    tail = start(LOGIN_INFO, {'code': 200, 'data': {'isLogin': True}})
+    emit('response', vendor)
+    assert browser._has_shop_identity(page, evidence)
+    emit('response', tail)
+    tail = start(LOGIN_INFO, {'code': 200, 'data': None})
+    assert browser._has_shop_identity(page, evidence)
+    emit('response', tail)
+    assert browser._has_shop_identity(page, evidence)
+
+
+def test_merchant_navigation_keeps_verified_session_but_rejects_stale_replies(identity_events):
+    page, evidence, emit, start = identity_events
+    emit('response', start(API, IDENTITY))
+    stale = start(LOGIN_INFO, {'code': 403}, 403)
+    previous_document = evidence['document']
+    page.url = 'https://shop.jd.com/jdm/home?next=login-history'
+    emit('framenavigated', page.main_frame)
+    assert evidence['document'] == previous_document + 1
+    assert evidence['id'] and evidence['name']
+    assert not browser._has_shop_identity(page, evidence)  # No writing on the merchant shell.
+    page.url = browser.MATERIAL_URL
+    emit('framenavigated', page.main_frame)
+    emit('response', stale)
+    stale.json.assert_not_called()
+    assert browser._has_shop_identity(page, evidence)
+
+
+@pytest.mark.parametrize(('url','payload','status','headers'), [
+    (LOGIN_INFO, {'data': {'currentShop': {'shopName': '另一家店'}}}, 200, {}),
+    (LOGIN_INFO, {'data': {'currentShop': {'shopId': '102'}}}, 200, {}),
+    (LOGIN_INFO, {'data': {'venderId': '902'}}, 200, {}),
+    (LOGIN_INFO, {'data': {'isLogin': False}}, 200, {}),
+    (LOGIN_INFO, {'code': 401}, 200, {}),
+    (LOGIN_INFO, {'message': '用户未登录'}, 200, {}),
+    (LOGIN_INFO, None, 401, {}),
+    (LOGIN_INFO, None, 403, {}),
+    (LOGIN_INFO, None, 302, {'location': 'https://passport.jd.com/new/login'}),
+])
+def test_identity_change_or_unauthenticated_response_revokes_even_with_pending_match(
+    identity_events, url, payload, status, headers,
+):
+    page, evidence, emit, start = identity_events
+    shop = {**SHOP, 'venderId': '901'}
+    verified = {'code': 200, 'data': {'venderData': {'venderBasicInfo': shop}}}
+    emit('response', start(API, verified))
+    negative = start(url, payload, status, headers)
+    in_flight = start(LOGIN_INFO, {'data': {'currentShop': shop}})
+    assert browser._has_shop_identity(page, evidence)
+    emit('response', negative)
+    emit('response', in_flight)
+    assert not evidence['id'] and not evidence['name']
+    assert not browser._has_shop_identity(page, evidence)
+
+
+@pytest.mark.parametrize('destination', [
+    'https://passport.shop.jd.com/login/index.action', 'https://passport.jd.com/new/login',
+    'https://wares-jdm.jd.com/login/index.action', 'https://shop.jd.com.invalid/forged',
+])
+def test_login_or_departure_clears_identity_even_after_return(identity_events, destination):
+    page, evidence, emit, start = identity_events
+    emit('response', start(API, IDENTITY))
+    assert browser._has_shop_identity(page, evidence)
+    page.url = destination
+    emit('framenavigated', page.main_frame)
+    assert not evidence['id'] and not evidence['name']
+    page.url = browser.MATERIAL_URL
+    emit('framenavigated', page.main_frame)
+    assert not browser._has_shop_identity(page, evidence)
+
+
+def test_trusted_main_navigation_keeps_identity_when_iframe_is_torn_down_in_chromium():
+    playwright = pytest.importorskip('playwright.sync_api')
+    with playwright.sync_playwright() as runtime:
+        if not Path(runtime.chromium.executable_path).exists():
+            pytest.skip('install Playwright Chromium to exercise the DOM fixture')
+        with runtime.chromium.launch() as chromium:
+            page = chromium.new_page(service_workers='block')
+            evidence = browser._observe_identity(page, SHOP['shopName'], SHOP['shopId'])
+            requests = []
+
+            def synthetic(route):
+                url = urlsplit(route.request.url)
+                if url.hostname != 'wares-jdm.jd.com':
+                    return route.abort()
+                if route.request.url == API:
+                    requests.append(route.request.url)
+                    return route.fulfill(json=IDENTITY)
+                if url.path == '/initial':
+                    return route.fulfill(body='<iframe src="/iframe"></iframe>', content_type='text/html')
+                if url.path == '/iframe':
+                    return route.fulfill(body='<p>Merchant iframe</p>', content_type='text/html')
+                if url.path == '/next':
+                    return route.fulfill(body='<p>Next merchant page</p>', content_type='text/html')
+                return route.abort()
+
+            page.route('**/*', synthetic)
+            page.goto('https://wares-jdm.jd.com/initial')
+            with page.expect_event('requestfinished', predicate=lambda request: request.url == API):
+                page.frames[1].evaluate('(url) => fetch(url).then(response => response.json())', API)
+            # The response callbacks can still be reading the body after requestfinished.
+            deadline = time.monotonic() + 2
+            while not browser._has_shop_identity(page, evidence) and time.monotonic() < deadline:
+                page.wait_for_timeout(25)
+            assert browser._has_shop_identity(page, evidence)
+            before = evidence['document']
+            page.goto('https://wares-jdm.jd.com/next')
+            assert evidence['document'] > before
+            assert requests == [API]
+            assert browser._has_shop_identity(page, evidence)
 
 
 def test_null_create_task_receipt_separates_trace_from_task_number():

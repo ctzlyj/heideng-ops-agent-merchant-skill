@@ -47,9 +47,15 @@ class MaterialPageIdentityTests(unittest.TestCase):
                      {'data':{'shopBaseInfo':{'shopId':'101'},'shopName':self.shop['shopName']}},
                      {'data':[self.shop]}, {'data':{'shops':[self.shop]}}, {'data':{'product':self.shop}}):
             with self.subTest(data=data):
+                self.page.url = 'https://passport.shop.jd.com/login/index.action'
+                self.emit('framenavigated',self.page.main_frame)
+                self.page.url = self.b.WARE_LIST_URL
                 self.emit('framenavigated',self.page.main_frame)
                 self.deliver(data)
                 self.assertFalse(self.b._has_shop_identity(self.page,observed))
+        self.page.url = 'https://passport.shop.jd.com/login/index.action'
+        self.emit('framenavigated',self.page.main_frame)
+        self.page.url = self.b.WARE_LIST_URL
         self.emit('framenavigated',self.page.main_frame)
         self.deliver({'code':200,'data':{'shopBaseInfo':self.shop}})
         self.assertTrue(self.b._has_shop_identity(self.page,observed))
@@ -71,7 +77,7 @@ class MaterialPageIdentityTests(unittest.TestCase):
         self.deliver({'data':{'currentShop':self.shop}},url=current)
         self.assertTrue(self.b._has_shop_identity(self.page,evidence))
         self.emit('framenavigated',self.page.main_frame)
-        self.assertFalse(self.b._has_shop_identity(self.page,evidence))
+        self.assertTrue(self.b._has_shop_identity(self.page,evidence))
 
     def test_vendor_identity_api_and_legacy_query_parameters(self):
         for parameter in ('method', 'functionId', 'api'):
