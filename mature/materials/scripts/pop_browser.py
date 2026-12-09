@@ -200,43 +200,78 @@ def _observe_identity(page, expected_shop_name, expected_shop_id):
     evidence = {'name':False,'id':False,'conflict':False,'document':0}
     requests = {}
     sequence = 0
+    verified_frames = ()
+
+    def frame_path(frame):
+        if not _official_host(page.url, {'wares-jdm.jd.com'}) or 'login' in page.url.lower():
+            return None
+        ancestors = []
+        while frame is not page.main_frame:
+            if (frame is None or frame.is_detached()
+                    or not _official_host(frame.url, {'wares-jdm.jd.com', 'jingmai.jd.com', 'shop.jd.com'})
+                    or 'login' in frame.url.lower()):
+                return None
+            ancestors.append(frame)
+            frame = frame.parent_frame
+        return tuple(ancestors)
+
     def reset(frame):
+        nonlocal verified_frames
         if frame is page.main_frame:
             evidence.update(name=False,id=False,conflict=False,document=evidence['document']+1)
             requests.clear()
+            verified_frames = ()
+        else:
+            for key, (_, _, frames) in list(requests.items()):
+                if frame in frames:
+                    del requests[key]
+            if frame in verified_frames:
+                evidence.update(name=False, id=False)
+                verified_frames = ()
+
     def started(request):
         nonlocal sequence
         if request.resource_type not in ('xhr','fetch') or not _identity_method(request.url):
             return
         try:
-            if request.frame is not page.main_frame or not _official_host(page.url,{'wares-jdm.jd.com'}):
-                return
+            frames = frame_path(request.frame)
         except Exception:
             return  # A service-worker request may have no owning page frame.
+        if frames is None:
+            return
         if len(requests) >= 128:
             requests.clear()
         sequence += 1
         evidence.update(name=False,id=False)
-        requests[id(request)] = (request,sequence)
+        requests[id(request)] = (request,sequence,frames)
+
     def response(resp):
+        nonlocal verified_frames
         request = resp.request
-        owner = requests.pop(id(request),None)
-        if not owner or owner[0] is not request or owner[1] != sequence:
+        key = id(request)
+        owner = requests.get(key)
+        if not owner or owner[0] is not request:
             return
         method = _identity_method(resp.url)
         document = evidence['document']
         try:
-            if (not method or request.frame is not page.main_frame or not _official_host(page.url,{'wares-jdm.jd.com'})
-                    or resp.status != 200):
+            if not method or frame_path(request.frame) != owner[2] or resp.status != 200:
                 return
             pair = _current_shop_pair(resp.json(),method)
         except Exception:
             pair = None
-        if document != evidence['document'] or owner[1] != sequence:
+        finally:
+            current = requests.pop(key, None)
+        if document != evidence['document'] or current is not owner:
             return
         matches = pair == (str(expected_shop_id),expected_shop_name)
-        evidence.update(name=matches,id=matches,conflict=evidence['conflict'] or (pair is not None and not matches))
+        if pair is not None and not matches:
+            evidence['conflict'] = True
+        if owner[1] == sequence:
+            evidence.update(name=matches,id=matches)
+            verified_frames = owner[2] if matches else ()
     page.on('framenavigated',reset)
+    page.on('framedetached',reset)
     page.on('request',started)
     page.on('response', response)
     return evidence
@@ -328,18 +363,26 @@ class BatchQueueBusy(ValueError):
     """Platform explicitly reports an earlier task still queued or running."""
 
 
-def validate_batch_receipt(value):
+def validate_batch_receipt(value, *, headers=None):
+    if not isinstance(value, dict):
+        raise ValueError('Batch task did not return an accepted business receipt')
     code = str(value.get('code'))
     message = str(value.get('msg') or value.get('message') or '')
     if code == '201' and '存在' in message and ('等待执行' in message or '执行中' in message):
         raise BatchQueueBusy('已有等待或执行中的任务，先核原任务和目标槽位')
-    if code != '200':
+    if code != '200' or value.get('success') is False:
         raise ValueError('Batch task did not return an accepted business receipt')
     result = {'code': 200, 'accepted': True}
     data = value.get('data')
     task = data.get('taskId') if isinstance(data, dict) else data
     if isinstance(task, (str, int)) and str(task).isdecimal():
         result['taskId'] = str(task)
+    # New createTask responses can acknowledge the request without allocating a task ID.
+    headers = {name.lower(): header for name, header in (headers or {}).items()}
+    for trace in (value.get('traceId'), headers.get('x-trace-id'), headers.get('trace-id'), headers.get('x-request-id')):
+        if isinstance(trace, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}', trace):
+            result['traceId'] = trace
+            break
     return result
 
 def batch_coverage(targets,chunks):
@@ -422,7 +465,7 @@ def submit_batch_cutout(profile_dir: str, *, mode: str='sku-white', max_pages: i
                 save_batch_receipt(receipt_path,target_sku_ids or ids,{'attemptId':attempt_id,'status':'intent','skuIds':list(map(str,ids)),'mode':mode})
                 try:
                     response = route.fetch()
-                    value = validate_batch_receipt(response.json())
+                    value = validate_batch_receipt(response.json(), headers=response.headers)
                 except BatchQueueBusy:
                     save_batch_receipt(receipt_path,target_sku_ids or ids,{'attemptId':attempt_id,'status':'queue-busy','skuIds':list(map(str,ids)),'mode':mode})
                     route.fulfill(response=response)
@@ -511,6 +554,117 @@ def repair_payload_ok(payload, mode, expected_skus):
     return set(map(str, param.get('businessIdList') or [])) == set(map(str, expected_skus)) and bool(expected_skus)
 
 
+def _select_repair_spus(page, spus):
+    return page.evaluate(r"""(spus) => {
+        const wanted = new Set(spus), parents = new Map();
+        for (const row of document.querySelectorAll('tbody > tr')) {
+            if (!row.getClientRects().length || getComputedStyle(row).visibility !== 'visible'
+                || !row.querySelector(':scope > td') || row.closest('table').closest('tr')) continue;
+            const ownText = [...row.cells].filter(cell => !cell.querySelector('tr'))
+                .map(cell => cell.innerText).join('\n');
+            if (/(?:^|[\s，,])(?:SKU(?:\s*(?:ID|编码))?|规格编码)\s*[:：]\s*\d+/i.test(ownText)) continue;
+            const codes = new Set([...ownText.matchAll(/商品编码\s*[:：]\s*(\d+)/g)].map(m => m[1]));
+            const controls = [...row.querySelectorAll('input[type=checkbox]')]
+                .filter(control => control.closest('tr') === row && !control.disabled);
+            if (codes.size !== 1 || controls.length !== 1) continue;
+            const [id] = codes;
+            if (parents.has(id)) return [];
+            parents.set(id, controls[0]);
+        }
+        if (spus.some(id => !parents.has(id))) return [];
+        for (const [id, control] of parents) {
+            if (control.checked !== wanted.has(id)) control.click();
+        }
+        if ([...parents].some(([id, control]) => !control.isConnected || control.checked !== wanted.has(id))) return [];
+        return spus;
+    }""", spus)
+
+
+def _repair_dialog_action(page, action, value=None):
+    return page.evaluate(r"""([action, value]) => {
+        const visible = el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
+        const text = el => (el.innerText || '').trim();
+        const settings = [...document.querySelectorAll('.smart-setting')].filter(visible);
+        if (settings.length > 1) return false;
+        const root = settings[0];
+        const button = (scope, labels) => [...scope.querySelectorAll('button, [role=button]')]
+            .filter(el => visible(el) && !el.disabled && el.getAttribute('aria-disabled') !== 'true'
+                && labels.includes(text(el)));
+        if (action === 'configure') {
+            if (!root) return false;
+            const controls = (scope, match) => [...scope.querySelectorAll('label')]
+                .filter(label => visible(label) && match(text(label)))
+                .map(label => label.control)
+                .filter(control => control?.matches('input:is([type=radio],[type=checkbox])'));
+            const protection = controls(root, name => name.includes('不替换'));
+            if (protection.length !== 1) return false;
+            const [protect] = protection;
+            if (!protect.checked) protect.click();
+            for (const [kind, label] of [['white','白底图'], ['transparent','透明图']]) {
+                const rows = [...root.querySelectorAll('.smart-setting-row')].filter(row =>
+                    visible(row) && row.querySelector('.label')?.textContent.trim() === label);
+                const source = value[kind];
+                if (!source && !rows.length) continue;
+                if (rows.length !== 1) return false;
+                const [row] = rows;
+                const wanted = kind === 'white' ? (source === 'main' ? '张主图抠图并填充' : '透明图填充')
+                    : (source === 'main' ? '张主图抠图' : '使用SKU白底图抠图');
+                const options = controls(row, name => /抠图|填充/.test(name));
+                const selected = source ? controls(row, name => name.includes(wanted)) : [];
+                if (source && selected.length !== 1) return false;
+                for (const option of options) {
+                    if (option.type === 'checkbox' && option !== selected[0] && option.checked) {
+                        option.click();
+                        if (option.checked) return false;
+                    }
+                }
+                const [choice] = selected;
+                if (choice && !choice.checked) choice.click();
+                if (choice && !choice.checked) return false;
+                if (source === 'main') {
+                    const index = row.querySelector('input:not([type]), input[type=text], input[type=number]');
+                    if (!index) return false;
+                    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                    setter.call(index, '1');
+                    index.dispatchEvent(new Event('input', {bubbles:true}));
+                    index.dispatchEvent(new Event('change', {bubbles:true}));
+                }
+            }
+            return protect.checked;
+        }
+        const labels = action === 'preview' ? ['生成预览'] : ['保存','确定'];
+        const shell = 'dialog,[role=dialog],[aria-modal=true],.ant-modal,.next-dialog,.el-dialog,.jdm-dialog,[class*=modal-content],[class*=drawer-content]';
+        const skuRows = scope => [...scope.querySelectorAll('tr')].filter(visible)
+            .map(row => (text(row).match(/SKU\s*[:：]\s*(\d{8,})/) || [])[1]).filter(Boolean);
+        const previewDialogs = [...document.querySelectorAll(shell)].filter(el =>
+            action !== 'preview' && visible(el) && button(el, labels).length && skuRows(el).length
+                && ((root && el.contains(root)) || text(el).includes('智能设置')
+                    || text(el).includes('展开预览') || value?.some(id => skuRows(el).includes(id))));
+        const relevant = previewDialogs.filter(el => !previewDialogs.some(child => child !== el && el.contains(child)));
+        if (relevant.length > 1) return false;
+        let dialog = relevant[0] || root?.closest(shell);
+        if (!dialog && root) {
+            for (let el = root; el && !el.matches('body,html'); el = el.parentElement) {
+                if (button(el, labels).length) {
+                    dialog = el;
+                    break;
+                }
+            }
+        }
+        if (!dialog) return false;
+        if (action === 'expand') {
+            const links = [...dialog.querySelectorAll('span,a,button')].filter(el => visible(el) && text(el) === '展开预览');
+            links.at(-1)?.click();
+            return links.length;
+        }
+        if (action === 'skus') return skuRows(dialog);
+        const buttons = button(dialog, labels);
+        if (buttons.length !== 1) return false;
+        buttons[0].click();
+        return true;
+    }""", [action, value])
+
+
 def submit_jingmai_repair_batch(profile_dir, spu_skus, mode, *, expected_shop_name, expected_shop_id,
                                 receipt_path, exclude_skus=(), wait_ms=12000, preview_timeout=90, dry_run=False):
     """One Jingmai batch-image task for <=10 SPUs. Preview first; preview failures and excluded SKUs are
@@ -532,7 +686,7 @@ def submit_jingmai_repair_batch(profile_dir, spu_skus, mode, *, expected_shop_na
             page = context.pages[0] if context.pages else context.new_page()
             evidence = _observe_identity(page, expected_shop_name, expected_shop_id)
             preview = {}
-            state = {'expected': None, 'seen': [], 'receipt': None}
+            state = {'expected': None, 'seen': [], 'receipt': None, 'sent': False}
 
             def on_response(resp):
                 body = resp.request.post_data or ''
@@ -546,7 +700,7 @@ def submit_jingmai_repair_batch(profile_dir, spu_skus, mode, *, expected_shop_na
             page.on('response', on_response)
 
             def guard(route):
-                if not _has_shop_identity(page,evidence):
+                if state['sent'] or not _has_shop_identity(page,evidence):
                     return route.abort()
                 try:
                     payload = json.loads(route.request.post_data or '{}')
@@ -560,9 +714,10 @@ def submit_jingmai_repair_batch(profile_dir, spu_skus, mode, *, expected_shop_na
                          'previewFailures': {k: v for k, v in preview.items() if v},
                          'shopName': expected_shop_name, 'shopId': str(expected_shop_id), 'createdAt': int(time.time())}
                 _save_receipt(receipt_path, saved)
+                state['sent'] = True
                 try:
                     response = route.fetch()
-                    value = validate_batch_receipt(response.json())
+                    value = validate_batch_receipt(response.json(), headers=response.headers)
                 except BatchQueueBusy:
                     saved['status'] = 'queue-busy'; _save_receipt(receipt_path, saved)
                     state['receipt'] = saved
@@ -571,7 +726,7 @@ def submit_jingmai_repair_batch(profile_dir, spu_skus, mode, *, expected_shop_na
                 except Exception:
                     saved['status'] = 'unknown'; _save_receipt(receipt_path, saved)
                     route.abort(); return
-                saved.update(status='task-accepted', receipt=value); _save_receipt(receipt_path, saved)
+                saved.update(status='task-accepted', receipt={'httpStatus': response.status, **value}); _save_receipt(receipt_path, saved)
                 state['receipt'] = saved
                 route.fulfill(response=response)
             page.route('**/*createTask*', guard)
@@ -583,44 +738,30 @@ def submit_jingmai_repair_batch(profile_dir, spu_skus, mode, *, expected_shop_na
             if not _has_shop_identity(page,evidence):
                 raise RuntimeError('Target shop browser identity/login could not be verified; no submission')
             page.locator('input[placeholder*="多个可"]:visible').first.fill(','.join(spus))
-            page.get_by_text('查询', exact=True).first.click()
+            page.get_by_text('查询', exact=True).filter(visible=True).first.click()
             page.wait_for_timeout(5000)
-            checked = page.evaluate(r"""(spus) => { const out=[]; for (const tr of document.querySelectorAll('tr')) { const m=(tr.innerText||'').match(/商品编码：(\d+)/); const cb=tr.querySelector('input[type=checkbox]'); if(!m||!cb) continue; const want=spus.includes(m[1]); if(want!==cb.checked) cb.click(); if(cb.checked) out.push(m[1]); } return [...new Set(out)]; }""", spus)
+            checked = _select_repair_spus(page, spus)
             if set(checked) != set(spus):
                 raise RuntimeError('Exact SPU selection failed; no submission')
-            page.get_by_text('批量图片', exact=True).first.click()
+            page.get_by_text('批量图片', exact=True).filter(visible=True).first.click()
             page.wait_for_timeout(3500)
-            plan = JINGMAI_REPAIR_MODES[mode]
-            configured = page.evaluate(r"""(plan) => {
-              const root=document.querySelector('.smart-setting'); if(!root) return 'no dialog';
-              const setv=(i,v)=>{const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;s.call(i,v);i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));};
-              const top=[...root.querySelectorAll('label')].find(l=>(l.innerText||'').includes('不替换')); const p=top&&top.querySelector('input'); if(!p) return 'no protect'; if(!p.checked) p.click();
-              for (const [label,src] of Object.entries(plan)) {
-                const row=[...root.querySelectorAll('.smart-setting-row')].find(x=>(x.querySelector('.label')?.textContent||'').trim()===(label==='white'?'白底图':'透明图'));
-                if(!row) return 'no row '+label;
-                const want=label==='white'?(src==='main'?'张主图抠图并填充':'透明图填充'):(src==='main'?'张主图抠图':'使用SKU白底图抠图');
-                const lab=[...row.querySelectorAll('label')].find(l=>(l.innerText||'').includes(want)); const c=lab&&lab.querySelector('input'); if(!c) return 'no option '+want; if(!c.checked) c.click();
-                if(src==='main'){const i=row.querySelector('input[type=text]'); if(!i) return 'no index'; setv(i,'1');}
-              }
-              return p.checked?'ok':'protect off';
-            }""", plan)
-            if configured != 'ok':
-                raise RuntimeError('Batch dialog configuration failed: ' + str(configured))
-            page.evaluate("()=>{const b=[...document.querySelectorAll('button')].find(x=>(x.innerText||'').trim()==='生成预览'&&x.offsetParent);b&&b.click()}")
+            if not _repair_dialog_action(page, 'configure', JINGMAI_REPAIR_MODES[mode]):
+                raise RuntimeError('Batch dialog configuration failed; no submission')
+            if not _repair_dialog_action(page, 'preview'):
+                raise RuntimeError('Batch preview button not found in the active dialog; no submission')
             deadline = time.monotonic() + preview_timeout
             while time.monotonic() < deadline and not all_skus.issubset(preview):
                 page.wait_for_timeout(2000)
             # Each SPU group only renders its first SKU until expanded; expand every group.
             for _ in range(len(spus) + 2):
-                clicked = page.evaluate("()=>{const e=[...document.querySelectorAll('span,a,button')].filter(x=>(x.innerText||'').trim()==='展开预览'&&x.offsetParent);if(!e.length)return 0;e[0].click();return e.length}")
+                clicked = _repair_dialog_action(page, 'expand', sorted(all_skus))
                 page.wait_for_timeout(1200)
                 if not clicked:break
-            visible = set(page.evaluate(r"""()=>[...document.querySelectorAll('tr')].filter(t=>t.offsetParent).map(t=>((t.innerText||'').match(/SKU[:：]\s*(\d{8,})/)||[])[1]).filter(Boolean)"""))
+            visible = set(_repair_dialog_action(page, 'skus', sorted(all_skus)) or ())
             if not all_skus.issubset(visible):
                 raise RuntimeError('Preview did not render every target SKU; no submission')
             # The UI only submits fully selected SPU groups; keep every SKU checked and rely on
             # excitMaterialNotReplace="0" so approved/pending siblings are never replaced.
-            visible = set(page.evaluate(r"""()=>[...document.querySelectorAll('tr')].filter(t=>t.offsetParent).map(t=>((t.innerText||'').match(/SKU[:：]\s*(\d{8,})/)||[])[1]).filter(Boolean)"""))
             expected = visible
             failures = {k: v for k, v in preview.items() if v}
             if not (expected - set(failures)) & all_skus:
@@ -628,7 +769,8 @@ def submit_jingmai_repair_batch(profile_dir, spu_skus, mode, *, expected_shop_na
                 if not dry_run:_save_receipt(receipt_path, result)
                 return result
             state['expected'] = expected
-            page.evaluate("()=>{const b=[...document.querySelectorAll('button')].filter(x=>(x.innerText||'').trim()==='保存'&&x.offsetParent);b.length&&b[0].click()}")
+            if not _repair_dialog_action(page, 'save', sorted(expected)):
+                raise RuntimeError('Batch submission button not found in the active dialog')
             page.wait_for_timeout(6000)
             if dry_run:
                 return {'status': 'dry-run', 'mode': mode, 'expectedSkuIds': sorted(expected), 'previewFailures': failures, 'payloads': state['seen']}

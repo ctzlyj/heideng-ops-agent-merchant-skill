@@ -1,6 +1,7 @@
 """A merchant-owned browser decides a synthetic quote while the normal host command returns."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, redirect_stdout
+import ctypes
 from hashlib import sha256
 from io import StringIO
 import json
@@ -14,8 +15,9 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib import error, parse, request
 
 from heideng_merchant import fee_consent, fee_wait
@@ -278,6 +280,46 @@ class FeeWaitTests(unittest.TestCase):
             self.assertFalse(self.output.exists())
             self.assertFalse((self.state/'fee-consents').exists())
 
+    def test_native_uses_persisted_deadline_and_timeout_returns_expired_receipt(self):
+        with patch.object(fee_wait.time, 'time', return_value=1000.25), \
+                patch.object(fee_consent, '_ask_merchant', return_value=None) as dialog:
+            args = [*self.args, '--ui', 'native']
+            code, receipt = self.cli(args)
+            self.assertEqual((code, receipt['status'], receipt['expiresAt']), (0, 'expired', 1300))
+            self.assertEqual(dialog.call_args.kwargs, {'expires_at':1300})
+            self.assertEqual(self.cli(args)[1]['requestId'], receipt['requestId'])
+            dialog.assert_called_once()
+            self.assertFalse(self.output.exists())
+            self.assertFalse((self.state/'fee-consents').exists())
+
+    def test_late_native_yes_still_cannot_approve(self):
+        now = 1000.25
+
+        def late_reply(_message, *, expires_at):
+            nonlocal now
+            now = expires_at
+            return True
+
+        with patch.object(fee_wait.time, 'time', side_effect=lambda: now), \
+                patch.object(fee_consent, '_ask_merchant', side_effect=late_reply):
+            code, receipt = self.cli([*self.args, '--ui', 'native', '--wait-seconds', '15'])
+        self.assertEqual((code, receipt['status'], receipt['expiresAt']), (0, 'expired', 1015))
+        self.assertFalse(self.output.exists())
+        self.assertFalse((self.state/'fee-consents').exists())
+
+    def test_windows_dialog_uses_native_timeout_and_never_turns_it_into_approval(self):
+        native = Mock(side_effect=[32000, 6, 7])
+        user32 = SimpleNamespace(MessageBoxTimeoutW=native)
+        with patch.object(fee_consent, 'os', SimpleNamespace(name='nt')), \
+                patch.object(ctypes, 'windll', SimpleNamespace(user32=user32), create=True), \
+                patch.object(fee_consent.time, 'time', return_value=1000.25):
+            for expected in (None, True, False):
+                with self.subTest(expected=expected):
+                    self.assertIs(fee_consent._ask_merchant('fixture', expires_at=1002), expected)
+                    self.assertEqual(native.call_args.args[-1], 1750)
+            self.assertIsNone(fee_consent._ask_merchant('expired', expires_at=1000))
+            self.assertEqual(native.call_count, 3)
+
     def test_explicit_native_retires_pending_page_before_showing_one_dialog(self):
         proofs = {}
         opened = threading.Event()
@@ -295,7 +337,7 @@ class FeeWaitTests(unittest.TestCase):
             self.assertEqual(self.cli(self.args)[1]['requestId'], old)
             self.assertTrue(opened.wait(5))
 
-            def approve_native(_message):
+            def approve_native(_message, *, expires_at):
                 stale = fee_wait.finish(self.state, old, 'approved', proofs[old])
                 self.assertEqual(stale['status'], 'superseded')
                 self.assertFalse(self.output.exists())
@@ -303,6 +345,7 @@ class FeeWaitTests(unittest.TestCase):
                 waiting = self.cli(self.args)[1]
                 self.assertEqual(waiting['requestId'], stale['replacementRequestId'])
                 self.assertEqual(waiting['status'], 'awaiting-merchant')
+                self.assertEqual(waiting['expiresAt'], expires_at)
                 return True
 
             with patch.object(fee_consent, '_ask_merchant', side_effect=approve_native) as dialog:

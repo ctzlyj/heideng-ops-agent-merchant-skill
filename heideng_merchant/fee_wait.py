@@ -224,7 +224,7 @@ def _valid_proof(pointer, proof):
 
 
 def finish(state, request_id, action, proof):
-    if action not in ('approved','declined','cancelled','ui-unavailable','interrupted','response-unverified'):
+    if action not in ('approved','declined','expired','cancelled','ui-unavailable','interrupted','response-unverified'):
         raise ValueError('无效费用决定')
     path, index = _source(state,request_id)
     with FileLock(index.with_suffix('.lock')):

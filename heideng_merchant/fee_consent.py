@@ -3,6 +3,7 @@ import os
 import hashlib
 import json
 import re
+import time
 import uuid
 from pathlib import Path
 
@@ -101,15 +102,32 @@ def charge_attempt(approval, *, directory, fingerprint, intent, unit=None, retry
         atomic_json(path, record)
 
 
-def _ask_merchant(message):
+def _ask_merchant(message, *, expires_at):
+    """Return True for approval, False for decline, or None at the receipt's deadline."""
+    title = '黑灯 · 确认本次生图费用'
+    timeout_ms = int((expires_at - time.time()) * 1000)
+    if timeout_ms <= 0:
+        return None
     if os.name == 'nt':
         import ctypes
-        # YES/NO, default No, foreground, topmost. Works even without Tk installed.
-        return ctypes.windll.user32.MessageBoxW(None, message, '黑灯 · 确认本次生图费用',
-                                                 0x04 | 0x100 | 0x10000 | 0x40000) == 6
+        from ctypes import wintypes
+        native = getattr(ctypes.windll.user32, 'MessageBoxTimeoutW', None)
+        if native is not None:
+            native.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                               wintypes.UINT, wintypes.WORD, wintypes.DWORD]
+            native.restype = ctypes.c_int
+            # YES/NO, default No, foreground, topmost. Windows closes this box on timeout.
+            result = native(None, message, title, 0x04 | 0x100 | 0x10000 | 0x40000, 0, timeout_ms)
+            if result:
+                return None if result == 32000 else result == 6
+
+    return _ask_tk(message, title, expires_at)
+
+
+def _ask_tk(message, title, expires_at):
     try:
         import tkinter as tk
-        from tkinter import messagebox
+        from tkinter import ttk
         root = tk.Tk()
     except (ImportError, RuntimeError, OSError) as error:
         raise ValueError('当前无法显示商家费用确认窗口，请在商家桌面前台打开') from error
@@ -120,8 +138,39 @@ def _ask_merchant(message):
         raise ValueError('当前无法显示商家费用确认窗口，请在商家桌面前台打开') from error
     try:
         root.withdraw()
+        root.title(title)
+        root.resizable(False, False)
+        frame = ttk.Frame(root, padding=20)
+        frame.pack(fill='both')
+        ttk.Label(frame, text=message, wraplength=520, justify='left').pack(anchor='w')
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill='x', pady=(16, 0))
+        decision = None
+
+        def finish(value):
+            nonlocal decision
+            decision = value
+            root.quit()
+
+        ttk.Button(buttons, text='批准本次费用', command=lambda: finish(True)).pack(side='right')
+        cancel = ttk.Button(buttons, text='暂不批准', command=lambda: finish(False))
+        cancel.pack(side='right', padx=(0, 8))
+        root.bind('<Escape>', lambda _event: finish(False))
+        root.protocol('WM_DELETE_WINDOW', lambda: finish(False))
+        root.update_idletasks()
+        x = max(0, (root.winfo_screenwidth() - root.winfo_reqwidth()) // 2)
+        y = max(0, (root.winfo_screenheight() - root.winfo_reqheight()) // 2)
+        root.geometry(f'+{x}+{y}')
+        timeout_ms = int((expires_at - time.time()) * 1000)
+        if timeout_ms <= 0:
+            return None
+        root.after(timeout_ms, root.quit)
         root.attributes('-topmost', True)
-        return messagebox.askyesno('黑灯 · 确认本次生图费用', message, parent=root, default='no')
+        root.deiconify()
+        root.lift()
+        root.after_idle(cancel.focus_force)
+        root.mainloop()
+        return decision
     finally:
         root.destroy()
 
@@ -265,16 +314,21 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
                 'nextAction':'当前连接未提供会话费用表单。对同一报价调用 confirm-image-fee 使用本机确认页。'}
     if not proof or mode == 'page':
         return fee_wait.status(state, wait)
+    receipt = fee_wait.status(state, wait)
     if mode == 'chat':
-        receipt = fee_wait.status(state, wait)
         present_chat(wait, proof, '\n\n'.join(lines), receipt['expiresAt'])
         return receipt
+    if receipt['status'] != 'awaiting-merchant':
+        return receipt
     try:
-        accepted = _ask_merchant('\n\n'.join(lines))
+        accepted = _ask_merchant('\n\n'.join(lines), expires_at=receipt['expiresAt'])
     except (OSError, RuntimeError, ValueError):
         fee_wait.finish(state, wait, 'ui-unavailable',proof)
         raise
-    decision = fee_wait.finish(state, wait, 'approved' if accepted else 'declined',proof)
+    action = 'expired' if accepted is None else 'approved' if accepted else 'declined'
+    decision = fee_wait.finish(state, wait, action, proof)
+    if decision['status'] == 'expired':
+        return decision
     if decision['status'] != 'approved':
         raise ValueError('商家未批准本次生图费用，可继续免费工作')
     return approval

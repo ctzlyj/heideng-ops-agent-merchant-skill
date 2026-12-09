@@ -106,7 +106,7 @@ class MaterialPageIdentityTests(unittest.TestCase):
             first=visible_input if selector.endswith(':visible') else hidden_input
         )
         sku = '1234567890'
-        self.page.evaluate.side_effect = [['11'], 'ok', None, 0, [sku], [sku], None]
+        self.page.evaluate.side_effect = [['11'], True, True, 0, [sku], True]
         context = Mock(pages=[self.page])
         with (
             patch.object(self.b, '_playwright', return_value=lambda: nullcontext(Mock())),
