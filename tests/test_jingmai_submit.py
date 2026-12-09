@@ -30,6 +30,10 @@ def material(kind, sku, status):
 class JingmaiSubmitTests(unittest.TestCase):
     def setUp(self):
         self.stack = self.enterContext(ExitStack())
+        # main() dispatches through sys.modules; earlier regression fixtures may reload these modules.
+        self.stack.enter_context(patch.dict(sys.modules, {
+            'jd_material_agent': agent, 'pop_browser': browser, 'pop_repair': repair,
+        }))
         self.root = Path(self.stack.enter_context(TemporaryDirectory()))
         self.ledger = self.root/'ledger.json'
         self.profile = self.root/'browser'
