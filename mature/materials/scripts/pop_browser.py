@@ -496,7 +496,8 @@ def validate_batch_receipt(value, *, headers=None):
         result['taskId'] = str(task)
     # New createTask responses can acknowledge the request without allocating a task ID.
     headers = {name.lower(): header for name, header in (headers or {}).items()}
-    for trace in (value.get('traceId'), headers.get('x-trace-id'), headers.get('trace-id'), headers.get('x-request-id')):
+    for trace in (value.get('dsm-trace-id'), value.get('traceId'), headers.get('dsm-trace-id'),
+                  headers.get('x-trace-id'), headers.get('trace-id'), headers.get('x-request-id')):
         if isinstance(trace, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}', trace):
             result['traceId'] = trace
             break

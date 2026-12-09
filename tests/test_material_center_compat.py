@@ -213,6 +213,9 @@ def test_trusted_main_navigation_keeps_identity_when_iframe_is_torn_down_in_chro
 
 
 def test_null_create_task_receipt_separates_trace_from_task_number():
+    assert browser.validate_batch_receipt({'code': 200, 'data': None, 'dsm-trace-id': '1234567.11223.12345678901234567'}) == {
+        'code': 200, 'accepted': True, 'traceId': '1234567.11223.12345678901234567',
+    }
     assert browser.validate_batch_receipt({'code': '200', 'data': None, 'traceId': 'request-a1'}) == {
         'code': 200, 'accepted': True, 'traceId': 'request-a1',
     }

@@ -30,10 +30,10 @@
       "adapted": true
     },
     "scripts/pop_browser.py": {
-      "upstreamCommit": "fd99c306e0bd6588ffe0209e280bf40c5cc5c733",
+      "upstreamCommit": "aade4fbaafe499d831dcb8a5184749821b0e77f4",
       "upstreamPath": "jd-material-pop/scripts/pop_browser.py",
-      "upstreamSha256": "85e237f5cb654c67442759d959c709dd4327a04c898dbecf4da2feb8fc2c43ba",
-      "sha256": "edd9616abe87ae1aaefa3833af618771f62f21bc81ac9fb2547d7e81c8a0db2e",
+      "upstreamSha256": "1642c1064f34eadee9d527d833813bfb39d7e6a21c5ab2476366a38ea880ecb8",
+      "sha256": "d31597115a4e512fd6db5e54a191403fd6d3adf7f5d05a5e75bb3cf7dc325adf",
       "adapted": true
     },
     "scripts/pop_cutout.py": {
