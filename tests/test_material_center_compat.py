@@ -232,7 +232,7 @@ PAGE = r"""<!doctype html><meta charset="utf-8">
 <table hidden>
   <thead><tr><th>商品编码：11 <input type="checkbox" id="header"></th></tr></thead>
   <tbody>
-    <tr><td><input type="checkbox" id="parent"></td><td>商品编码：11</td></tr>
+    <tr class="group-header-tr"><th colspan="2"><label><input type="checkbox" id="parent">商品编码：11</label></th></tr>
     <tr><td><input type="checkbox" id="other" checked></td><td>商品编码：110</td></tr>
     <tr><td><input type="checkbox" id="child"></td><td>商品编码：11 SKU：1234567890</td></tr>
     <tr><td><input type="checkbox" id="different"></td><td>商品编码：111</td></tr>

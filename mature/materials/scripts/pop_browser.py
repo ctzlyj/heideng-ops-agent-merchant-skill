@@ -676,7 +676,7 @@ def _select_repair_spus(page, spus):
         const wanted = new Set(spus), parents = new Map();
         for (const row of document.querySelectorAll('tbody > tr')) {
             if (!row.getClientRects().length || getComputedStyle(row).visibility !== 'visible'
-                || !row.querySelector(':scope > td') || row.closest('table').closest('tr')) continue;
+                || !row.cells.length || row.closest('table').closest('tr')) continue;
             const ownText = [...row.cells].filter(cell => !cell.querySelector('tr'))
                 .map(cell => cell.innerText).join('\n');
             if (/(?:^|[\s，,])(?:SKU(?:\s*(?:ID|编码))?|规格编码)\s*[:：]\s*\d+/i.test(ownText)) continue;
@@ -858,7 +858,12 @@ def submit_jingmai_repair_batch(profile_dir, spu_skus, mode, *, expected_shop_na
             page.locator('input[placeholder*="多个可"]:visible').first.fill(','.join(spus))
             page.get_by_text('查询', exact=True).filter(visible=True).first.click()
             page.wait_for_timeout(5000)
-            checked = _select_repair_spus(page, spus)
+            for attempt in range(12):
+                checked = _select_repair_spus(page, spus)
+                if set(checked) == set(spus):
+                    break
+                if attempt < 11:
+                    page.wait_for_timeout(1000)
             if set(checked) != set(spus):
                 raise RuntimeError('Exact SPU selection failed; no submission')
             page.get_by_text('批量图片', exact=True).filter(visible=True).first.click()
