@@ -13,6 +13,7 @@ import jdo_listing_mvp as api
 import jd_product_pipeline as pipeline
 import matrix_listing as matrix
 from . import owned_product_copy as copy
+from .original_application import application_stage
 from .safety import atomic_json, file_sha, read_json, safe_join
 from .shop_copy_delivery import capture_freight
 from .sale_value_order import publication_rows
@@ -682,13 +683,13 @@ def application_observation(pid, apply_id=None, detail=None):
     if any(k in row and str(row[k])!=str(store.get(k,'')) for row in (detail,product,info) for k in ('shopId','venderId')):
         raise ValueError('原申请中的店铺标识与当前目标店不符')
     if str(product.get('productId')) != str(pid) or (
-            apply_id and info.get('applyId') and str(info['applyId']) != str(apply_id)):
+            apply_id is not None and str(info.get('applyId')) != str(apply_id)):
         raise ValueError('审核回执没有对应到本次目标商品和申请')
-    status = {k:info[k] for k in ('applyId','draftComputeStatus','applyStatus','keeperStatus') if k in info}
+    status = {k:info[k] for k in ('applyId','draftComputeStatus','applyStatus','keeperStatus','violationCount') if k in info}
     status['lookupId'] = str(lookup)
     code = str(info.get('draftComputeStatus'))
     state = {'1':'pending','3':'rejected'}.get(code,'unknown')
-    result = {'auditState':state,'applicationStatus':status}
+    result = {'auditState':state,'applicationStatus':status,'applicationStage':application_stage(status)}
     if state=='rejected':
         result['rejection'] = pipeline.product_apply_rejection(int(pid),apply_id=apply_id,detail=detail) or {}
         reason = result['rejection']
@@ -755,23 +756,25 @@ def compare(root, folder, frozen, target, args):
     report['readbackScope'] = 'single-product'
     report['checkedAt'] = int(time.time())
     report['applicationStatus'] = {k:v for k,v in (detail.get('applyInfo') or {}).items()
-                                   if k in ('applyId','draftComputeStatus','applyStatus')}
-    status_data = info.get('productStatus')
-    live_code = info.get('productStatusNew')
-    if live_code is None:
-        live_code = status_data.get('productStatusNew') if isinstance(status_data,dict) else status_data
-    report['saleState'] = ('unknown' if args.apply_id else 'on-sale' if str(live_code) in ('1','103') else
-                           'not-on-sale' if str(live_code) in ('0','2','8','104','105') else 'unknown')
+                                   if k in ('applyId','draftComputeStatus','applyStatus','violationCount')}
+    live_code = api.product_status_code(info)
+    report['saleState'] = ('unknown' if args.apply_id else 'on-sale' if live_code in (1,103) else
+                           'not-on-sale' if live_code in (0,2,8,104,105) else 'unknown')
     audit_code=str(report['applicationStatus'].get('draftComputeStatus'))
     report['auditState']='pending' if audit_code=='1' else 'rejected' if audit_code=='3' else 'unknown'
     original_id = submitted.get('applyId')
-    if (not args.apply_id and original_id and report['auditState'] in ('pending','rejected')
-            and str(report['applicationStatus'].get('applyId')) != str(original_id)):
-        # The live product can expose a different, newer application. Look up the original receipt.
-        report.update(auditState='unknown',applicationStatus={'lookupId':str(original_id)})
+    application = report['applicationStatus']
+    matched = original_id and str(application.get('applyId')) == str(original_id)
+    report['applicationStage'] = application_stage(
+        application, online_verified=bool(matched and report['saleState']=='on-sale'
+                                           and report['status']=='compared-fields-match'))
+    if not args.apply_id and original_id and not matched:
+        # Even a successful review may belong to a newer application on the same product.
+        # A separate application lookup establishes review status only, never live effectiveness.
+        report.update(auditState='unknown',applicationStage='unknown',applicationStatus={'lookupId':str(original_id)})
         try:
             report.update(application_observation(pid,original_id))
-        except (api.JdoError,matrix.MatrixError,KeyError,ValueError):
+        except (api.JdoError,matrix.MatrixError,KeyError,ValueError,OSError):
             pass
     elif args.apply_id or report['auditState']=='rejected':
         report.update(application_observation(pid,args.apply_id or original_id,detail))
@@ -785,7 +788,8 @@ def compare(root, folder, frozen, target, args):
             mismatches.append({'field':c['field'],'source':str(c.get('source',c.get('sourceValue')))[:120],
                                'target':str(c.get('target',c.get('targetValue')))[:120]})
     return {k:report[k] for k in ('status','sourceProductId','targetProductId','sourcePlatformStatus','platformStatus','readbackView',
-                                  'consumerPageStatus','buyerPurchaseStatus','packagingListStatus','readbackScope','applicationStatus','saleState','auditState','checkedAt','readGaps')} | {
+                                  'consumerPageStatus','buyerPurchaseStatus','packagingListStatus','readbackScope','applicationStatus',
+                                  'applicationStage','saleState','auditState','checkedAt','readGaps')} | {
             **{k:report[k] for k in ('latestProductReview',) if k in report},
             'rejection':report.get('rejection'),'buyerEvidence':'本次核对的是后台商品和库存。买家在特定地区、规格或预售条件下能否下单，需对应前台证据。',
             'merchantCodeCoverage':report.get('merchantCodeCoverage'), 'matchedSkuCount':len(report['skuPairs']),

@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import no_window  # noqa: F401
 import _common as common
+from refresh_runtime import refresh_selection
 
 
 def main(argv):
@@ -52,14 +53,15 @@ def main(argv):
         response = cli.get(
             "jdo-product-status",
             "/rest/sp-product/v0/products",
-            {"scopeSet": "productId,productStatus", "page": page, "pageSize": 100,
+            {"scopeSet": "productId,productStatus,productStatusNew", "page": page, "pageSize": 100,
              "sortBy": "created", "sortType": "desc"},
         )
         rows = response.get("data") or []
-        for row in rows:
-            if int(row["productId"]) == pid:
-                status = row.get("productStatus")
-        if not rows or status is not None:
+        match = next((row for row in rows if int(row["productId"]) == pid), None)
+        if match is not None:
+            status = refresh_selection.product_list_status(match)
+            break
+        if not rows:
             break
         page += 1
     for product in plan["products"]:

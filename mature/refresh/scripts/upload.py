@@ -26,14 +26,14 @@ LIMIT = 3 * 1024 * 1024
 def prepare_image(source):
     raw = source.read_bytes()
     digest = sha256(raw).hexdigest()
-    if len(raw) <= LIMIT:
+    if len(raw) < LIMIT:
         return digest, UploadImage(digest + source.suffix, raw)
     with Image.open(io.BytesIO(raw)) as original:
         image = original.convert("RGB")
-        for quality in (90, 80):
+        for quality in (90, 80, 70):
             converted = io.BytesIO()
             image.save(converted, "JPEG", quality=quality)
-            if converted.tell() <= LIMIT:
+            if converted.tell() < LIMIT:
                 return digest, UploadImage(digest + ".upload.jpg", converted.getvalue())
     raise RuntimeError("still >3MB after re-encode: %s" % source)
 

@@ -86,7 +86,7 @@ def main(argv):
         response = cli.get(
             "jdo-product-status",
             "/rest/sp-product/v0/products",
-            {"scopeSet": "productId,productStatus", "page": page, "pageSize": 100,
+            {"scopeSet": "productId,productStatus,productStatusNew", "page": page, "pageSize": 100,
              "sortBy": "created", "sortType": "desc"},
         )
         rows = response.get("data") or []
@@ -96,7 +96,7 @@ def main(argv):
                 pending.discard(pid)
                 for product in plan["products"]:
                     if int(product["productId"]) == pid:
-                        product["listStatus"] = row.get("productStatus")
+                        product["listStatus"] = refresh_selection.product_list_status(row)
         if not rows:
             break
         page += 1

@@ -159,7 +159,10 @@ def shared_pop_commits(snapshot):
 def usage(state, action, task_id, *, components=None, receipt=None, loaded_version=None):
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", task_id): raise SafetyError("update-task-id-invalid")
     root = area(state); directory = root / "usage"; directory.mkdir(exist_ok=True); path = directory / (task_id + ".json")
-    with FileLock(root / "usage.lock"):
+    # Cold registration copies and verifies the entire program snapshot. Allow
+    # another control command to wait for it without replaying a business request.
+    # Keep the ordinary deadline for unrelated operations and update writers.
+    with FileLock(root / "usage.lock", timeout=20):
         old = read_json(path)
         if action == "end":
             if old: old["active"] = False; atomic_json(path, old)

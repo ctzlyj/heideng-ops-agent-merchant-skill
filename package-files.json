@@ -116,6 +116,7 @@
     "heideng_merchant/series_management_ui.py",
     "heideng_merchant/workbench_ui.py",
     "references/series-membership.md",
-    "references/same-shop-copy.md"
+    "references/same-shop-copy.md",
+    "heideng_merchant/original_application.py"
   ]
 }

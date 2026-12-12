@@ -404,6 +404,17 @@ def get(skill: str, url: str, params: dict[str, Any] | None = None) -> dict[str,
     return run_jdo(arguments)
 
 
+def product_status_code(product: dict[str, Any]) -> int | None:
+    value = product.get("productStatusNew")
+    if value is None:
+        value = product.get("productStatus")
+        if isinstance(value, dict):
+            value = value.get("productStatusNew")
+    if type(value) in (int, str) and re.fullmatch(r"[0-9]+", str(value)):
+        return int(value)
+    return None
+
+
 def verify_configured_store_identity(store_config_path: Path, profile: str) -> dict[str, Any]:
     config = load_json(store_config_path)
     expected = (config.get("stores") or {}).get(profile) or config.get("store") or {}

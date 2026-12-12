@@ -54,6 +54,9 @@ class ShopCopyEntryTests(unittest.TestCase):
                     'shopName':shop['shopName'],'shopId':shop['shopId'],'type':0,'status':1}}}
             if url.endswith('/products/{productId}'):
                 return {'data':deepcopy(current)}
+            if url.endswith('/product-apply/{applyId}'):
+                self.assertEqual((shop, params['applyId']), (TARGET, '8802'))
+                return {'data':{**deepcopy(current),'applyInfo':{'applyId':8802,'draftComputeStatus':1}}}
             if url == '/rest/sp-product/v0/products':
                 if 'productIdList' in params:
                     return {'data':[{'productId':current['productInfo']['productId']}]}
@@ -148,6 +151,7 @@ class ShopCopyEntryTests(unittest.TestCase):
                          (result['targetProductId'],result['comparison']['status']))
         self.assertEqual([name for name,_ in self.requests],[TARGET['profile']]*2)
         current=self.call('compare',*task)
+        self.assertEqual((current.get('applicationStage'),current.get('auditState')),('submitted','pending'))
         self.assertEqual(current['sourceProductId'],'701')
         self.assertTrue(current['skuLinks'])
         self.assertNotIn('bulkAuthorized',current)

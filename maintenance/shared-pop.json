@@ -35,11 +35,11 @@
     },
     "refresh": {
       "repository": "ctzlyj/jingmai-batch-image-refresh-skill",
-      "commit": "f63df8d7b8e0c8dbeb8a62b23e02723c770e1ffc",
+      "commit": "84f065cce3abd50cb9e4f9453602c7b7f51ec2d2",
       "files": {
         "mature/refresh/scripts/upload.py": {
           "source": "scripts/upload.py",
-          "sha256": "19011bd6d1f0529a1e971e0fff8fb34948d42e9999a8a7b28a93e37637896458"
+          "sha256": "6036d556ba536cec119ff7f17f5f90bf516c855f575b21d0d6f48eb839ccbcc8"
         },
         "mature/refresh/scripts/patch.py": {
           "source": "scripts/patch.py",
@@ -47,7 +47,7 @@
         },
         "mature/refresh/scripts/verify.py": {
           "source": "scripts/verify.py",
-          "sha256": "8d6e5a7105e21129709ab66a5e23cb93781f06e9267156482fa50fe843695899"
+          "sha256": "21e947569659ddde8a9ae9cb31c016f24f5e05da4044fee2ae05814099949873"
         },
         "mature/refresh/scripts/report.py": {
           "source": "scripts/report.py",
@@ -63,11 +63,11 @@
         },
         "heideng_merchant/refresh_selection.py": {
           "source": "scripts/pop_refresh/refresh_selection.py",
-          "sha256": "654d471de50fbda00dd13d3b82c73c3c0540878f13a18012e150a6edfc1ef24a"
+          "sha256": "4bab408a9bfd9fc1666e39488b0c4a08c6c2c989d5983a3f642c65ea3d468184"
         },
         "tests/test_shared_refresh_entry.py": {
           "source": "tests/test_shared_refresh_entry.py",
-          "sha256": "2a72e3a5f5a1dda8c49bb81a5a92b30ce2c66658f8ef03c61cb41debcae892f9"
+          "sha256": "fa7a256150058719a26a788788e8ecf3e42b6cb92cd12571dd4ef77d4560e60c"
         },
         "tests/pop_refresh_cli_contract.py": {
           "source": "tests/pop_refresh_cli_contract.py",
@@ -104,6 +104,10 @@
         "mature/refresh/scripts/patch_detail.py": {
           "source": "scripts/patch_detail.py",
           "sha256": "4549da7eaee8b63b72a6d00393dc089c8b2dab24048fbe4e8ea3c22c2d486885"
+        },
+        "mature/refresh/scripts/list_products.py": {
+          "source": "scripts/list_products.py",
+          "sha256": "9d249a595f4b0c82534a0cd22b98eb73173b13442385a3dee250c92bb366921f"
         }
       }
     },
@@ -443,15 +447,19 @@
     },
     "shop-copy-batch": {
       "repository": "ctzlyj/jingmai-hot-product-mover-skill",
-      "commit": "56a2ca23cdaf11940b6288704ba819db6ce4aceb",
+      "commit": "fefa269cebaaeaac11b8c2465b66eb861b888152",
       "files": {
+        "heideng_merchant/original_application.py": {
+          "source": "scripts/pop_copy/original_application.py",
+          "sha256": "71af671708f764ed4bfc9e821623156950c259cb3c65acfe2766ea64884fb973"
+        },
         "heideng_merchant/shop_copy_batch.py": {
           "source": "scripts/pop_copy/shop_copy_batch.py",
-          "sha256": "25503f2b04919d2a0ef30015cd72fe267b3d1b25a2e8c7210cd2a39eabacfecf"
+          "sha256": "7e994fa98683c02819e0a4657740b0a9cd624c35c12585d55f5decc8ee28c6cc"
         },
         "heideng_merchant/shop_copy_command.py": {
           "source": "scripts/pop_copy/shop_copy_command.py",
-          "sha256": "b93899974beebe0c1d6cb79f275fc6a8833c83d7084af4230a282150c6eddeb9"
+          "sha256": "b38cfe14dc5f432219d5c19153829efb24fb20381323bb6f55cf096d766a2a2b"
         },
         "heideng_merchant/shop_copy_router.py": {
           "source": "scripts/pop_copy/shop_copy_router.py",
@@ -471,7 +479,7 @@
         },
         "tests/pop_copy_batch_contract.py": {
           "source": "tests/pop_copy_batch_contract.py",
-          "sha256": "c23ce4f334b75183c742ccbc9c213b255ae2e44afb51aba6ed6f5446c482f394"
+          "sha256": "6ef110dab1c36889ea2f2f59ba6be593d7871ab7e22373d16a110ce0c50bd70a"
         },
         "heideng_merchant/sale_value_order.py": {
           "source": "scripts/pop_copy/sale_value_order.py",
@@ -479,7 +487,7 @@
         },
         "tests/pop_copy_sku_order_contract.py": {
           "source": "tests/pop_copy_sku_order_contract.py",
-          "sha256": "61d98b5015df1a7c4f54d69f5206d4962f4f3e689d1f7d38c6ca7e6ec0a28b9d"
+          "sha256": "a615aef74cbe6edb48fe2cb74e98d1e6210efb7ac68665e1884ca82936a3b7cc"
         },
         "heideng_merchant/sale_group_audit.py": {
           "source": "scripts/pop_copy/sale_group_audit.py",
@@ -527,7 +535,7 @@
         },
         "heideng_merchant/same_shop_copy.py": {
           "source": "scripts/pop_copy/same_shop_copy.py",
-          "sha256": "216411d0ba04f4f2863642757bb0fbd74e489f4e19c8d3991a7f82fc90fd4beb"
+          "sha256": "9c3db76fe1243d91767e37ad1b434fef089e23b0021cf646cdcb322fda91ef88"
         },
         "heideng_merchant/same_shop_layout.py": {
           "source": "scripts/pop_copy/same_shop_layout.py",

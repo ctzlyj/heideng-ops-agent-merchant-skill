@@ -6,6 +6,34 @@ from heideng_merchant.safety import SafetyError
 ROOT=Path(__file__).resolve().parents[1]
 
 class MatureLeaseTests(unittest.TestCase):
+    def test_status_lease_waits_for_a_slow_initial_snapshot(self):
+        """A read-only control command must survive the first installed version copy."""
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from heideng_merchant import update_client
+        from heideng_merchant.safety import atomic_json
+        with tempfile.TemporaryDirectory() as d, ThreadPoolExecutor(max_workers=1) as pool:
+            state = Path(d)
+            area = update_client.area(state)
+            task = area / 'usage' / 'original.json'
+            task.parent.mkdir(parents=True, exist_ok=True)
+            atomic_json(task, {'active': True, 'loadedVersion': '1.0.0'})
+            started = Event()
+
+            def register():
+                started.set()
+                return update_client.usage(state, 'begin', 'original')
+
+            with FileLock(area / 'usage.lock'):
+                pending = pool.submit(register)
+                self.assertTrue(started.wait(3))
+                # Cross the ordinary five-second deadline while the snapshot owner is busy.
+                time.sleep(5.8)
+                self.assertFalse(pending.done(), 'lease registration did not wait for the snapshot')
+            self.assertEqual(pending.result(timeout=5)['loadedVersion'], '1.0.0')
+            self.assertEqual(len(update_client.active_usage(state)), 1)
+            self.assertFalse(update_client.usage(state, 'end', 'original')['active'])
+
     def test_two_real_readers_coexist_and_block_directory_switch(self):
         with tempfile.TemporaryDirectory() as d:
             base=Path(d);lock=base/'install.lock';ready=base/'ready';release=base/'release'
