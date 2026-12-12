@@ -199,6 +199,7 @@ class BatchFieldTests(unittest.TestCase):
         requests=[]
         def narrow(skill,url,params=None):
             if url.endswith('/product-applies'):
+                self.assertEqual((params.get('queryScene'),params.get('sourceLabel')),('pop',1001))
                 requests.append(params['scopeSet'])
                 if 'applyId' in params['scopeSet']:
                     return f.entry.api.parse_response(json.dumps({'success':False,'errorList':[{'code':'1010300506'}]}))
@@ -232,6 +233,20 @@ class BatchFieldTests(unittest.TestCase):
         self.assertEqual(result['latestProductReview']['keeperReason'],'最新商品资料需修改')
         self.assertEqual(f.writes,[])
 
+    def test_approved_other_application_and_missing_original_id_are_not_proof(self):
+        f=self.f
+        batch=f.plan((701,))
+        task=f.run_phase(batch,'pilot')['rows'][0]['taskId']
+        live=f.destinations[1701]
+        live['applyInfo']={'applyId':9711,'draftComputeStatus':2,'violationCount':0}
+        live['productInfo'].update(productStatus=103,productStatusNew='unconfirmed')
+        f.applies[9701]['applyInfo']={'draftComputeStatus':2,'violationCount':0}
+        result=f.command('compare',*f.dst,'--task',task)
+        self.assertEqual(result.get('applicationStatus'),{'lookupId':'9701'})
+        self.assertEqual((result['applicationStage'],result['saleState']),('unknown','unknown'))
+        self.assertEqual(read_json(Path(result['reportFile']))['applicationStage'],'unknown')
+        self.assertEqual(f.writes,[701])
+
     def test_batch_uses_original_application_when_live_detail_has_a_different_pending_draft(self):
         f=self.f
         batch=f.plan((701,703))
@@ -246,6 +261,43 @@ class BatchFieldTests(unittest.TestCase):
         self.assertEqual(review['rejection']['keeperReason'],'原包装信息需核对')
         self.assertEqual(review['latestProductReview']['auditReason'],'另一份申请')
         self.assertEqual(f.writes,[701])
+
+    def test_rejected_application_requires_original_approval_before_batch_resume(self):
+        f=self.f
+        batch=f.plan((701,703))
+        f.run_phase(batch,'pilot')
+        f.destinations[1701]['applyInfo']={'applyId':9711,'draftComputeStatus':2,'violationCount':0}
+        f.applies[9701]['applyInfo']['draftComputeStatus']=3
+        self.assertEqual(f.run_phase(batch,'bulk')['hold']['reason'],'application-rejected')
+        for receipt in ({'draftComputeStatus':2}, {'applyId':9711,'draftComputeStatus':2},
+                        {'applyId':9701,'draftComputeStatus':1}):
+            f.applies[9701]['applyInfo']=receipt
+            held=f.resume(batch)
+            self.assertEqual(held['rows'][0]['comparison']['status'],'compared-fields-match')
+            self.assertEqual(held['status'],'batch-held')
+            self.assertEqual(held['hold']['reason'],'application-rejected')
+            self.assertEqual(f.writes,[701])
+        f.applies[9701]['applyInfo']={'applyId':9701,'draftComputeStatus':2,'violationCount':0}
+        approved=f.resume(batch)
+        self.assertFalse(approved['hold']['active'])
+        self.assertEqual((approved['passedAuditCount'],approved['onlineEffectiveCount'],
+                          approved['pendingAuditCount'],approved['unverifiedAuditCount']),(1,0,1,0))
+        f.destinations[1701]['applyInfo']=deepcopy(f.applies[9701]['applyInfo'])
+        effective=f.resume(batch)
+        self.assertEqual((effective['passedAuditCount'],effective['onlineEffectiveCount'],
+                          effective['unverifiedAuditCount']),(1,1,0))
+        self.assertEqual(f.writes,[701,703])
+
+    def test_rejected_application_can_be_explicitly_skipped(self):
+        f=self.f
+        batch=f.plan((701,703))
+        f.run_phase(batch,'pilot')
+        f.applies[9701]['applyInfo']['draftComputeStatus']=3
+        self.assertEqual(f.run_phase(batch,'bulk')['status'],'batch-held')
+        f.command('batch-skip','--batch',batch,'--source-product-id','701','--reason','跳过本件')
+        result=f.resume(batch)
+        self.assertEqual(result['hold']['resolvedBy'],'merchant-skip')
+        self.assertEqual(f.writes,[701,703])
 
     def existing_batch(self):
         f=self.f

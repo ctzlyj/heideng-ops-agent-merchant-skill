@@ -183,7 +183,8 @@ def evaluate_product(
     after_status = common.status_int((after.get("productInfo") or {}).get("productStatus"))
     raw_status = list_status if list_status is not None else after_status
     planned_status = plan_product.get("listStatus")
-    if planned_status is not None and (list_status is None or int(planned_status) != int(list_status)):
+    if planned_status is not None and (list_status is None or
+            refresh_selection.product_list_status({"productStatus": planned_status}) != list_status):
         problems.append("list status changed %s -> %s" % (planned_status, list_status))
 
     return {

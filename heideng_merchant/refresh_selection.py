@@ -138,12 +138,24 @@ def configure(job, args):
     job.update(mainSelection=spec, productIds=[int(p) for p in chosen], scope='main', mainPositions=[1])
 
 
+def product_list_status(row):
+    status = row.get('productStatus')
+    latest = row.get('productStatusNew')
+    if latest is None and isinstance(status, dict):
+        latest = status.get('productStatusNew')
+    if latest is None:
+        latest = status.get('productStatus') if isinstance(status, dict) else status
+    if type(latest) in (str, int) and str(latest).isascii() and str(latest).isdecimal():
+        return int(latest)
+    return None
+
+
 def listed_products(cli, wanted):
     remaining = {int(p) for p in wanted}
     found, page, seen = {}, 1, set()
     while remaining:
         response = cli.get('jdo-product-status', '/rest/sp-product/v0/products',
-                           {'scopeSet': 'productId,productStatus', 'page': page, 'pageSize': 100,
+                           {'scopeSet': 'productId,productStatus,productStatusNew', 'page': page, 'pageSize': 100,
                             'sortBy': 'created', 'sortType': 'desc'})
         rows = response.get('data')
         if not isinstance(rows, list):
@@ -157,7 +169,7 @@ def listed_products(cli, wanted):
         for row in rows:
             pid = int(row['productId'])
             if pid in remaining:
-                found[pid] = row.get('productStatus')
+                found[pid] = product_list_status(row)
                 remaining.remove(pid)
         total = (response.get('paginationData') or {}).get('totalItems')
         if total is not None and len(seen) >= int(total):

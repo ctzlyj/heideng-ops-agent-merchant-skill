@@ -18,10 +18,10 @@
       "adapted": false
     },
     "scripts/jdo_listing_mvp.py": {
-      "upstreamCommit": "1e9d38c5441aea714aa52d237876c649f7248ed8",
+      "upstreamCommit": "0640ec9bacbfc7525eca636b554d4dfe9481cbd2",
       "upstreamPath": "scripts/jdo_listing_mvp.py",
-      "upstreamSha256": "5b226e8975ed5ab48f5843db287131be2f66b106c1dd72ed73fcf87c214344ae",
-      "sha256": "7b7a3201b113fbae2b6a525262928775e24b3248478a320716f3e70a75399051",
+      "upstreamSha256": "4d1e142f967f1a9fe3f09fadb43fe2d378ff24bd7ea37745dc70ab51ca0e8b1e",
+      "sha256": "7a842e01a775f7d8e41ca4b495dee4ec2b5b1432fbc2da7037b47baf687cd20a",
       "adapted": true
     },
     "scripts/jd_product_mover.py": {
@@ -30,10 +30,10 @@
       "adapted": true
     },
     "scripts/jd_product_pipeline.py": {
-      "upstreamCommit": "1e9d38c5441aea714aa52d237876c649f7248ed8",
+      "upstreamCommit": "0640ec9bacbfc7525eca636b554d4dfe9481cbd2",
       "upstreamPath": "scripts/jd_product_pipeline.py",
-      "upstreamSha256": "4fa5a09df69ec531b766bdd24027ef12a2d8ec0fc02a0cb2dbeed787434f477b",
-      "sha256": "412bc29ec6cc1488a7f94563aa152b41a6c0d76859bb379eca44e1e770270c02",
+      "upstreamSha256": "62ad11a262b4454af7304defdd617c5d94b28e90bd83c7c55bde24844b8a3daf",
+      "sha256": "7bce0ea4394431b3748f5c3f019635ca2feb7ebee540cd27530aa5df7298dc79",
       "adapted": true
     },
     "scripts/source_pricing.py": {

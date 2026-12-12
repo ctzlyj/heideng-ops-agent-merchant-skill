@@ -40,6 +40,8 @@ SOFTWARE.
 新增本地交接源：ctzlyj/jd-main-video-batch-skill 1.1.3 / 40d664e98d173cf0e6387f4c3f387cab504b3e43，仅 video_publication.py/check_main_video.py，不包括公司模型/视频生成器。
 实际诊断源为 ctzlyj/jd-store-diagnosis-skill 0.2.0 / 42971c041248bab27f4d627357dcc475f848eb75；原 L1/L2，排除员工 L3。
 
+图片刷新模块本次新增的必要业务代码与合成回归已获维护者同意用于公开商家仓。范围见 mature/refresh/DISTRIBUTION-PERMISSION.md，不包含上游私仓历史、第三方受限资源或运行数据。
+
 本版本不创建公开 Release，不改变商家仓库或上游仓库可见性，不主动通知商家。原成熟平台规则/素材版权要求仍然有效。
 
 

@@ -10,3 +10,9 @@ No upstream history, personal directory, saved browser profile or account state 
 Business identity/OAuth/verification/receipt rules are upstream implementation; changes
 are limited to merchant namespace, public verified CLI installation, employee guidance,
 subprocess isolation and POSIX process metadata compatibility.
+
+On 2026-12-12 the repository owner approved distribution of the necessary
+refresh business changes and synthetic regression cases in the public merchant
+repository. This covers the selected changes through commit
+84f065cce3abd50cb9e4f9453602c7b7f51ec2d2 only. It grants no general
+license to the upstream repository, its history, or third-party resources.

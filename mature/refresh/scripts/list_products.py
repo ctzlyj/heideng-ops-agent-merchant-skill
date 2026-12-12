@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import no_window  # noqa: F401
 import _common as common
+from refresh_runtime import refresh_selection
 
 
 def parse_args(argv):
@@ -49,12 +50,12 @@ def main(argv):
         response = cli.get(
             "jdo-product-status",
             "/rest/sp-product/v0/products",
-            {"scopeSet": "productId,productStatus,productName", "page": page, "pageSize": 100,
+            {"scopeSet": "productId,productStatus,productStatusNew,productName", "page": page, "pageSize": 100,
              "sortBy": "created", "sortType": "desc"},
         )
         rows = response.get("data") or []
         for row in rows:
-            if statuses and int(row.get("productStatus") or 0) not in statuses:
+            if statuses and refresh_selection.product_list_status(row) not in statuses:
                 continue
             collected.append(int(row["productId"]))
         total = int((response.get("paginationData") or {}).get("totalItems") or 0)
