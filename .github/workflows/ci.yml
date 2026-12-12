@@ -1,10 +1,68 @@
 name: Merchant acceptance
 on:
   pull_request:
+  merge_group:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  release-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check the public source guard on disposable commits
+        run: python -B tests/test_public_push.py
+      - name: Check fixed release identity and the documented install target
+        run: python -B -m unittest tests.test_release_consistency tests.test_source_install.SourceInstallTests.test_workbuddy_install_link_tracks_release_tag
+      - name: Verify all indexed archives in the full checkout
+        shell: python
+        run: |
+          import json, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path.cwd()))
+          from tests.test_release_consistency import check_reference
+          entries = json.loads(Path('updates/stable-index.json').read_bytes())['payload']['releases']
+          for entry in entries:
+              archive = Path('updates/artifacts') / ('heideng-ops-agent-' + entry['id'] + '.zip')
+              check_reference(Path.cwd(), entry['version'], archive)
+      - name: Scan each incoming commit including removed files
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          python -B scripts/check_public_push.py --base "$BASE_SHA"
+          if git cat-file -e "${BASE_SHA}:tests/source_release.json" 2>/dev/null; then
+            if [ "$(git show "${BASE_SHA}:VERSION")" = "$(cat VERSION)" ]; then
+              git diff --exit-code "$BASE_SHA" HEAD -- tests/source_release.json
+            fi
+          fi
+      - name: Build and audit the archive from this checkout
+        shell: python
+        run: |
+          import hashlib, json, subprocess, sys, tempfile
+          from pathlib import Path
+
+          def report(script, *args):
+              return json.loads(subprocess.check_output([sys.executable, '-B', script, *args]))
+
+          with tempfile.TemporaryDirectory() as output:
+              build = report('scripts/build_release.py', '--output', output)
+              archive = Path(build['archive'])
+              version = Path('VERSION').read_text(encoding='utf-8').strip()
+              if (archive.parent.resolve() != Path(output).resolve()
+                      or build['version'] != version
+                      or hashlib.sha256(archive.read_bytes()).hexdigest() != build['sha256']):
+                  raise SystemExit('Unexpected build artifact')
+              audit = report('scripts/audit_release.py', str(archive))
+              if audit['releaseAudit'] != 'passed' or audit['version'] != version:
+                  raise SystemExit('Release audit did not match the checkout')
+              print(json.dumps({'version': version, 'sha256': build['sha256'], 'files': audit['fileCount']}))
   offline:
     strategy:
       fail-fast: false

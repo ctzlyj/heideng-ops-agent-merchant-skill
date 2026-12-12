@@ -155,6 +155,28 @@ class MacPlaceholderTests(unittest.TestCase):
 
 
 class SourceInstallTests(unittest.TestCase):
+    def test_workbuddy_install_link_tracks_release_tag(self):
+        version = (ROOT/'VERSION').read_text(encoding='utf-8').strip()
+        self.assertEqual(VERSION, version)
+        self.assertEqual(json.loads((ROOT/'registry.json').read_bytes())['version'], version)
+        self.assertIn('  version: ' + version, (ROOT/'SKILL.md').read_text(encoding='utf-8').splitlines())
+        readme = (ROOT/'README.md').read_text(encoding='utf-8')
+        self.assertIn(' ' + version + ' ', readme.splitlines()[0])
+        repo = 'https://github.com/ctzlyj/heideng-ops-agent-merchant-skill'
+        links = [word for word in readme.split() if word.startswith(repo + '/tree/')]
+        self.assertEqual(links, [repo + '/tree/v' + version])
+        tag = 'refs/tags/v' + version
+        self.assertIn(f'origin {tag}:{tag}', readme)
+        self.assertIn(f'git rev-parse --verify "{tag}^{{commit}}"', readme)
+        install = 'python install.py --host workbuddy'
+        self.assertEqual(readme.count('python install.py'), 1)
+        self.assertIn(install + ' --with-runtime --with-official --no-auto-update --expected-commit <完整提交SHA> --summary', readme)
+        self.assertIn('git fetch --no-tags --depth=1 --filter=blob:none origin <完整提交SHA>', readme)
+        self.assertLess(readme.index('在途任务'), readme.index(install))
+        self.assertLess(readme.index('git rev-parse --verify HEAD'), readme.index(install))
+        self.assertGreater(readme.index('sourceManifestSha256'), readme.index(install))
+        self.assertIn('.merchant-install.json', readme)
+
     def test_pinned_workbuddy_install_and_idempotent_compact_receipt(self):
         import install
         from heideng_merchant.installation_guard import quiesce_mature_connector
