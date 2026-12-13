@@ -275,6 +275,13 @@
       "upstreamSha256": "c8a7f122ad5ebb6659d1d763cf7a1668f58f24b2c53b89f8e0c3b87f8388cbda",
       "sha256": "c8a7f122ad5ebb6659d1d763cf7a1668f58f24b2c53b89f8e0c3b87f8388cbda",
       "adapted": false
+    },
+    "scripts/batch_listing_check.py": {
+      "upstreamCommit": "1f9506efdbbaa38230236962ff5f320e77941049",
+      "upstreamPath": "scripts/batch_listing_check.py",
+      "upstreamSha256": "c83b9e38159253ceecb0be15980b9b1ef73bc8f74b34b88162533c4d43999d48",
+      "sha256": "c83b9e38159253ceecb0be15980b9b1ef73bc8f74b34b88162533c4d43999d48",
+      "adapted": false
     }
   },
   "entrypoints": [

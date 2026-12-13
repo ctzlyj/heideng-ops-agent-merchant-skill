@@ -13,6 +13,8 @@ def build_parser():
     sub = parser.add_subparsers(dest='command', required=True)
     from .image_design import register as register_image_design
     register_image_design(sub)
+    from . import ops_cli
+    ops_cli.register(sub)
     st=sub.add_parser('status');st.add_argument('--detail',action='store_true',help='维护者查看完整来源与能力清单')
     sub.add_parser('doctor-cli', help='在临时目录用已校验的京麦 CLI 检查本机启动和官方公开 HTTPS')
     locations = sub.add_parser('shop-locations', help='查看店铺登记位置与所属安装')
@@ -78,6 +80,10 @@ def main(argv=None):
     try:
         state = args.state or installed_state(Path(__file__).resolve().parents[1])
         require_local(state,parents=True)
+        if args.command == 'ops':
+            can_schedule = False
+            from .ops_cli import handle as handle_ops
+            return handle_ops(args, state)
         if args.command == 'image-design':
             from .image_design import handle
             try:

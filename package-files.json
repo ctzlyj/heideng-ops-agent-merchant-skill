@@ -3,6 +3,8 @@
   "files": [
     "heideng_merchant/__init__.py",
     "heideng_merchant/cli.py",
+    "heideng_merchant/ops_cli.py",
+    "references/operations.md",
     "heideng_merchant/shop_locations.py",
     "heideng_merchant/owned_product_copy.py",
     "heideng_merchant/shop_copy_command.py",

@@ -283,7 +283,7 @@
     },
     "diagnosis": {
       "repository": "ctzlyj/jd-store-diagnosis-skill",
-      "commit": "c1bd800495f54557829f8be32b471a111d4277cd",
+      "commit": "c8396fc8ca18ad0a09e0b9fba447be626411d88f",
       "files": {
         "mature/diagnosis/scripts/inspection.cjs": {
           "source": "scripts/inspection/inspection.cjs",
@@ -320,6 +320,14 @@
         "tests/pop_surewin_catalogue_contract.py": {
           "source": "tests/pop_surewin_catalogue_contract.py",
           "sha256": "8f0520815bfbd5c922f6f64849b2cd7b1fa4c03d8c02b59eda5efb9c816fa82f"
+        },
+        "mature/diagnosis/scripts/pop_operations.py": {
+          "source": "scripts/pop_operations.py",
+          "sha256": "06cd1a527b4070484bb5e4cd4f45428ec24df71125d10a4516c02c92da372ea3"
+        },
+        "tests/pop_operations_contract.py": {
+          "source": "tests/test_pop_operations.py",
+          "sha256": "7459fd7d5aaf07e01a62942138fca05077a9b5dbd6fbf756718c237ce44e9d0b"
         }
       },
       "entrypoints": [
@@ -447,7 +455,7 @@
     },
     "shop-copy-batch": {
       "repository": "ctzlyj/jingmai-hot-product-mover-skill",
-      "commit": "fefa269cebaaeaac11b8c2465b66eb861b888152",
+      "commit": "1f9506efdbbaa38230236962ff5f320e77941049",
       "files": {
         "heideng_merchant/original_application.py": {
           "source": "scripts/pop_copy/original_application.py",
@@ -463,7 +471,7 @@
         },
         "heideng_merchant/shop_copy_router.py": {
           "source": "scripts/pop_copy/shop_copy_router.py",
-          "sha256": "b0a02366e0b32b143eff9aad260fc80cadbfe06ab8a2a58daec4c62c70dbd44f"
+          "sha256": "024d03567fe7534acb983dbd306fbc03204cc1d21f9c28e02ef490b4eac0405e"
         },
         "heideng_merchant/shop_copy_delivery.py": {
           "source": "scripts/pop_copy/shop_copy_delivery.py",
@@ -495,7 +503,7 @@
         },
         "heideng_merchant/shop_copy_existing.py": {
           "source": "scripts/pop_copy/shop_copy_existing.py",
-          "sha256": "faf37a5ec651f38449652af3dc93a51f99fa7d8cc69f53438de163ed2ce799a3"
+          "sha256": "281454bd674a622b8e98e415b92387f80c5495e29923428c72c2affb3634cc0f"
         },
         "tests/pop_copy_existing_contract.py": {
           "source": "tests/pop_copy_existing_contract.py",
@@ -572,6 +580,18 @@
         "references/same-shop-copy.md": {
           "source": "references/same-shop-copy.md",
           "sha256": "ddf2510ca81b826675c3037edb4cd0e943cc38c77e09115ffec9cd69869e18d1"
+        },
+        "mature/listing/scripts/batch_listing_check.py": {
+          "source": "scripts/batch_listing_check.py",
+          "sha256": "c83b9e38159253ceecb0be15980b9b1ef73bc8f74b34b88162533c4d43999d48"
+        },
+        "tests/pop_batch_listing_contract.py": {
+          "source": "tests/test_batch_listing_check.py",
+          "sha256": "0058f29e13f49dda9edc80b03df2213a64fcb5662d3cfb4a14ee151bc01beb89"
+        },
+        "tests/pop_warehouse_snapshot_contract.py": {
+          "source": "tests/test_warehouse_snapshot.py",
+          "sha256": "afa850579141a9e78269a937c28538041d6c5f3265e38bec6596bb76079ed28e"
         }
       }
     },
