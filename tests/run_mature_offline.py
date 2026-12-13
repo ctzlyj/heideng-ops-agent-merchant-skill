@@ -19,6 +19,7 @@ MODULES += ['test_shared_pop', 'test_shared_refresh_entry', 'test_shared_pop_aud
 MODULES += ['test_reviewed_material_group','test_series_workbench']
 MODULES += ['test_shared_pop_diagnosis', 'test_shared_pop_video', 'test_pop_connection', 'test_shared_pop_psd']
 MODULES += ['test_image_delivery_receipts', 'test_refresh_generation_recovery', 'test_fee_wait']
+MODULES += ['pop_operations_contract', 'pop_batch_listing_contract', 'pop_warehouse_snapshot_contract', 'test_ops_cli']
 
 def main():
     source_only='--source-only' in sys.argv
