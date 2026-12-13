@@ -14,10 +14,10 @@ if __name__ == '__main__' and ('--help' in _sys.argv or '-h' in _sys.argv):
 import json,sys,hashlib,subprocess,concurrent.futures,shutil
 from pathlib import Path
 from datetime import datetime,timezone
-from collector_guard import atomic_json,validate_main,ordered_variants
+from collector_guard import atomic_json,validate_main
 from asset_paths import ROOT,STAGE,CACHE,safe_name,image_url,save_jpeg,save_main_jpeg,get_public
 from workbook_writer import write_workbook
-from checkpoint_status import active_variants
+from checkpoint_status import active_variants,required_variants,check_variant_scope
 from image_variants import reuse_variant
 from asset_paths import prior_receipts_path
 from package_contract import ordered_detail_urls,decode_detail_payload,HEADERS,table_matrix,error_state
@@ -94,8 +94,9 @@ def plan_product(keyword,item,known_names):
     if not main:
         if error.exists():return {'pid':pid,'keyword':keyword,'state':error_state(load(error)),'reason':load(error).get('evidence',{}).get('itemOverTip') or load(error).get('reason')}
         return {'pid':pid,'keyword':keyword,'state':'MAIN_OR_PRICE_PENDING'}
-    rows=active_variants(STAGE,ordered_variants(pid,main['colorSize']))
+    _,rows=required_variants(STAGE,pid,main)
     prices={r['sku']:live_data(r['sku']) for r in rows}
+    check_variant_scope(main,prices)
     missing=[k for k,v in prices.items() if v is None]
     if missing:return {'pid':pid,'keyword':keyword,'state':'SKU_PRICES_PENDING','missingSku':missing}
     title=safe_name(main['title']);key=(keyword,title)
@@ -202,20 +203,19 @@ def main():
     args,_=ap.parse_known_args()
     if args.allow_original_price_fallback:authorize_original_price_fallback()
     CACHE.mkdir(parents=True,exist_ok=True)
-    tasks=load(STAGE/'keyword_tasks.json');report=[];prepared=[];names={}
+    tasks=load(STAGE/'keyword_tasks.json');report=[];names={}
     for kw,items in tasks.items():
         for it in items:
             try:
-                p=plan_product(kw,it,names);report.append({k:v for k,v in p.items() if k in ['pid','keyword','state','folder','missingSku']})
-                if p['state']=='AWAITING_WORKBOOK':prepared.append(p)
+                p=plan_product(kw,it,names)
+                record={k:v for k,v in p.items() if k in ['pid','keyword','state','folder','missingSku']}
+                if p['state']=='AWAITING_WORKBOOK':
+                    write_workbook(p['spec'])
+                    result=finalize(p)
+                    record.update(result)
+                    print(json.dumps(result,ensure_ascii=False),flush=True)
+                report.append(record)
             except Exception as e:report.append({'pid':it['pid'],'keyword':kw,'state':'MATERIAL_ERROR','error':type(e).__name__,'errorCode':str(e) if isinstance(e,ValueError) else '', 'httpStatus':getattr(getattr(e,'response',None),'status_code',None)})
-    if prepared:
-        for p in prepared: write_workbook(p['spec'])
-        for p in prepared:
-            result=finalize(p)
-            for x in report:
-                if x['pid']==p['pid']:x.update(result)
-            print(json.dumps(result,ensure_ascii=False),flush=True)
     atomic_json(STAGE/'package_report.json',report)
     print(json.dumps({'scope':len(report),'complete':sum(x['state']=='COMPLETE' for x in report),'pending':sum(x['state']!='COMPLETE' for x in report)},ensure_ascii=False),flush=True)
 if __name__=='__main__':main()

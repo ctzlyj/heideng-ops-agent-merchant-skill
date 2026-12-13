@@ -1,6 +1,6 @@
 """Filesystem, environment and output boundaries; standard library only."""
 from __future__ import annotations
-import json, os, re, stat, tempfile
+import json, os, re, stat, tempfile, time
 from pathlib import Path
 from . import require_local
 
@@ -69,15 +69,41 @@ def redact(value,secrets=()):
  value=re.sub(r'(?i)('+_STRING_SENSITIVE+r')[\"\']?\s*[:=]\s*[^\n;]+',lambda m:m.group(1)+'=[REDACTED]',value)
  return value
 
+def _file_stamp(path):
+ try: entry=path.lstat()
+ except FileNotFoundError: return None
+ return (entry.st_dev,entry.st_ino,entry.st_size,entry.st_mtime_ns,entry.st_mode)
+
+
+def _install_json(temp,destination,stamp):
+ """Only retry moving the same fsynced local file. Never repeat a business operation."""
+ previous=_file_stamp(destination)
+ delays=(.025,.05,.1,.2,.4)
+ for index in range(len(delays)+1):
+  try:
+   os.replace(temp,destination)
+   return
+  except OSError as error:
+   if getattr(error,'winerror',None) not in (5,32,33) or index==len(delays):raise
+   time.sleep(delays[index])
+   require_local(destination,parents=True)
+   if _file_stamp(temp)!=stamp or _file_stamp(destination)!=previous:raise
+
+
 def atomic_json(destination:Path,value):
  destination=require_local(destination,parents=True);destination.parent.mkdir(parents=True,exist_ok=True)
  raw=json.dumps(value,ensure_ascii=False,separators=(',',':'),allow_nan=False)+'\n'
  descriptor,name=tempfile.mkstemp(prefix='.'+destination.name+'.',suffix='.tmp',dir=destination.parent)
+ temp=Path(name)
+ stamp=None
  try:
   with os.fdopen(descriptor,'w',encoding='utf-8') as stream:stream.write(raw);stream.flush();os.fsync(stream.fileno())
-  os.replace(name,destination)
+  stamp=_file_stamp(temp)
+  if stamp is None:raise FileNotFoundError(temp)
+  _install_json(temp,destination,stamp)
  finally:
-  try:Path(name).unlink()
+  try:
+   if stamp is None or _file_stamp(temp)==stamp:temp.unlink()
   except FileNotFoundError:pass
 
 def read_json(path:Path,default=None):

@@ -46,10 +46,10 @@
       "adapted": false
     },
     "scripts/checkpoint_status.py": {
-      "upstreamCommit": "2b6cf1242048860412985f0967661dd2651d70c7",
+      "upstreamCommit": "2b1ec5433be67c72111c397e8bb27455c51f5735",
       "upstreamPath": "scripts/checkpoint_status.py",
-      "upstreamSha256": "2fe441ac96ed4e4aa5334e59321c3fbf23650d6be3bf907b221f449bd070b63c",
-      "sha256": "2fe441ac96ed4e4aa5334e59321c3fbf23650d6be3bf907b221f449bd070b63c",
+      "upstreamSha256": "051b84d438c3f2979d7830be7300de5491781cff009291a5843dac807e4b93d9",
+      "sha256": "051b84d438c3f2979d7830be7300de5491781cff009291a5843dac807e4b93d9",
       "adapted": false
     },
     "scripts/media_evidence.py": {
@@ -63,7 +63,7 @@
       "adapted": false
     },
     "scripts/jpeg_cache.py": {
-      "upstreamCommit": "2b6cf1242048860412985f0967661dd2651d70c7",
+      "upstreamCommit": "2b1ec5433be67c72111c397e8bb27455c51f5735",
       "upstreamPath": "scripts/jpeg_cache.py",
       "upstreamSha256": "cd948d595bc835618bdf31761c06ba12867ffe153801dd3ab1572356fb01b27f",
       "sha256": "cd948d595bc835618bdf31761c06ba12867ffe153801dd3ab1572356fb01b27f",
@@ -80,17 +80,17 @@
       "adapted": true
     },
     "scripts/package_live.py": {
-      "upstreamCommit": "2b6cf1242048860412985f0967661dd2651d70c7",
+      "upstreamCommit": "2b1ec5433be67c72111c397e8bb27455c51f5735",
       "upstreamPath": "scripts/package_live.py",
-      "upstreamSha256": "aef992ca0ca8000c2b0c378c15cb99908fd871de9340c0ba49781a2f344972fa",
-      "sha256": "aef992ca0ca8000c2b0c378c15cb99908fd871de9340c0ba49781a2f344972fa",
+      "upstreamSha256": "2b6bad846a758773c4f58bf83f0a22a4cfa0f83199b8f8fed4d529cc7512b76f",
+      "sha256": "2b6bad846a758773c4f58bf83f0a22a4cfa0f83199b8f8fed4d529cc7512b76f",
       "adapted": false
     },
     "scripts/verify_batch.py": {
-      "upstreamCommit": "2b6cf1242048860412985f0967661dd2651d70c7",
+      "upstreamCommit": "2b1ec5433be67c72111c397e8bb27455c51f5735",
       "upstreamPath": "scripts/verify_batch.py",
-      "upstreamSha256": "a475bbf85c2a2a18ddab96b1ba2435a55088ab1871c2c99f42026f2ad6b477f6",
-      "sha256": "a475bbf85c2a2a18ddab96b1ba2435a55088ab1871c2c99f42026f2ad6b477f6",
+      "upstreamSha256": "817f1730b33eb1204f6e257d068af15e67df1bbede4d8c6910a793940572526d",
+      "sha256": "817f1730b33eb1204f6e257d068af15e67df1bbede4d8c6910a793940572526d",
       "adapted": false
     },
     "scripts/prepare_batch.py": {
@@ -99,10 +99,10 @@
       "adapted": true
     },
     "scripts/deliver_batch.py": {
-      "upstreamCommit": "2b6cf1242048860412985f0967661dd2651d70c7",
+      "upstreamCommit": "2b1ec5433be67c72111c397e8bb27455c51f5735",
       "upstreamPath": "scripts/deliver_batch.py",
-      "upstreamSha256": "bc0856b319e311658a30ff6d2fe90a94b9717b9490fdaf37170edf4aca64e312",
-      "sha256": "bc0856b319e311658a30ff6d2fe90a94b9717b9490fdaf37170edf4aca64e312",
+      "upstreamSha256": "b80f2f9b664a761718a644b6982abeb01621badbace22709a1ec63925e478961",
+      "sha256": "b80f2f9b664a761718a644b6982abeb01621badbace22709a1ec63925e478961",
       "adapted": false
     },
     "scripts/variant_queue.py": {
@@ -182,7 +182,7 @@
       "adapted": false
     },
     "scripts/batch_driver/original_price_fallback.py": {
-      "upstreamCommit": "2b6cf1242048860412985f0967661dd2651d70c7",
+      "upstreamCommit": "2b1ec5433be67c72111c397e8bb27455c51f5735",
       "upstreamPath": "scripts/batch_driver/original_price_fallback.py",
       "upstreamSha256": "e662a014d19eff7e42344b04b5240c388522a7935a43c66c733a9d27d1a00ffe",
       "sha256": "e662a014d19eff7e42344b04b5240c388522a7935a43c66c733a9d27d1a00ffe",
@@ -244,7 +244,7 @@
       "adapted": true
     },
     "scripts/batch_driver/stage_pending_materials.py": {
-      "upstreamCommit": "2b6cf1242048860412985f0967661dd2651d70c7",
+      "upstreamCommit": "2b1ec5433be67c72111c397e8bb27455c51f5735",
       "upstreamPath": "scripts/batch_driver/stage_pending_materials.py",
       "upstreamSha256": "1df824fd0c381a6d99d523ffcb0e5723673f72d55bced83642460ed407778213",
       "sha256": "1df824fd0c381a6d99d523ffcb0e5723673f72d55bced83642460ed407778213",
@@ -343,14 +343,14 @@
       "reason": "mature business instructions; merchant installation/browser/state boundary notes substituted"
     },
     "scripts/shop_table.py": {
-      "upstreamCommit": "2b6cf1242048860412985f0967661dd2651d70c7",
+      "upstreamCommit": "2b1ec5433be67c72111c397e8bb27455c51f5735",
       "upstreamPath": "scripts/shop_table.py",
       "upstreamSha256": "1a60f31ae617526238e8c908c99d96863753728b2e1e7c65cd3ab9fdd4e7d031",
       "sha256": "1a60f31ae617526238e8c908c99d96863753728b2e1e7c65cd3ab9fdd4e7d031",
       "adapted": false
     },
     "scripts/image_variants.py": {
-      "upstreamCommit": "2b6cf1242048860412985f0967661dd2651d70c7",
+      "upstreamCommit": "2b1ec5433be67c72111c397e8bb27455c51f5735",
       "upstreamPath": "scripts/image_variants.py",
       "upstreamSha256": "35e52c4f00df2d7b1271ff83c1bea8d356ce8653fdbb0fef1a0b8d5c441482d7",
       "sha256": "35e52c4f00df2d7b1271ff83c1bea8d356ce8653fdbb0fef1a0b8d5c441482d7",

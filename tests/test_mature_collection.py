@@ -108,19 +108,19 @@ class MatureCollectionTests(unittest.TestCase):
         # Development-time hashes from the pinned Git blobs; no upstream lookup at runtime.
         expected = {'scripts/package_live.py::live_data': '267369c319f8f8d58ddeb0d5f1a7b33b71d85eea807665e240beadbe321ef3c4',
  # Packaging and verification functions from the separately pinned collection files.
- 'scripts/package_live.py::plan_product': 'bccf8579c66cd5d56befaccb965648148b2bc50925bf285689d4d6e16a0f4c13',
+ 'scripts/package_live.py::plan_product': '70eef480448a74d507f36149d30e9bc4ab943b66219161764d6c7703e9e2d651',
  'scripts/package_live.py::finalize': 'deda0d20cfa6e19987c2b635a771917984ebc555919fadcd369a500e54a6366d',
  'scripts/package_live.py::verify_table': 'b0e8427a090121c7bb417042dbd077d0ecb7519db2779d85a85fb6361f6d4583',
  'scripts/package_live.py::_detail_jobs': 'cccc119294811db5f99e6662c46d4a693101917bbda1e03319201cb574a1fa2e',
  'scripts/package_live.py::details': '703b1814f90a4220d711ff7ee8d5d63ba4ba49206e64eb9bb11eb56a26af0e56',
  # Verification entry as adopted with the shared collection price fallback.
- 'scripts/verify_batch.py::run': '46eb6e8820067793a4143d1a872e3998832f445a4df6008f070039960accc247',
+ 'scripts/verify_batch.py::run': '7f3e700ab6e20fdea3322871de24781969f8c905f7e9cc45089656d89058606f',
  'scripts/prepare_batch.py::parse_batch': '59ab1406dd43a53c81b6c17a2552fe1fe36671bb3682ad940205e5353c5fde10',
  'scripts/prepare_batch.py::parse_rows_flat': '829e74ffc37ce916e772778c54aeb85be27e251dc8308823a8e2c947abbed52b',
  'scripts/prepare_batch.py::parse_rows_listing': '2490a05a8065b14723d3b99a95fe37bec9510207f21fa22a55e8e0e403393ead',
  'scripts/prepare_batch.py::parse_rows_alternate': 'b7de9ed83d60565554811cdeb9ba4a2ce0abce2861a11dba829a8bbf682b58d9',
  'scripts/prepare_batch.py::parse_rows_standard': '72d9155f2cc38bbe5260558007dd801090400937a0e2c3a09c4c9be79f202bff',
- 'scripts/deliver_batch.py::verified_items': '35f97233b8f0cf5c9e22a8c5b10a59dd21414b70bf924457f012c31d6446b106',
+ 'scripts/deliver_batch.py::verified_items': 'dde607a29dea5ebe67f86882ca252c98cfd775bf7d2e28a62a400ce04c7d6dd7',
  'scripts/deliver_batch.py::delivered_keys': 'ba7a0dbbdd7519e5ea38cf442ca8fb67541b108597f9d98e63066dcfb6124481',
  'scripts/deliver_batch.py::incremental_items': 'f8e5f9d046c86f79bc57bcd659237337d951a43b2f81f4d4084403210070710f',
  'scripts/deliver_batch.py::write_manifest': '85db00a8270fe5615897bd06b88d9e4a1eaa9dcd09bd4739903339101cd9fe81',

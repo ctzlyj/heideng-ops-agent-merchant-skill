@@ -41,26 +41,71 @@ def matching_original(url, expected, size):
 
 def named_images(cli, intent, name):
     candidates, seen, page = {}, set(), 1
+    total = pages = None
     while True:
         result = cli.get('jdo-product-material', '/rest/sp-product/v0/media-zones/{zoneId}/images',
                          {'zoneId': intent['zoneId'], 'categoryId': intent['categoryId'], 'imgName': Path(name).stem,
                           'page': page, 'pageSize': 50})
-        rows = result.get('data')
-        if not isinstance(rows, list):
+        if (not isinstance(result, dict) or result.get('success', True) is not True
+                or result.get('errorList') or result.get('partial') or result.get('truncated')):
             return None
-        if any(not isinstance(row, dict) for row in rows):
+        rows = result.get('data')
+        if not isinstance(rows, list) or len(rows) > 50:
+            return None
+        if any(not isinstance(row, dict) or not row.get('imgId')
+               or type(row['imgId']) not in (str, int) for row in rows):
             return None
         ids = {str(row.get('imgId')) for row in rows}
-        if rows and ids <= seen:
+        if ids & seen or len(ids) != len(rows):
             return None
         seen.update(ids)
+        meta = result.get('paginationData')
+        if meta is not None and not isinstance(meta, dict):
+            return None
+        more = None
+        for part in (result, meta or {}):
+            if part.get('partial') or part.get('truncated') or part.get('complete', True) is not True:
+                return None
+            if any(str(part[k]) != str(page) for k in ('pageNum','page','currentPage') if k in part):
+                return None
+            if 'totalItems' in part:
+                raw = str(part['totalItems'])
+                if not re.fullmatch(r'[0-9]{1,15}', raw) or total is not None and int(raw) != total:
+                    return None
+                total = int(raw)
+            for k in ('hasMore', 'hasNext', 'hasNextPage', 'totalPages'):
+                if k not in part:
+                    continue
+                flag = part[k]
+                if k == 'totalPages':
+                    if not re.fullmatch(r'[0-9]{1,15}', str(flag)) or int(flag) < page and (page != 1 or rows):
+                        return None
+                    if pages is not None and pages != int(flag):
+                        return None
+                    pages = int(flag)
+                    flag = pages > page
+                if type(flag) is not bool or (more is not None and more != flag):
+                    return None
+                more = flag
+        if pages is not None:
+            if (more is not None and more != (page < pages)) or page > max(pages, 1):
+                return None
+            more = page < pages
+        if total is not None:
+            if len(seen) > total or more is not None and more != (len(seen) < total):
+                return None
+            more = len(seen) < total
+        if not rows and more:
+            return None
         for row in rows:
             url = str(row.get('imgUrl') or '')
             if (row.get('imgName') == name and str(row.get('categoryId')) == str(intent['categoryId'])
                     and row.get('imgId') and 'jfs/' in url):
-                candidates[url[url.index('jfs/'):]] = row
-        total = (result.get('paginationData') or {}).get('totalItems')
-        if not rows or (len(seen) >= int(total) if total is not None else len(rows) < 50):
+                key = url[url.index('jfs/'):]
+                if key in candidates:
+                    return None
+                candidates[key] = row
+        if more is False or (more is None and len(rows) < 50):
             break
         page += 1
     return candidates
@@ -80,6 +125,8 @@ def reconcile_image(cli, old, intent, shop):
     for name in sorted(names):
         found = named_images(cli, intent, name)
         if found is None:
+            return None
+        if any(key in candidates and candidates[key] != row for key,row in found.items()):
             return None
         candidates.update(found)
     matches = [(url, row) for url, row in candidates.items()
