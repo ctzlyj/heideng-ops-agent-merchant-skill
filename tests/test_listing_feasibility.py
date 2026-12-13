@@ -116,6 +116,15 @@ class ListingFeasibilityTests(unittest.TestCase):
             self.assertFalse(pl.verify_package(root,1,0)['deliveryChecks']['platformValidationPassed'])
             pl.atomic_json(root/'.publish/validation-response.json',{'success':True,'data':{}})
             self.assertEqual(pl.verify_package(root,1,0)['status'],'VERIFIED')
+            product=detail['productInfo']
+            original=product.pop('productStatus')
+            for fields,want in [({'productStatus':103},'VERIFIED'),
+                                ({'productStatusNew':'103'},'VERIFIED'),
+                                ({'productStatus':103,'productStatusNew':'104'},'VERIFICATION_FAILED'),
+                                ({'productStatus':103,'productStatusNew':'unknown'},'VERIFICATION_FAILED')]:
+                with self.subTest(fields=fields),patch.dict(product,fields):
+                    self.assertEqual(pl.verify_package(root,1,0)['status'],want)
+            product['productStatus']=original
             rows[0]['logo']='jfs/wrong'
             outcome=pl.verify_package(root,1,0)
             self.assertEqual(outcome['status'],'VERIFICATION_FAILED')

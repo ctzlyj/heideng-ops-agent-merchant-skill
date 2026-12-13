@@ -55,7 +55,7 @@
       "upstreamCommit": "5ff3ccdb659206cd1f825a80ffd95c158fc16cbd",
       "upstreamPath": "scripts/photo_listing.py",
       "upstreamSha256": "33d2be0aa15c1700ebcda23f3f59a57373afdce4f95de058fe5538ecd59dcbbe",
-      "sha256": "93639e24116b59a77539c97779f05a7c44865e99833fa08f74f9e84f3ecefd56",
+      "sha256": "5760fa647eb21a30c327fb999a14a7554e5cc9c94afef42d955ae70a972390f2",
       "adapted": true
     },
     "scripts/photo_contract.py": {
@@ -277,7 +277,7 @@
       "adapted": false
     },
     "scripts/batch_listing_check.py": {
-      "upstreamCommit": "c4c32331ecc32b7f321cd56641b0551421dbbcae",
+      "upstreamCommit": "863cbd35663f5c4589647a5ffaa030b990bc42cc",
       "upstreamPath": "scripts/batch_listing_check.py",
       "upstreamSha256": "c83b9e38159253ceecb0be15980b9b1ef73bc8f74b34b88162533c4d43999d48",
       "sha256": "c83b9e38159253ceecb0be15980b9b1ef73bc8f74b34b88162533c4d43999d48",
