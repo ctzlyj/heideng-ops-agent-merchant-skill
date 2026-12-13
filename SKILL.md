@@ -9,7 +9,7 @@ description: |-
   发品前核实际末级类目和品牌  python -B scripts/merchant.py --state $state run photo-listing -- eligibility --store-config $cfg --profile $p --category-id $leaf --brand-id $brand
   批量用 --batch-json $file 代替末两项。资料预检用 ops listing-check。核全分页与 SKU，写入须授权，未知先查原单。
 metadata:
-  version: 0.4.54
+  version: 0.4.55
 ---
 
 # 黑灯运营智能体商家版
