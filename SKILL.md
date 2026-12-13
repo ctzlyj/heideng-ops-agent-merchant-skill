@@ -1,8 +1,15 @@
 ---
 name: heideng-ops-agent-merchant
-description: 京东 POP 商家在本地 Agent 宿主中用自然语言交办运营任务；提供电商经验导航、独立安装更新与成熟工具。适用于连接店铺、内容信息分、上新复刻实拍、图文优化、采集比价、经营广告诊断、本地图片拼片及已有视频交接，也支持按任务组合其他商家已授权官方能力。
+description: |-
+  京东 POP 订单、上新搬家、图文视频、采集比价、经营诊断。先核店，优先用授权 API 和原回执，已有所需字段不开网页。PowerShell 7.3+，用本店实际参数。
+  订单起止毫秒，最多 30 天
+  $q=@{orderStatus='ALL';page=1;pageSize=20;startTime=$from;endTime=$to;scopeSet=@('orderId','orderStatus')} | ConvertTo-Json -Compress
+  jdo-cli invoke --profile $p --skill-id jdo-order-manage --url /rest/sp-order/v0/orders --method GET --params $q --request-identity vender
+  商品只读  jdo-cli invoke --profile $p --skill-id jdo-product-status --url /rest/sp-product/v0/products --method GET --params '{"scopeSet":["productId","productName","productStatus"],"page":1,"pageSize":20}' --request-identity vender
+  发品前核实际末级类目和品牌  python -B scripts/merchant.py --state $state run photo-listing -- eligibility --store-config $cfg --profile $p --category-id $leaf --brand-id $brand
+  批量用 --batch-json $file 代替末两项。资料预检用 ops listing-check。核全分页与 SKU，写入须授权，未知先查原单。
 metadata:
-  version: 0.4.53
+  version: 0.4.54
 ---
 
 # 黑灯运营智能体商家版

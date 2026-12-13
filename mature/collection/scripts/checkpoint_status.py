@@ -40,6 +40,27 @@ def active_variants(stage, rows):
     return active
 
 
+def required_variants(stage, sku, main):
+    """Each sale axis must cover the same real SKUs before removing delisted variants."""
+    dimensions = main.get('colorSize') or []
+    rows = ordered_variants(sku, dimensions)
+    expected = {row['sku'] for row in rows}
+    for dimension in dimensions:
+        observed = {str(value) for button in dimension['buttons']
+                    for value in (button.get('skuList') or [button.get('skuId')]) if value}
+        if observed != expected:
+            raise ValueError('INCOMPLETE_SKU_MATRIX')
+    active = active_variants(stage, rows)
+    if not any(row['sku'] == str(sku) for row in active):
+        raise ValueError('SOURCE_SKU_UNAVAILABLE')
+    return rows, active
+
+
+def check_variant_scope(main, prices):
+    if any(item is not None and str(item['realSpuId']) != str(main['realSpuId']) for item in prices.values()):
+        raise ValueError('SKU_SPU_MISMATCH')
+
+
 def pending_checkpoint_status(stage, sku):
     """A known matrix lacking any price is distinct from an unseen product."""
     sku = str(sku)
@@ -50,12 +71,14 @@ def pending_checkpoint_status(stage, sku):
     if main is None:
         return {'state': 'MAIN_PENDING', 'skuMatrixKnown': False}
     try:
-        rows = ordered_variants(sku, main.get('colorSize') or [])
+        rows, active = required_variants(stage, sku, main)
+        prices = {r['sku']: _snapshot(stage, r['sku'], True) for r in active}
+        check_variant_scope(main, prices)
     except (RuntimeError, TypeError, ValueError, KeyError):
         return {'state': 'CHECKPOINT_INVALID', 'skuMatrixKnown': False}
     # A variant the platform itself reports as unavailable (delisted) cannot have a
     # price and must not keep its product pending forever.
-    missing = [r['sku'] for r in active_variants(stage, rows) if _snapshot(stage, r['sku'], True) is None]
+    missing = [key for key, price in prices.items() if price is None]
     return {'state': 'PRICE_PENDING' if missing else 'PACKAGING_PENDING',
             'skuMatrixKnown': True, 'knownSkuCount': len(rows),
             'missingPriceSkus': missing}

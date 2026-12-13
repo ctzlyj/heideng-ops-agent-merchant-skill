@@ -59,6 +59,23 @@ class UploadRecoveryTests(unittest.TestCase):
         self.bytes_by_url[uri] = raw
         return {'imgUrl': uri, 'imgId': remote}
 
+    def test_mixed_upload_receipts_never_retry_an_unknown_write(self):
+        self.prepare(3)
+        cli = listing_module('jdo_listing_mvp')
+        def dispatch(**request):
+            body=json.loads(request["body_text"])
+            result = self.store_bytes(body["zoneImageDTO"]["imgName"], base64.b64decode(body["imgBase64"]))
+            return {"success": True, "data": result, "errorList": [{"code": "pending"}]}
+        self.enterContext(patch.object(cli, 'run_jdo_large', side_effect=dispatch))
+        self.api.upload.side_effect = cli.upload
+        with self.assertRaises(SystemExit):
+            self.upload.main(["upload", str(self.run)])
+        self.assertEqual(self.api.upload.call_count, 3)
+        self.assertEqual({r["status"] for r in self.common.load_json(self.run/"uploads.json").values()}, {"unknown"})
+        self.upload.main(["upload", str(self.run), "--reconcile-uploads"])
+        self.assertEqual(self.api.upload.call_count, 3)
+        self.assertTrue(all(r.get("reconciled") for r in self.common.load_json(self.run/"uploads.json").values()))
+
     def test_32_transfers_lost_ack_readback_no_second_post(self):
         self.prepare(32)
         def dispatch(_zone, _category, img):
@@ -107,6 +124,16 @@ class UploadRecoveryTests(unittest.TestCase):
                 self.assertEqual(self.common.load_json(ledger_path)['key-0']['status'], 'unknown')
         self.api.upload.assert_called_once()
 
+    def test_uploaded_url_cannot_override_incomplete_evidence(self):
+        cli = listing_module('jdo_listing_mvp')
+        for part in ("data", "outer"):
+            for flag in (dict(complete=False),dict(errorList=[{"code":"pending"}]),dict(success=False),dict(partial=True)):
+                receipt = {"data":{"imgUrl":"jfs/synthetic.png"}}
+                (receipt["data"] if part=="data" else receipt).update(flag)
+                with self.subTest(part=part,flag=flag),patch.object(cli,"run_jdo_large",return_value=receipt):
+                    with self.assertRaises(cli.JdoError):
+                        cli.upload("zone", 2, media_upload.UploadImage("img.png",b"image"))
+
     def test_official_bridge_receives_actual_payload_on_stdin(self):
         cli = listing_module('jdo_listing_mvp')
         probe = listing_module('jdo_bridge_probe')
@@ -118,8 +145,7 @@ class UploadRecoveryTests(unittest.TestCase):
         self.enterContext(patch.object(cli, 'ensure_jdo_runtime', return_value=runtime))
         self.enterContext(patch.object(probe, 'find_bridge_python', return_value=sys.executable))
         self.enterContext(patch.object(probe, 'probe_runtime', return_value={'ok': True}))
-        self.enterContext(patch.object(cli, 'parse_response', return_value={'data': {'imgUrl': 'jfs/image'}}))
-        with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '', '')) as transport:
+        with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '{"success":true,"data":{"imgUrl":"jfs/image"}}', '')) as transport:
             result = cli.upload('zone', 2, media_upload.UploadImage('a' * 64 + '.png', data))
         self.assertEqual(result['imgUrl'], 'jfs/image')
         args = transport.call_args

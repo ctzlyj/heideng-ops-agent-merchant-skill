@@ -131,8 +131,14 @@ def _main(argv):
         else:
             try:
                 result = cli.upload(zone_id, category_id, image)
+                if (not isinstance(result, dict) or result.get("success", True) is not True
+                        or result.get("errorList") or result.get("partial") or result.get("truncated")):
+                    raise RuntimeError("上传回执含错误或不完整，保留原上传记录回查")
                 detail = result.get("data") or result
-                img_url = str(detail.get("imgUrl") or "")
+                if (not isinstance(detail, dict) or detail.get("success", True) is not True
+                        or detail.get("errorList") or not isinstance(detail.get("imgUrl"), str)):
+                    raise RuntimeError("上传结果待核对")
+                img_url = detail["imgUrl"].strip()
                 if not img_url:
                     raise RuntimeError("empty imgUrl")
                 outcome = {**intent, "status": "succeeded", "imgUrl": common.clean_url(img_url), "imgId": detail.get("imgId")}

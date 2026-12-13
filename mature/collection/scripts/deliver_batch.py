@@ -1,6 +1,7 @@
 ﻿"""Build delivery manifest and CRC-verified zip packages from VERIFIED collection results."""
 from __future__ import annotations
 import argparse, json, zipfile
+from hashlib import sha256
 from datetime import datetime
 from pathlib import Path
 from openpyxl import Workbook
@@ -13,15 +14,29 @@ INCREMENTAL_MANIFEST_NAME = '增量上架清单.xlsx'
 def load_json(p):
     return json.loads(Path(p).read_text(encoding='utf-8-sig'))
 
+def _verified(row):
+    # Older reports have no row-level complete field. An explicit conflict always blocks delivery.
+    return row.get('state') == 'VERIFIED' and row.get('complete', True) is True
+
+
 def verified_items(report, stage, root):
     items = []
     for r in report.get('results', []):
-        if r.get('state') != 'VERIFIED': continue
+        if not _verified(r): continue
         pid = str(r['sourceSku'])
-        meta = load_json(Path(stage) / 'packages' / pid / 'package_metadata.json')
+        folder = Path(r['folder'])
+        path = Path(stage) / 'packages' / pid / 'package_metadata.json'
+        raw = path.read_bytes()
+        if (('metadataSha256' in r and sha256(raw).hexdigest() != r['metadataSha256'])
+                or ('workbookSha256' in r and sha256((folder/'商品信息.xlsx').read_bytes()).hexdigest() != r['workbookSha256'])):
+            raise ValueError('PACKAGE_CHANGED_SINCE_VERIFICATION:' + pid)
+        meta = json.loads(raw)
+        skus = [str(row['sku']) for row in meta['variants']]
+        if (not skus or len(set(skus)) != len(skus) or set(skus) != set(meta['arrivalPrices'])
+                or r.get('skuCount',len(skus)) != len(skus)):
+            raise ValueError('SKU_COVERAGE_MISMATCH:' + pid)
         prices = [float(v) for v in meta['arrivalPrices'].values()]
         if not prices: raise ValueError('NO_PRICE_EVIDENCE:' + pid)
-        folder = Path(r['folder'])
         items.append({
             'keyword': r['keyword'], 'pid': pid, 'title': meta['title'],
             'skuCount': len(meta['variants']), 'images': r.get('images'), 'videos': r.get('videos'),
@@ -126,8 +141,9 @@ def batch_coverage(report, stage):
     pending = []
     for kw, pid in targets:
         row = observed.get((kw, pid), {})
-        if row.get('state') != 'VERIFIED':
-            pending.append({'keyword': kw, 'sourceSku': pid, 'state': row.get('state') or 'NOT_VERIFIED',
+        if not _verified(row):
+            state = 'VALIDATION_ERROR' if row.get('state') == 'VERIFIED' else row.get('state') or 'NOT_VERIFIED'
+            pending.append({'keyword': kw, 'sourceSku': pid, 'state': state,
                             **{key: row[key] for key in ('missingPriceSkus', 'error') if row.get(key)}})
     scope = max(len(targets), int(report.get('scope', 0)))
     return {'scope': scope, 'verifiedProducts': len(targets) - len(pending), 'pending': pending,
