@@ -61,6 +61,9 @@ class MerchantOps(unittest.TestCase):
         self.check("profit",dict(data,adPeriod=["2026-10-01","2026-10-07"]),"--commerce",report,code=2)
         self.check("profit",dict(data,spuId="904"),"--commerce",report,code=2)
         self.check("profit",dict(data,adSpend="50"),"--commerce",report,code=2)
+        for meta in (dict(currency="USD"),dict(moneyUnit="分")):
+            self.save("report",dict(periods=dict(current=window),rows=[dict(ad, **meta)]))
+            self.check("profit",data,"--commerce",report,code=2)
 
     def test_both_stock_projection_sources(self):
         key=dict(self.shop, productId="303",skuId="404",asOf="2026-11-01T08:00:00+08:00")

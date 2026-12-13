@@ -52,7 +52,14 @@ def _load(path):
 def _check_spend(data, path):
     from .commerce_evidence import compare_evidence
     from decimal import Decimal
-    compared = compare_evidence(_load(path), data["shopId"], data["venderId"], data["spuId"])
+    from mature.diagnosis.scripts.pop_operations import check_money_basis
+    report = _load(path)
+    compared = compare_evidence(report, data["shopId"], data["venderId"], data["spuId"])
+    check_money_basis(report)
+    for row in report["rows"]:
+        if row["period"] == "current" and row["domain"] == "ads":
+            check_money_basis(row)
+            check_money_basis(row["metrics"])
     ads = compared["observations"].get("ads", {}).get("current", {})
     value = ads.get("spend")
     if compared["periods"]["current"] != data["period"] or value is None:

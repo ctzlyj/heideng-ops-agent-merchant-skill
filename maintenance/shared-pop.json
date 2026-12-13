@@ -283,7 +283,7 @@
     },
     "diagnosis": {
       "repository": "ctzlyj/jd-store-diagnosis-skill",
-      "commit": "c8396fc8ca18ad0a09e0b9fba447be626411d88f",
+      "commit": "0a8ed1beeb307fe2cbed7ac4acd5fdddcb944811",
       "files": {
         "mature/diagnosis/scripts/inspection.cjs": {
           "source": "scripts/inspection/inspection.cjs",
@@ -323,11 +323,11 @@
         },
         "mature/diagnosis/scripts/pop_operations.py": {
           "source": "scripts/pop_operations.py",
-          "sha256": "06cd1a527b4070484bb5e4cd4f45428ec24df71125d10a4516c02c92da372ea3"
+          "sha256": "701f492b9b650d597e96fb530de8ecf711d296b96a075b9e4922fcfbf10ad766"
         },
         "tests/pop_operations_contract.py": {
           "source": "tests/test_pop_operations.py",
-          "sha256": "7459fd7d5aaf07e01a62942138fca05077a9b5dbd6fbf756718c237ce44e9d0b"
+          "sha256": "749a9079282e2cc0e2bda4540a463276da245651a647d7e3a8ad8c34bdd744d7"
         }
       },
       "entrypoints": [
