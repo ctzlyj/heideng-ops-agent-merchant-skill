@@ -40,6 +40,10 @@
 
 ### 更新原链接的规格图
 
+整款全部规格先按原商品盘点全量 SKU。用[同商品多行清单与验收](image-check.md)逐行区分更换和保留，核对完整覆盖。只有明确指名单个规格时才按单行范围交付。
+
+使用[图位与买家验收](image-check.md)区分选项小图、颜色轮播和公共轮播。整版编辑缺少当前回填值时先停止该路径，再用 `sku-window --check-only` 定位京麦原 SKU 规格图列。图片一致、审核通过和买家端生效分别判断。
+
 商家说“把这几个规格的图换掉”时，宿主直接使用 `run images -- replace-sku-images --profile <本店> --store-config <本店配置> --product-id <原SPU> --check-only`。先只读核店、检查商品当前的完整编辑模板与全部 SKU，再为需要的规格准备图片。若有原发布包可加 `--package <原包>`；只有原始成功提交和当前商品状态仍一致时才复用。原模板缺少已有商品的实际字段或真实 SKU 对应关系时，先取得完整官方编辑数据，再安排付费工作。
 
 宿主按真实 SKU ID 生成 `{"SKU_ID":"样张或成图.jpg"}` 映射，路径相对映射文件。商家已交办更新后，用 `--images <映射.json> --confirm REPLACE_SKU_IMAGES` 替换 `--check-only`。同一文件在本店本商品按内容复用。编辑后用原 SKU ID 核对各自的目标图、未改规格，以及商品与规格的其他经营字段。平台审核或响应未明时，用同店同 SPU 的 `--reconcile` 只读恢复。后台回读与买家端实开结果分别交付。
@@ -73,7 +77,7 @@
 
 - 整店刷新从 `plan-batch.json` 读取图位、用途、商品及原图 URL。下载原图后，以图片 key 为键，将逐图提示词字符串写入任务目录 `host-prompts.json`。对同一张图在不同商品或主图、详情中的用途分别设计。执行 `generate.py <run> --quote-only` 可读取报价，也可用 `--image-prompts-file` 指定该 JSON。
 - 矩阵任务以 `matrix_listing.py snapshot` 取得真实 `material.mainImages`。将沿用的 stem 放入 `variants.json` 的 `keep` 数组，将要生成的逐图设计写为 `variants.<variant>.prompts.<stem>`。运行 `generate --run <run> --variant <v> --quote-only` 查看增量。复刻上新使用 [复刻模式](../mature/listing/references/jd-hot-replica-mode.md) 的来源清单。
-- 用 `image-quote.json` 发起费用确认。WorkBuddy 优先在已注册的 `heideng-fee` 连接器中调用 `confirm_image_fee`，商家在对话内查看范围与费用上限并批准或拒绝。缺少宿主表单时可用本机 `confirm-image-fee`。宿主把输出传给 `--fee-approval-file`；继续原进度时复用对应回执。详见[执行策略](execution-policy.md)。
+- 用 `image-quote.json` 发起费用确认。WorkBuddy 优先在已注册的 `heideng-fee` 连接器中调用 `confirm_image_fee`，商家在对话内查看范围与费用上限并批准或拒绝。缺少可信表单时仅用 `confirm-image-fee --ui native` 请求桌面窗口，不开网页。查询原单，获批后才把对应批准文件传给 `--fee-approval-file`；继续原进度时复用对应回执。详见[执行策略](execution-policy.md)。
 
 ## 经验与接口限制要分开
 

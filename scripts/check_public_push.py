@@ -40,6 +40,17 @@ HOME = re.compile(rb"(?:[a-z]:[/\\]+users[/\\]+|/(?:home|users)/)[a-z0-9_.-]+[/\
 PUBLIC_HOSTS = {s + b".jd.com" for s in (
     b"api.m aq item item.m jingmai jshop jzt mcp-open mtt.m open-oauth order passport "
     b"passport.shop search seller-v10.shop sff shop ware.shop wares-jdm www").split()}
+# Public storefront redirects and merchant portal hostnames reviewed for these
+# source files only. Credentials, private markers and raw captures still fail.
+BUYER_HOSTS = {s + b".jd.com" for s in b"cfe.m pc-frequent-pro.pf plogin.m safe verify".split()}
+PORTAL_HOSTS = {s + b".jd.com" for s in b"jdsz szgateway".split()}
+REVIEWED_HOSTS = {
+    "heideng_merchant/buyer_browser.py": BUYER_HOSTS,
+    "tests/test_buyer_browser.py": BUYER_HOSTS,
+    "references/image-check.md": {b"cfe.m" + b".jd.com"},
+    "heideng_merchant/desk_web.py": PORTAL_HOSTS,
+    "tests/test_desk_web.py": PORTAL_HOSTS,
+}
 # Two existing revisions of the public avatar. New binary blobs require review.
 AVATAR = "workbuddy-expert/avatars/heideng.png"
 AVATAR_BLOBS = {b"a37b94fb938985b7866d1f9997120076284d3347", b"5a775b941211148342dcfe14c5d567ad65f223d5"}
@@ -144,6 +155,9 @@ def check(args):
             continue
         data.decode("utf-8")
         candidates = scan(data, mock=paths[oid] == {"tests/connection_contract.py"}, content=True)
+        for host in list(candidates):
+            if all(host in REVIEWED_HOSTS.get(path, ()) for path in paths[oid]):
+                del candidates[host]
         if candidates:
             hosts[oid] = candidates
         if HOME.search(data):

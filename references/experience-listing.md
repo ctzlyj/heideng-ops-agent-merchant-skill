@@ -4,6 +4,12 @@
 
 ## 商品能否在当前店发布
 
+来源只给到上级时，传原编号和商品词共同核对。批量行也可传 `terms` 文字数组。只在同一父级下有唯一精确末级名称或明确别名匹配时继续。只能猜、多个候选或缺层级时列候选，不替商家选类目。
+
+授权品牌和可选品牌按所属三级查询。总数与总页数都明确为零的首屏可没有 data。可选页面额外列出的“无品牌”不能充当授权，来源站品牌编号也不能直接套给目标店。分别报告 `templateOption`、`authorized`、`selectable`。授权或模板放行依据不全时核店内实际发品表单，先备草稿。缺少进价、真实定价、库存或商品事实就列缺口，不为通过填写占位值。
+
+先看发品模板内所有 sale-prop 的 isStructure。全部明确为 false 时直接用普通销售属性，跳过结构化辅助查询。确需结构化时沿原发现流程，权限拒绝保留接口、时间和错误码，核验同店同类目可复用证据。辅助查询受限不等于商品提交被平台拒绝。
+
 原申请和商品要分别核对。发品中断或结果未知时，先在原资料包运行 `run photo-listing -- reconcile --package <资料包>`，保留已有申请号与商品号。仅货号或标题相同不能证明本次成功，列表暂未查到也不能证明未创建。遇缺号、串单、待审、漏规格或回读不完整，保持待核，不能重发。已有明确拒绝时仍须按原任务回执核验。
 
 “想上架抽纸”或“这个品牌在我店能用吗”都可直接交给宿主。沿用当前已核实店铺，从商品名称、用途、来源链接或原包装提取商品词和真实品牌。复用已有 Profile 与店铺配置，宿主执行 `run photo-listing -- eligibility --profile <当前 Profile> --store-config <本店配置> --term <商品词>`。有原商品类目或品牌编号时可以按编号核对，商家无需手找 ID。
@@ -44,7 +50,7 @@
 
 `make-plan --package <任务包> --image-prompts-file <设计.json>` 读取宿主设计。JSON 对象含 `styleObservations`（有参考时记录实际观察）和有序 `images`。每张有唯一 `id` 和 `role`（main、sku 或 detail）。要生成的图给 `prompt` 和 `photos`（包内 `sourcePhotos` 的子集），复用时给 `reusePhoto` 指向已有图片。SKU 图带 `skuKey`；详情图可带 `kind`、`skuKeys` 和 `exactVisibleText`。宿主对图片及可见文字的核对和设计由本次商品决定。工具按角色校验、保存来源与设计，将完整提示词原样交给模型。信息不全但商家只需独立主图打样时，可用 `--preview`。已上架仅修详情用 `--only detail`。
 
-宿主用 `image-quote.json` 打开 `confirm-image-fee`；商家确认一次，由宿主把返回的回执传给 `generate --approval-file`。已有图片需重做时按报价传对应的 `--redo <图片id>`。已批准范围内继续使用剩余额度。
+用 `image-quote.json` 优先走 WorkBuddy 会话费用卡片。缺少可信表单才用 `confirm-image-fee --ui native`，严禁网页。查到商家批准后把原费用回执传给 `generate --approval-file`。已有图片需重做时按报价传对应的 `--redo <图片id>`。已批准范围内继续使用剩余额度。
 
 `accept-images` 默认记录宿主质检。商家确实审过当前预览时才用 `--reviewer merchant --evidence <商家答复引用>`。以 `verify` 的 `consumerLinks` 交付各规格商品链接；商品后台状态、消费者页面能否打开及是否有报价分别报告。
 

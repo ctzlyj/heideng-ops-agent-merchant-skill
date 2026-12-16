@@ -1,4 +1,4 @@
-"""Recognize a registered local WorkBuddy stdio launcher. Unrecognized paths use the desktop fee page."""
+"""Recognize a registered local WorkBuddy stdio launcher. Unverified hosts cannot issue a form decision."""
 import ctypes
 import json
 import os

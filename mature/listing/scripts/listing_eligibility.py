@@ -73,6 +73,12 @@ class _Reads:
 
 def _rows(reply):
     rows = reply.get("data")
+    meta = reply.get("paginationData")
+    # The production brand directory omits data only for a proved empty page.
+    if ("data" not in reply and reply.get("success") is True and isinstance(meta,dict)
+            and str(meta.get("totalItems")) == "0" and str(meta.get("totalPages")) == "0"
+            and str(meta.get("currentPage")) == "1"):
+        rows = []
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise EvidenceError("京麦列表回执的结构不完整。")
     if reply.get("partial") or reply.get("truncated"):
@@ -231,6 +237,50 @@ def _select_category(index, terms, category_id):
             "candidateCount":len(candidates), "candidates":candidates[:20], "moreCandidates":len(candidates) > 20}
 
 
+def _children(reads, parent, terms):
+    """Expand this branch only; never silently choose the first leaf or a fuzzy hit."""
+    cid = parent["categoryId"]
+    rows = _tree_rows(reads, cid, 2)
+    if rows and all(not isinstance(row, dict) for row in rows):
+        ids = [_number(item) for item in rows]
+        if len(ids) != len(set(ids)) or len(ids) > PAGE_SIZE:
+            raise EvidenceError("子类目编号重复或需要分批核对。")
+        rows = _tree_rows(reads, ids, 1)
+        if set(_category_nodes(rows)) != set(ids):
+            raise EvidenceError("子类目编号核对不完整。")
+    branch = _category_nodes(rows)
+    if cid in branch:
+        if any(branch[cid].get(k) != parent.get(k) for k in ("categoryName","categoryLevel","leafFlag")):
+            raise EvidenceError("两次回读的父类目不一致。")
+    branch[cid] = parent
+    candidates = []
+    for node in branch.values():
+        if node["categoryId"] == cid:
+            continue
+        cursor = node
+        while cursor["categoryId"] != cid:
+            owner = branch.get(cursor.get("parentCategoryId"))
+            if not owner or owner["leafFlag"] or owner["categoryLevel"]+1 != cursor["categoryLevel"]:
+                raise EvidenceError("子类目与当前父级不符。")
+            cursor = owner
+        if node["leafFlag"] and node["selectableFlag"]:
+            candidates.append(_with_path(node, branch))
+    wanted = {_name(term) for term in terms}
+    matches = []
+    for item in candidates:
+        label = _name(item["categoryName"])
+        if wanted.intersection({label, *(part.strip() for part in label.split("/") if len(part.strip())>=2)}):
+            matches.append(item)
+    # A nested branch that was not expanded may hide a second match.
+    parents = {n.get("parentCategoryId") for n in branch.values()}
+    complete = bool(candidates) and all(n["leafFlag"] or n["categoryId"] in parents for n in branch.values())
+    selected = matches[0] if len(matches)==1 and complete and len(wanted)==1 else None
+    return branch, {"status":"authorized-leaf" if selected else "category-candidates",
+        "selected":selected,"complete":complete,"sourceParentId":cid,
+        "authorizedLeafCount":len(candidates),"candidateCount":len(candidates),
+        "candidates":candidates[:20],"moreCandidates":len(candidates)>20}
+
+
 def _third(reads, index, leaf):
     node = leaf
     while node["categoryLevel"] > 3:
@@ -249,10 +299,11 @@ def _third(reads, index, leaf):
     return node["categoryId"]
 
 
-def _brand_rows(reads, third, query_type, name=None, wanted_id=None):
+def _brand_rows(reads, third, query_type, name=None, wanted_id=None, *, probe_only=False):
     public_fields = ("brandName", "brandZhName", "brandEnName", "authStatus")
     items, ids = [], set()
     total = pages = None
+    prefix = 0
     page = 1
     while page <= 1000:
         params = {"categoryId":third, "queryType":query_type, "page":page, "pageSize":PAGE_SIZE}
@@ -262,7 +313,12 @@ def _brand_rows(reads, third, query_type, name=None, wanted_id=None):
         reply = reads.read(BRANDS, params, operation)
         rows = _rows(reply)
         meta = reply.get("paginationData")
-        if not isinstance(meta, dict) or len(rows) > PAGE_SIZE:
+        # Some POP catalogues prepend a single synthetic no-brand choice.
+        # It is not a page item; never make this exception in the authorization list.
+        extra = (isinstance(meta,dict) and page == 1 and query_type == 2 and
+                 str(meta.get("pageSize")) == str(PAGE_SIZE) and len(rows) == PAGE_SIZE+1 and
+                 str(rows[0].get("brandId")) == "-1" and _name(rows[0].get("brandName")) == "无品牌")
+        if not isinstance(meta, dict) or len(rows) > PAGE_SIZE + int(extra):
             raise EvidenceError("品牌列表缺少分页证据。")
         current = _number(meta.get("totalItems"), zero=True)
         if ((total is not None and current != total) or
@@ -290,12 +346,15 @@ def _brand_rows(reads, third, query_type, name=None, wanted_id=None):
                 raise EvidenceError("品牌分页出现重复编号或授权状态冲突。")
             ids.add(bid)
             items.append({"brandId":bid, **{k:row[k] for k in public_fields if k in row}})
-        if (len(ids) > total or pages is not None and (page > max(1,pages) or (not pages and total)
-                or (page < pages) != (len(ids) < total))
-                or any(part[key] is not (len(ids) < total) for part in (reply, meta)
+        if extra:
+            prefix = 1
+        observed = len(ids)-prefix
+        if (observed > total or pages is not None and (page > max(1,pages) or (not pages and total)
+                or (page < pages) != (observed < total))
+                or any(part[key] is not (observed < total) for part in (reply, meta)
                                     for key in ("hasMore", "hasNext", "hasNextPage") if key in part)):
             raise EvidenceError("品牌回执行数与官方总数不符。")
-        if len(ids) == total or wanted_id is not None and wanted_id in ids:
+        if observed == total or (probe_only and rows) or wanted_id is not None and wanted_id in ids:
             return items
         if not rows:
             raise EvidenceError("品牌分页提前结束。")
@@ -313,7 +372,29 @@ def _match_brand(items, name, bid):
     return [r for r in items if _name(name) in _names(r)]
 
 
-def _brandless(reads, cid):
+def _sale_fields(nodes):
+    for node in nodes:
+        if not isinstance(node,dict):
+            raise EvidenceError("模板组件结构无效。")
+        if str(node.get("componentCode","")).startswith("sale-prop-"):
+            yield node
+        children=node.get("childrenComponents") or []
+        if not isinstance(children,list):
+            raise EvidenceError("模板子组件结构无效。")
+        yield from _sale_fields(children)
+
+
+def sale_mode(schema):
+    fields=list(_sale_fields(schema.get("componentList", [])))
+    flags=[str((v.get("extra") or {}).get("isStructure")).lower() for v in fields]
+    if any(x in ("true","1") for x in flags):
+        return "structured"
+    if flags and all(x in ("false","0") for x in flags):
+        return "non-structured"
+    return "unknown"
+
+
+def _brandless(reads, cid, third):
     reply = reads.read(SCHEMAS, {"lastCategoryId":cid, "scene":"pop"}, "categoryTemplate")
     data = reply.get("data")
     if not isinstance(data,list) or len(data) != 1:
@@ -322,7 +403,31 @@ def _brandless(reads, cid):
         schema = json.loads(data[0]) if isinstance(data[0],str) else data[0]
     except ValueError as exc:
         raise EvidenceError("商品模板无法解析。") from exc
-    return brandless_option(schema)
+    if (reply.get("partial") or reply.get("truncated") or reply.get("complete",True) is not True
+            or not isinstance(schema,dict) or str(schema.get("lastCategoryId",cid))!=str(cid)):
+        raise EvidenceError("模板与末级类目不一致。")
+    allowed = brandless_option(schema)
+    fields = [v for v in schema["componentList"] if isinstance(v,dict) and v.get("componentCode")=="WareBrand"]
+    mode = sale_mode(schema)
+    result = {"saleAttributes":mode, "needsSaleTemplate":True if mode=="structured" else
+              False if mode=="non-structured" else None, "thirdCategoryId":third,
+              "templateOption":allowed, "authorized":None, "selectable":None}
+    if not allowed and len(fields)==1 and not fields[0].get("optionsValueList") and fields[0].get("inputType")=="number":
+        # A choice in the directory is evidence for a draft, never permission to submit.
+        for kind, label in ((1,"authorized"),(2,"selectable")):
+            try:
+                rows = _brand_rows(reads,third,kind,wanted_id=-1,probe_only=True)
+                match = any(r["brandId"]==-1 and "无品牌" in _names(r) for r in rows)
+                result[label] = match if match or not rows else None
+                if kind==1 and match:
+                    allowed=True
+                    break
+            except EvidenceError as exc:
+                result[label+"Gap"]=str(exc)
+                break
+    result.update(status="brandless-option-verified" if allowed else "brandless-option-unverified",
+                  selected={"brandId":-1,"brandName":"无品牌"} if allowed else None)
+    return result
 
 
 def brandless_option(schema):
@@ -330,8 +435,10 @@ def brandless_option(schema):
         raise EvidenceError("缺少商品模板组件。")
     fields = [r for r in schema["componentList"] if isinstance(r,dict) and r.get("componentCode") == "WareBrand"]
     options = fields[0].get("optionsValueList") if len(fields) == 1 else None
-    return isinstance(options,list) and any(isinstance(r,dict) and str(r.get("value")) == "-1"
-                                           and _name(r.get("label")) == "无品牌" for r in options)
+    if not isinstance(options,list):
+        return False
+    sentinel=[r for r in options if isinstance(r,dict) and str(r.get("value")) == "-1"]
+    return len(sentinel)==1 and _name(sentinel[0].get("label"))=="无品牌"
 
 
 def _brand(reads, third, name, bid):
@@ -397,6 +504,8 @@ def evaluate(get, shop, *, terms=(), category_id=None, brand_name=None, brand_id
     try:
         index = _tree(reads, cid)
         category = _select_category(index, terms, cid)
+        if terms and category["status"] == "category-not-leaf":
+            index, category = _children(reads,index[cid],terms)
     except EvidenceError as exc:
         category = {"status":"category-unverified", "selected":None, "complete":False, "stage":reads.stage,
                     "reason":str(exc), "platformCodes":exc.codes}
@@ -405,10 +514,9 @@ def evaluate(get, shop, *, terms=(), category_id=None, brand_name=None, brand_id
     if leaf and (name or bid is not None):
         try:
             if bid == -1 or _name(name) == "无品牌":
-                allowed = (bid in (None, -1) and (not name or _name(name) == "无品牌")
-                           and _brandless(reads, leaf["categoryId"]))
-                brand = {"status":"brandless-option-verified" if allowed else "brandless-option-unverified",
-                         "selected":{"brandId":-1,"brandName":"无品牌"} if allowed else None}
+                if bid not in (None,-1) or (name and _name(name)!="无品牌"):
+                    raise EvidenceError("品牌名称与编号有冲突，请核对本店实际品牌。")
+                brand = _brandless(reads, leaf["categoryId"], _third(reads,index,leaf))
             else:
                 third = _third(reads, index, leaf)
                 brand = _brand(reads, third, name, bid)
@@ -416,8 +524,11 @@ def evaluate(get, shop, *, terms=(), category_id=None, brand_name=None, brand_id
             brand = {"status":"brand-unverified", "selected":None,"stage":reads.stage,"reason":str(exc),"platformCodes":exc.codes}
         status = "category-brand-verified" if brand["status"] in ("authorized-brand","brandless-option-verified") else brand["status"]
     recheck = {**scope, "categoryId":leaf["categoryId"] if leaf else cid, "brandId":(brand.get("selected") or {}).get("brandId",bid)}
+    handoff = _handoff(status,identity,recheck,application_id)
+    if handoff and status=="brandless-option-unverified" and brand.get("selectable") is True:
+        handoff["nextAction"]="品牌目录可选无品牌，当前末级模板未明确放行。可准备草稿，请在本店发品表单核实无品牌选项，不直接提交。"
     return {"status":status,"shop":identity,"scope":scope,"category":category,"brand":brand,
-            "handoff":_handoff(status, identity, recheck, application_id),
+            "handoff":handoff,
             "lookupRequests":{k:v-before.get(k,0) for k,v in reads.counts.items() if v>before.get(k,0)},
             "elapsedMs":round((time.monotonic()-started)*1000), "platformWrites":0}
 
@@ -430,7 +541,7 @@ def evaluate_batch(get, shop, payload, *, max_reads=256, time_budget_seconds=90)
         raise ValueError("批量核验须有与实店相符的店铺、商家编号及非空 rows。")
     requests = []
     for row in payload["rows"]:
-        if (not isinstance(row,dict) or set(row)-{"categoryId","brandId","brandName","applicationId",*ids}
+        if (not isinstance(row,dict) or set(row)-{"categoryId","brandId","brandName","applicationId","terms",*ids}
                 or any(k in row and _number(row[k]) != _number(shop[k]) for k in ids)):
             raise ValueError("批量核验行含未知字段或其他店铺。")
         cid = _number(row.get("categoryId"))
@@ -439,7 +550,10 @@ def evaluate_batch(get, shop, payload, *, max_reads=256, time_budget_seconds=90)
             _number(bid)
         if any(k in row and not _name(row[k]) for k in ("brandName","applicationId")):
             raise ValueError("品牌名称与原申请编号须为非空文本。")
-        requests.append(dict(category_id=cid, brand_id=bid, brand_name=row.get("brandName"),
+        terms=row.get("terms",[])
+        if not isinstance(terms,list) or any(not isinstance(t,str) or not _name(t) for t in terms):
+            raise ValueError("类目关键词必须为非空文字列表。")
+        requests.append(dict(category_id=cid, terms=terms, brand_id=bid, brand_name=row.get("brandName"),
                              application_id=row.get("applicationId")))
     reads = _Reads(get, max_reads, time_budget_seconds)
     reads.batch_cache = {}
@@ -465,6 +579,8 @@ def authorized_reference(get, shop, *, category_id=None, terms=(), brand_categor
     cid = _number(category_id) if category_id is not None else None
     index = _tree(reads,cid)
     found = _select_category(index, terms, cid)
+    if terms and found["status"] == "category-not-leaf":
+        index, found = _children(reads,index[cid],terms)
     leaf = found["selected"]
     if not leaf:
         raise EvidenceError("未能唯一确定本店可选末级类目；请先核对候选或办理经营资格。", status=found["status"])

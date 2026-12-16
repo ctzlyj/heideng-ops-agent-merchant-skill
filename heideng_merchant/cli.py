@@ -15,13 +15,18 @@ def build_parser():
     register_image_design(sub)
     from . import ops_cli
     ops_cli.register(sub)
+    from . import desk
+    desk.register(sub)
+    from . import sku_window
+    sku_window.register(sub)
     st=sub.add_parser('status');st.add_argument('--detail',action='store_true',help='维护者查看完整来源与能力清单')
     sub.add_parser('doctor-cli', help='在临时目录用已校验的京麦 CLI 检查本机启动和官方公开 HTTPS')
+    sub.add_parser('prepare-core',help='隔离检查核心依赖，仅在缺失时准备。不读取密钥、不执行店铺业务')
     locations = sub.add_parser('shop-locations', help='查看店铺登记位置与所属安装')
     locations.add_argument('--shop')
     locations.add_argument('--other-install', action='append', type=Path, default=[])
     k=sub.add_parser('key',help='merchant OS secret maintenance, never prints a key')
-    k.add_argument('action',choices=('forget',))
+    k.add_argument('action',choices=('setup','status','forget'))
     u = sub.add_parser('update', help='software maintenance only; never business scheduling')
     us = u.add_subparsers(dest='update_command', required=True)
     for name in ('status','check','apply','enable','disable','recover','repair-switch'): us.add_parser(name)
@@ -55,8 +60,8 @@ def build_parser():
     fee.add_argument('--max-amount')
     fee.add_argument('--unit-price-upper-bound')
     fee.add_argument('--price-evidence')
-    fee.add_argument('--ui',choices=('page','native'),default='page',
-                     help='本机确认页异步返回单号；native 可接替同报价未完成的网页等待，改用原生弹窗')
+    fee.add_argument('--ui', choices=('native',), default='native',
+                     help='仅用桌面原生窗口，异步返回单号。WorkBuddy 有可信会话卡片时优先在对话内确认。')
     fee.add_argument('--new-request',action='store_true',help='商家要求补足额度或重新确认已过期、取消、未能打开的报价')
     fee.add_argument('--wait-seconds',type=int,default=300,help='本次确认单有效秒数（1–900）')
     poll = sub.add_parser('image-fee-status',help='查询原费用确认单的本人决定')
@@ -80,6 +85,14 @@ def main(argv=None):
     try:
         state = args.state or installed_state(Path(__file__).resolve().parents[1])
         require_local(state,parents=True)
+        if args.command == 'sku-window':
+            can_schedule = False
+            from .sku_window import handle
+            return handle(args,state)
+        if args.command == 'desk':
+            can_schedule = False
+            from .desk import handle
+            return handle(args, state)
         if args.command == 'ops':
             can_schedule = False
             from .ops_cli import handle as handle_ops
@@ -148,8 +161,7 @@ def main(argv=None):
                 approval = confirm_fee(json.loads(quote_bytes.decode('utf-8-sig')), state, args.output,
                     max_requests=args.max_requests, billing=args.billing, price=price if args.billing=='amount' else None,
                     selected_units=args.units, quote_path=args.quote, quote_digest=sha256(quote_bytes).hexdigest(),
-                    mode=args.ui,new_request=args.new_request,wait_seconds=args.wait_seconds,
-                    replace_pending_page=args.ui=='native')
+                    mode='desktop',new_request=args.new_request,wait_seconds=args.wait_seconds)
             except (ValueError, OSError, TypeError) as error:
                 raise SafetyError(str(error)) from None
             result = ({'status':'approved','approvalRef':approval['approvalRef'],'output':str(args.output),
@@ -186,7 +198,19 @@ def main(argv=None):
             print(json.dumps(redact(task_context(state,args.shop_id,args.vender_id,args.task_id,
                 goal=args.goal, product_id=args.product_id, source_product_id=args.source_product_id)),ensure_ascii=False))
             return 0
+        if args.command == 'prepare-core':
+            can_schedule = False
+            from .runtime_dependencies import ensure_core
+            result=ensure_core(state,Path(__file__).resolve().parents[1])
+            print(json.dumps(dict(result,paidCalls=False),ensure_ascii=False))
+            return 0
         if args.command == 'key':
+            can_schedule = False
+            if args.action in ('setup','status'):
+                from .merchant_key_ui import setup_key
+                result=setup_key(state,interactive=args.action=='setup')
+                print(json.dumps(result,ensure_ascii=False))
+                return 0 if result['configured'] or args.action=='status' else 2
             from .merchant_key_store import forget_key
             forget_key(state)
             print(json.dumps({'status':'forgotten','merchantKeyOnly':True,'businessExecuted':False}));return 0

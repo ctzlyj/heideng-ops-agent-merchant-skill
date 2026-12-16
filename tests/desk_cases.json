@@ -1,0 +1,74 @@
+{
+  "adviser": [
+    {"input":{"spend":"20.00","orders":5,"revenue":"50.00","clicks":25,"impressions":100},"expected":{"roi":"2.5000","ctr":"0.2500","cpc":"0.8000","cvr":"0.2000"}},
+    {"input":{"spend":"0","orders":0,"revenue":"0.00","clicks":0,"impressions":0},"expected":{"roi":null,"ctr":null,"cpc":null,"cvr":null}},
+    {"input":{"spend":"10.00","orders":1,"revenue":"30.00","clicks":11,"impressions":10},"error":true},
+    {"input":{"spend":"1e2","orders":2,"revenue":"50.00","clicks":10,"impressions":100},"error":true}
+  ],
+  "bid": [
+    {"input":{"clicks":10,"conversionRevenue":"100.00","targetRoi":"2.00","maxBid":"6.00"},"expected":{"ceiling":"5.00"}},
+    {"input":{"clicks":0,"conversionRevenue":"50.00","targetRoi":"2.00","maxBid":"3.00"},"expected":{"ceiling":null}},
+    {"input":{"clicks":true,"conversionRevenue":"100.00","targetRoi":"2.00","maxBid":"5.00"},"error":true},
+    {"input":{"clicks":5,"conversionRevenue":"-10.00","targetRoi":"2.00","maxBid":"5.00"},"error":true}
+  ],
+  "budget": [
+    {"input":{"dailyLimit":"10","spent":"3.2","reserved":"1.05"},"expected":{"available":"5.75","overage":"0.00"}},
+    {"input":{"dailyLimit":"5.00","spent":"5","reserved":"0.5"},"expected":{"available":"0.00","overage":"0.50"}},
+    {"input":{"dailyLimit":"-1.00","spent":"0","reserved":"0"},"error":true},
+    {"input":{"dailyLimit":"10.00","spent":"1.234","reserved":"0"},"error":true}
+  ],
+  "discount": [
+    {"input":{"price":"50.00","quantity":2,"rate":"1","threshold":"100.00","reduction":"20.00","coupon":"5.00"},"expected":{"total":"75.00","applied":true}},
+    {"input":{"price":"10.00","quantity":1,"rate":"0.5","threshold":"10.00","reduction":"2.00","coupon":"10.00"},"expected":{"total":"0.00","applied":false}},
+    {"input":{"price":"-10.00","quantity":1,"rate":"0.8","threshold":"20.00","reduction":"5.00","coupon":"0.00"},"error":true},
+    {"input":{"price":"10.00","quantity":0,"rate":"0.8","threshold":"20.00","reduction":"5.00","coupon":"0.00"},"error":true}
+  ],
+  "freight": [
+    {"input":{"shipments":[{"id":"S1","freight":"10.5","premium":"1.25","claim":"0"},{"id":"S2","freight":"5.00","premium":"0.75","claim":"3.50"}]},"expected":{"freight":"15.50","premium":"2.00","claim":"3.50","net":"14.00"}},
+    {"input":{"shipments":[{"id":"S0","freight":"0","premium":"0.00","claim":"2.5"}]},"expected":{"freight":"0.00","premium":"0.00","claim":"2.50","net":"-2.50"}},
+    {"input":{"shipments":[{"id":"S1","freight":"10.00","premium":"1.00","claim":"0.00"},{"id":"S1","freight":"5.00","premium":"0.50","claim":"0.00"}]},"error":true},
+    {"input":{"shipments":[{"id":"S1","freight":"1e2","premium":"1.00","claim":"0.00"}]},"error":true}
+  ],
+  "marketing": [
+    {"input":{"start":"2026-01-01","end":"2026-01-10","asOf":"2026-01-01","threshold":"100.00","amount":"100.00","enrolled":true},"expected":{"active":true,"eligible":true}},
+    {"input":{"start":"2026-01-01","end":"2026-01-10","asOf":"2026-01-10","threshold":"100","amount":"150.5","enrolled":false},"expected":{"active":true,"eligible":false}},
+    {"input":{"start":"2026-01-01","end":"2026-01-10","asOf":"2026-01-05","threshold":"100","amount":"-5.00","enrolled":true},"error":true},
+    {"input":{"start":"2026-01-01","end":"2026-01-10","asOf":"2026-01-05","threshold":"100","amount":"120.00"},"error":true}
+  ],
+  "pack": [
+    {"input":{"lines":[{"order":"O1","sku":"S1","quantity":1}]},"expected":{"orders":1,"units":1,"multiSkuOrders":0}},
+    {"input":{"lines":[{"order":"O1","sku":"S1","quantity":2},{"order":"O1","sku":"S2","quantity":3},{"order":"O2","sku":"S1","quantity":1}]},"expected":{"orders":2,"units":6,"multiSkuOrders":1}},
+    {"input":{"lines":[{"order":"O1","sku":"S1","quantity":1},{"order":"O1","sku":"S1","quantity":2}]},"error":true},
+    {"input":{"lines":[{"order":"O1","sku":"S1","quantity":0}]},"error":true}
+  ],
+  "parcel": [
+    {"input":{"hoursSinceUpdate":24,"limitHours":24,"delivered":false},"expected":{"overdue":true}},
+    {"input":{"hoursSinceUpdate":24,"limitHours":24,"delivered":true},"expected":{"overdue":false}},
+    {"input":{"hoursSinceUpdate":-1,"limitHours":24,"delivered":false},"error":true},
+    {"input":{"hoursSinceUpdate":12,"limitHours":0,"delivered":false},"error":true}
+  ],
+  "plan": [
+    {"input":{"start":"22:00","end":"02:00","asOf":"22:00","enabled":true},"expected":{"inWindow":true,"shouldRun":true}},
+    {"input":{"start":"09:00","end":"17:00","asOf":"17:00","enabled":true},"expected":{"inWindow":false,"shouldRun":false}},
+    {"input":{"start":"10:00","end":"10:00","asOf":"10:00","enabled":true},"error":true},
+    {"input":{"start":"25:00","end":"02:00","asOf":"01:00","enabled":false},"error":true}
+  ],
+  "profit": [
+    {"input":{"sales":"100.50","refund":"10.00","cost":"40.25","ad":"15.00","commission":"5.05","shipping":"8.00","insurance":"1.20","compensation":"0.50"},"expected":{"net":"20.50"}},
+    {"input":{"sales":"0","refund":"0","cost":"0.0","ad":"0.00","commission":"0","shipping":"0","insurance":"0","compensation":"0"},"expected":{"net":"0.00"}},
+    {"input":{"sales":"50.00","refund":"-1.00","cost":"20.00","ad":"5.00","commission":"2.00","shipping":"3.00","insurance":"0.50","compensation":"0.00"},"error":true},
+    {"input":{"sales":"50.00","refund":"0.00","cost":"20.00","ad":"5.00","commission":"2.00","shipping":"3.00","insurance":"0.50"},"error":true}
+  ],
+  "refund": [
+    {"input":{"refunds":[{"id":"r1","amount":"0","status":"paid"},{"id":"r2","amount":"12.5","status":"paid"},{"id":"r3","amount":"3.05","status":"pending"},{"id":"r4","amount":"0.00","status":"denied"}]},"expected":{"paid":"12.50","pending":"3.05","denied":"0.00"}},
+    {"input":{"refunds":[]},"expected":{"paid":"0.00","pending":"0.00","denied":"0.00"}},
+    {"input":{"refunds":[{"id":"r1","amount":"5.00","status":"paid"},{"id":"r1","amount":"2.00","status":"pending"}]},"error":true},
+    {"input":{"refunds":[{"id":"r1","amount":"1.234","status":"paid"}]},"error":true}
+  ],
+  "stale": [
+    {"input":{"daysListed":7,"windowDays":7,"units":0,"available":5,"alertAt":5},"expected":{"stale":true,"low":true}},
+    {"input":{"daysListed":6,"windowDays":7,"units":0,"available":6,"alertAt":5},"expected":{"stale":false,"low":false}},
+    {"input":{"daysListed":7,"windowDays":0,"units":0,"available":5,"alertAt":5},"error":true},
+    {"input":{"daysListed":7,"windowDays":7,"units":true,"available":5,"alertAt":5},"error":true}
+  ]
+}

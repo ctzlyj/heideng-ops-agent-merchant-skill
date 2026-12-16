@@ -658,15 +658,15 @@
     },
     "listing-eligibility": {
       "repository": "ctzlyj/jingmai-hot-product-mover-skill",
-      "commit": "c4c32331ecc32b7f321cd56641b0551421dbbcae",
+      "commit": "7d3cdb95abccae15d8b278bea5587e53d6abc9ab",
       "files": {
         "mature/listing/scripts/listing_eligibility.py": {
           "source": "scripts/listing_eligibility.py",
-          "sha256": "a45676f61e01587df6171b6de3f4ccc55d0e47335dbf57a4bd8d2558c36e282f"
+          "sha256": "68a7a324ab4bf3f2636fd804f6b63d1e7cae7a688b6b989811df5cfa20c5e1d7"
         },
         "mature/listing/scripts/listing_eligibility_entry.py": {
           "source": "scripts/listing_eligibility_entry.py",
-          "sha256": "a8fe3efc4e38ba28fb6d65a5752ee5fb703c8573b20722905d338df9f4256c5d"
+          "sha256": "43ef5adaa0932d5280bf450e903c934d810e045f28e8e66d0bf95d51bdfc2a92"
         },
         "tests/pop_listing_eligibility_contract.py": {
           "source": "tests/pop_listing_eligibility_contract.py",
@@ -674,7 +674,7 @@
         },
         "tests/test_exact_eligibility.py": {
           "source": "tests/test_exact_eligibility.py",
-          "sha256": "a30b2a70785d57b9c2ad8c482ff3ce6704cdd83bffb2faa111009579e9fb0545"
+          "sha256": "9fe02ec59ace754e6c489280d8815c0e4c4d9149ddcb4de29e9b339c532776a0"
         },
         "tests/test_listing_cli_receipt.py": {
           "source": "tests/test_listing_cli_receipt.py",

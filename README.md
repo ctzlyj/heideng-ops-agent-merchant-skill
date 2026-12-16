@@ -1,4 +1,16 @@
-# 黑灯运营智能体商家版 0.4.55 · GitHub 源码内测
+# 黑灯运营智能体商家版 0.4.63 · GitHub 源码内测
+
+Windows 后台运行时，黑灯会独立检查依赖。已有组件能正常加载就直接复用。宿主可以运行 `python scripts/merchant.py prepare-core` 检查、补齐核心依赖，返回 `ready` 后再办理原任务。此操作不读取密钥、不访问店铺、不生图。依赖检查失败、安装失败和安装后验证失败分别记录。
+
+商家只想配置生图 API Key 时，用 `python scripts/merchant.py key setup` 打开本机密码框。已配置就复用，不再弹窗。`python scripts/merchant.py key status` 仅检查本机能否读回已保存的配置。两者都不发模型请求。密钥可读不代表余额、有效期或生图权限已经在线验证。
+
+商家交办整款规格图更新时，先盘点原链接所属商品的全部规格，再按完整清单逐行替换、一次保存。已换的行可保留，验收按每个 SKU 的实际选中图片计数。见[全规格盘点与验收](references/image-check.md)。
+
+本机内测增加[经营查询与预检](references/desk.md)，可在同一入口核对多店日报、商品、库存、客服、店铺评分和原申请，或用本地资料试算。安装说明中的公开标签仅在实际发布后有效。
+
+规格选择小图、颜色轮播、公共轮播分别回读。没有整版编辑值时可在原店检查独立规格图控件。上新可从父级查末级，按真实销售属性决定是否需要结构化模板。[使用与验收](references/image-check.md)
+
+生图费用优先在 WorkBuddy 会话卡片确认。未提供可信表单时只用桌面原生弹窗，无法显示则暂停。生图密钥由桌面密码框单独接收。两者均不打开网页。首次连接店铺的京东官方登录流程保持不变。
 
 搬家核验会区分本次申请和同一商品的其他申请。原单待核时不会借用另一笔的审核结果。图片刷新会统一核对新旧上下架字段，并在上传前处理达到大小上限的图片，保留原图。
 
@@ -26,7 +38,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 本版标签发布后，将下面这句话发给 WorkBuddy。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.4.55 安装黑灯运营智能体商家版到 WorkBuddy。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.4.63 安装黑灯运营智能体商家版到 WorkBuddy。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -52,8 +64,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.4.55:refs/tags/v0.4.55
-git rev-parse --verify "refs/tags/v0.4.55^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.4.63:refs/tags/v0.4.63
+git rev-parse --verify "refs/tags/v0.4.63^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。

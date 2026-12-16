@@ -1,4 +1,4 @@
-"""Detached, expiring local fee confirmation page."""
+"""Detached, expiring native desktop fee dialog."""
 import argparse
 from pathlib import Path
 import sys

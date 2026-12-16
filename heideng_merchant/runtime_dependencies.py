@@ -55,13 +55,13 @@ def bridge_python(inherited=None):
     if found:candidates.append(Path(found))
     if os.name == 'nt':
         try:
-            proc = subprocess.run(['py','-3.12','-c','import sys;print(sys.executable)'], capture_output=True, text=True, timeout=10, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            proc = subprocess.run(['py','-3.12','-c','import sys;print(sys.executable)'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             if proc.returncode == 0:candidates.append(Path(proc.stdout.strip()))
         except (OSError, subprocess.SubprocessError):pass
     for path in dict.fromkeys(candidates):
         if not path.is_file():continue
         try:
-            proc = subprocess.run([str(path),'-I','-c','import sys;print(sys.version_info[:2] == (3,12))'], capture_output=True, text=True, timeout=10, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0) if os.name=='nt' else 0)
+            proc = subprocess.run([str(path),'-I','-c','import sys;print(sys.version_info[:2] == (3,12))'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0) if os.name=='nt' else 0)
             if proc.returncode == 0 and proc.stdout.strip() == 'True':return path.resolve()
         except (OSError, subprocess.SubprocessError):pass
     return None
@@ -111,15 +111,33 @@ def requirements_for_sources(package_root, optional=None):
         raise SafetyError('merchant-browser-runtime-requirements-unavailable')
     return sorted(requirements)
 
+def _setup_process(command, environment, timeout, stage):
+    # A detached Windows launcher may leave an invalid input handle. Never
+    # make a dependency check or installer depend on the caller's console.
+    try:
+        return subprocess.run(command, env=environment, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, encoding='utf-8', errors='replace',
+                              timeout=timeout, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    except subprocess.TimeoutExpired:
+        raise SafetyError('merchant-'+stage+'-timeout') from None
+    except (OSError, subprocess.SubprocessError):
+        raise SafetyError('merchant-'+stage+'-start-failed') from None
+
+
 def ensure_core(state, package_root):
     """Prepare missing existing core deps transparently, not each invocation or any model key."""
     state=Path(state).resolve();environment=clean_environment(state/'runtime-home')
-    code='import httpx, requests, openpyxl, PIL, PyInstaller, playwright'
+    code="""import sys
+try:
+    import httpx, requests, openpyxl, PIL, PyInstaller, playwright
+except (ImportError, OSError):
+    sys.exit(42)
+"""
     def ready():
-        try:
-            result=subprocess.run([str(runtime_python(state)),'-I','-c',code],env=environment,capture_output=True,timeout=30,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0) if os.name=='nt' else 0)
-            return result.returncode==0
-        except (OSError,subprocess.SubprocessError):return False
+        result=_setup_process([str(runtime_python(state)),'-I','-B','-c',code],environment,30,'core-probe')
+        if result.returncode not in (0,42):
+            raise SafetyError('merchant-core-probe-failed')
+        return result.returncode==0
     if ready():return {'status':'ready','prepared':False,'businessExecuted':False}
     prepare_runtime(state,package_root)
     if not ready():raise SafetyError('merchant-core-dependencies-unavailable')
@@ -148,7 +166,7 @@ def prepare_cutout_weights(state, package_root):
     environment['PYTHONIOENCODING'] = 'utf-8'
     command = [str(runtime_python(state)), '-I', '-B', str(script), 'prepare-cutout', '--download']
     try:
-        result = subprocess.run(command, env=environment, timeout=900, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        result = subprocess.run(command, env=environment, stdin=subprocess.DEVNULL, timeout=900, capture_output=True, text=True, encoding='utf-8', errors='replace')
     except (OSError, subprocess.TimeoutExpired):
         raise SafetyError('merchant-cutout-weight-preparation-unavailable') from None
     if result.returncode:
@@ -171,7 +189,8 @@ def prepare_runtime(state, package_root, optional=None):
         return {'status':'not-required','independent':True}
     with FileLock(state/'install.lock'):
         if not directory.is_dir():
-            venv.EnvBuilder(with_pip=True, system_site_packages=False).create(directory)
+            # EnvBuilder's default ensurepip invocation inherits standard input.
+            venv.EnvBuilder(with_pip=False, system_site_packages=False).create(directory)
         interpreter = runtime_python(state)
         environment = clean_environment(state/'runtime-home')
         environment.update(PIP_CONFIG_FILE=os.devnull,PIP_DISABLE_PIP_VERSION_CHECK='1',PYTHONIOENCODING='utf-8')
@@ -181,24 +200,31 @@ def prepare_runtime(state, package_root, optional=None):
             probe = ('import sys; sys.path.insert(0, sys.argv[1]); '
                      'from heideng_merchant.runtime_dependencies import connection_python_problem; '
                      'sys.exit(connection_python_problem(sys.argv[2]) or 0)')
-            ready = subprocess.run([str(interpreter), '-I', '-B', '-c', probe, str(Path(package_root).resolve()), str(state)],
-                                   env=environment, timeout=30, capture_output=True)
+            ready = _setup_process([str(interpreter), '-I', '-B', '-c', probe, str(Path(package_root).resolve()), str(state)],
+                                   environment, 30, 'browser-probe')
             if ready.returncode == 0:
                 return {'status':'ready','interpreter':str(interpreter),'dependencyScope':optional,'businessOrPaidCalls':False}
         repair = ['--force-reinstall'] if optional == 'connection-browser' else []
-        command = [str(interpreter), '-I', '-m', 'pip', '--isolated', '--disable-pip-version-check', 'install', '--index-url', 'https://pypi.org/simple', '--only-binary=:all:', '--no-cache-dir', '--retries', '0', '--timeout', '30', *repair, *requirements]
-        try:
-            result = subprocess.run(command, env=environment, timeout=900, capture_output=True, text=True, encoding='utf-8', errors='replace')
-        except (OSError, subprocess.TimeoutExpired):
-            raise SafetyError('merchant-public-dependency-install-unavailable') from None
+        pip_check = _setup_process([str(interpreter),'-I','-B','-c',
+            'import importlib.util,sys;sys.exit(0 if importlib.util.find_spec("pip") else 42)'],
+            environment, 30, 'pip-probe')
+        if pip_check.returncode == 42:
+            boot = _setup_process([str(interpreter),'-I','-m','ensurepip','--upgrade','--default-pip'],
+                                  environment, 150, 'pip-bootstrap')
+            if boot.returncode:
+                raise SafetyError('merchant-pip-bootstrap-failed')
+        elif pip_check.returncode:
+            raise SafetyError('merchant-pip-probe-failed')
+        command = [str(interpreter), '-I', '-m', 'pip', '--isolated', '--no-input', '--disable-pip-version-check', 'install', '--index-url', 'https://pypi.org/simple', '--only-binary=:all:', '--no-cache-dir', '--retries', '2', '--timeout', '30', *repair, *requirements]
+        result = _setup_process(command, environment, 900, 'public-dependency-install')
         if result.returncode:
             raise SafetyError('merchant-public-dependency-install-failed')
         # Pip exit alone does not prove the isolated source dependencies import.
-        names = sorted({re.split(r'[\[<>=!~]', value, 1)[0] for value in requirements})
+        names = sorted({re.split(r'[\[<>=!~]', value, maxsplit=1)[0] for value in requirements})
         mapping = {'pillow':'PIL','openpyxl':'openpyxl','requests':'requests','numpy':'numpy','opencv-python':'cv2','pyinstaller':'PyInstaller','httpx':'httpx','rembg':'rembg','playwright':'playwright'}
         probe = "import sys,json,importlib,importlib.metadata as m;d=json.loads(sys.argv[1]);[m.version(x) for x in d['names']];[importlib.import_module(x) for x in d['imports']]"
         inputs = json.dumps({'names':names,'imports':[mapping[x.lower()] for x in names if x.lower() in mapping]})
-        check = subprocess.run([str(interpreter), '-I', '-c', probe, inputs], env=environment, timeout=60, capture_output=True)
+        check = _setup_process([str(interpreter), '-I', '-c', probe, inputs], environment, 60, 'dependency-import')
         if check.returncode:
             raise SafetyError('merchant-isolated-dependency-import-failed')
     return {'status':'prepared','interpreter':str(interpreter),'independent':True,'index':'https://pypi.org/simple','businessOrPaidCalls':False,'dependencyScope':{'cutout':'core-plus-cutout','connection-browser':'connection-browser'}.get(optional,'core-only')}

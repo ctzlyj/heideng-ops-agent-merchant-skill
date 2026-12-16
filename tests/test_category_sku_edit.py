@@ -17,8 +17,8 @@ class Platform:
         self.ids = ids
         self.detail = {'productInfo':{'productId':42,'productName':'fixture', 'productStatus':103,
                                      'categoryDetail':{'lastCategoryId':category}},
-                       'material':{'mainImages':[]},
-                       'skuList':[{'skuId':int(s),'productId':42,'outerId':'item-'+s,'logo':'jfs/old-'+s,
+                       'material':{'mainImages':[], 'ggtImages':[{'uuid':s,'imageUrl':'jfs/old-'+s} for s in ids]},
+                       'skuList':[{'skuId':int(s),'uuid':s,'productId':42,'outerId':'item-'+s,'logo':'jfs/old-'+s,
                                    'priceInfo':{'jdPrice':15},'stockNum':2} for s in ids]}
         self.schema = [{'componentCode':'WareTitle','value':'fixture'},
                        {'componentCode':'SKUS','value':[
@@ -67,6 +67,7 @@ class Platform:
         for row in self.detail['skuList']:
             key = str(row['skuId'])
             row['logo'] = result.get(key, row['logo'])
+        self.detail['material']['ggtImages']=[{'uuid':r['uuid'],'imageUrl':r['logo']} for r in self.detail['skuList']]
         if self.lose_response:
             raise TimeoutError('simulated response loss')
 
@@ -272,6 +273,28 @@ class SkuImageEditTests(unittest.TestCase):
         detail['material']['ggtImages'][0]['uuid'] = 'unrelated-variant'
         with self.assertRaisesRegex(ValueError, '归属'):
             edit.pictures(detail,42)
+
+    def test_real_object_envelope_and_empty_definition_are_distinct(self):
+        api = Platform(87, ['31'])
+        env = dict(productId=42, lastCategoryId=87, componentList=api.schema)
+        api.schema = env
+        self.assertEqual(self.invoke(api, {}, check_only=True)['status'], 'eligible')
+        env['productId'] = 43
+        with self.assertRaisesRegex(ValueError,'不属于'):
+            self.invoke(api, {}, check_only=True)
+        api.schema = dict(lastCategoryId=87, componentList=[
+            dict(componentCode='WareTitle'),dict(componentCode='SKUS',
+              childrenComponents=[dict(componentCode='SkuGgtImage')])])
+        with self.assertRaisesRegex(ValueError,'sku-window'):
+            self.invoke(api, {}, check_only=True)
+        self.assertEqual((api.uploads,api.edits),(0,0))
+
+    def test_missing_spec_cannot_be_proved_by_logo(self):
+        api=Platform(87,['31'])
+        api.detail['material'].pop('ggtImages')
+        with self.assertRaisesRegex(ValueError,'规格图'):
+            edit.pictures(api.detail,42,strict=True)
+        self.assertEqual((api.uploads,api.edits),(0,0))
 
     def test_explicit_rejection_is_not_replayed(self):
         api = Platform(18, ['41'])

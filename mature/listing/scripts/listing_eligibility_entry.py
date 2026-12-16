@@ -116,11 +116,21 @@ def reference_inputs(output, category_id, category_name, terms):
     return category_id, terms
 
 
+def sale_templates(get, schema, category_id):
+    from listing_eligibility import sale_mode
+    if sale_mode(schema) == "non-structured":
+        return None
+    return get("jdo-product-publish", "/rest/sp-product/v0/categories/{categoryId}/sale-attr-templates",
+               {"categoryId":category_id}).get("data")
+
+
 def brands_for_template(authorized, schema):
     """Preserve the old reference shape while distinguishing the explicit no-brand template option."""
     from listing_eligibility import brandless_option
     rows = [r for r in authorized if str(r['brandId']) != '-1']
-    if brandless_option(schema):
+    if any(str(r.get('brandId'))=='-1' and r.get('brandName')=='无品牌' for r in authorized):
+        rows.append({'brandId':-1,'brandName':'无品牌','source':'authorized-directory'})
+    elif brandless_option(schema):
         rows.append({'brandId':-1, 'brandName':'无品牌', 'source':'current-leaf-template-option'})
     return rows
 

@@ -8,6 +8,7 @@ MODULES=['test_safety','test_distribution','test_mature_runtime','test_mature_co
 MODULES += ['test_connection_single_flow', 'test_field_9mv_connection', 'test_audit_connection_contracts', 'test_update_loop']
 
 MODULES += ['test_category_gallery', 'test_category_image_recovery', 'test_category_sku_edit', 'test_category_fees']
+MODULES += ['test_inventory','test_inventory_scope','test_multi_spec_window']
 
 MODULES += ['test_listing_feasibility', 'test_commercial_task_context', 'test_executable_budget']
 
@@ -23,6 +24,10 @@ MODULES += ['pop_operations_contract', 'pop_batch_listing_contract', 'pop_wareho
 MODULES += ['test_exact_eligibility', 'test_listing_cli_receipt', 'test_copy_batch_evidence',
             'test_collection_integrity', 'test_media_reconciliation', 'test_refresh_upload_recovery',
             'test_photo_receipt_recovery']
+
+MODULES += ['test_image_evidence','test_sku_window','test_spec_consistency','test_spec_recovery']
+MODULES.append('test_buyer_browser')
+MODULES.append('test_background_runtime')
 
 def main():
     source_only='--source-only' in sys.argv

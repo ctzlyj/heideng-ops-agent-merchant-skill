@@ -100,6 +100,15 @@ class PublicPushTest(unittest.TestCase):
         self.assertEqual(result["blocked"]["unreviewed-host"], 1)
         self.assertEqual(result["blocked"]["binary"], 1)
 
+    def test_reviewed_redirect_is_scoped_to_its_source(self):
+        redirect = b"https://cfe.m" + b".jd.com/"
+        self.stage("heideng_merchant/buyer_browser.py",redirect)
+        self.guard(0,"--staged")
+        self.stage("unrelated.py",redirect)
+        self.assertTrue(self.guard(1,"--staged")["blocked"]["unreviewed-host"])
+        self.stage("heideng_merchant/buyer_browser.py",redirect+b"\nAuthorization: "+b"Bearer "+b"x"*32)
+        self.assertEqual(self.guard(1,"--staged")["blocked"]["credential"],1)
+
 
 if __name__ == "__main__":
     unittest.main()

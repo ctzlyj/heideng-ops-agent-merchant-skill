@@ -31,7 +31,7 @@ def digest(value):
     return sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
 
 
-def pictures(detail, pid):
+def pictures(detail, pid, *, strict=False):
     rows = sku_rows(detail, pid)
     by_uuid = {}
     for item in (detail.get('material') or {}).get('ggtImages') or []:
@@ -42,6 +42,8 @@ def pictures(detail, pid):
     owners = {str(row.get('uuid') or sid): sid for sid, row in rows.items()}
     if len(owners) != len(rows) or not set(by_uuid).issubset(owners):
         raise ValueError('规格图与 SKU 归属不明确')
+    if strict and (not by_uuid or any(not row.get('uuid') for row in rows.values()) or set(by_uuid)!=set(owners)):
+        raise ValueError('独立规格图未完整回读，不能以轮播首图或 logo 代替')
     return {sid: by_uuid.get(str(row.get('uuid') or sid), row.get('logo')) for sid, row in rows.items()}
 
 
@@ -247,13 +249,16 @@ def template_for(api, identity, detail, pid, package, checkpoint=None):
         return json.loads(read_json(path)['schema'], object_pairs_hook=unique)
     data = api.get('jdo-product-publish', '/rest/sp-product/v0/product-schemas',
                    {'scene':'pop', 'lastCategoryId':category, 'productId':pid}).get('data')
-    if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], str):
-        raise ValueError('未取得该商品当前完整的编辑模板')
-    schema = json.loads(data[0], object_pairs_hook=unique)
-    top = components(schema)
-    # Unpopulated category templates have no current item values. Never post their defaults.
-    if not top.get('WareTitle', {}).get('value') or not top.get('SKUS', {}).get('value'):
-        raise ValueError('类目模板缺少该商品的回填值，请定位原发布包再核对')
+    if not isinstance(data,list) or len(data)!=1:
+        raise ValueError('未取得当前完整编辑模板，请使用 sku-window 仅核对独立规格图')
+    schema=json.loads(data[0],object_pairs_hook=unique) if isinstance(data[0],str) else data[0]
+    if isinstance(schema,dict):
+        if (str(schema.get('productId',pid))!=str(pid) or str(schema.get('lastCategoryId',category))!=str(category)):
+            raise ValueError('模板不属于本商品或本类目')
+        schema=schema.get('componentList')
+    top=components(schema)
+    if not top.get('WareTitle',{}).get('value') or not top.get('SKUS',{}).get('value'):
+        raise ValueError('只有类目定义，缺少原商品回填值。禁止按默认值提交，改用 sku-window --check-only 核对原 SKU 的规格图列')
     verify_live_template(schema, detail, pid)
     return schema
 
@@ -261,7 +266,11 @@ def template_for(api, identity, detail, pid, package, checkpoint=None):
 def readback(api, pid, receipt):
     detail = api.get('jdo-product-status', '/rest/sp-product/v0/products/{productId}',
                      {'productId':pid, 'scene':'pop'}).get('data') or {}
-    actual = pictures(detail, pid)
+    try:
+        actual = pictures(detail, pid, strict=True)
+    except ValueError:
+        return {'status':'awaiting-readback','productId':pid,'skuMatches':{},'otherFieldsMatch':False,
+                'consumerPageStatus':'unchecked','reason':'missing-spec-receipt'}
     evidence = {sid: actual.get(sid) == url for sid, url in receipt['expected'].items()}
     preserved = digest(business_state(detail, pid)) == receipt['beforeOnlineBusiness']
     verified = set(actual) == set(evidence) and all(evidence.values()) and preserved
@@ -327,6 +336,8 @@ def run(api, get_detail, identity, pid, images, package=None, *, check_only=Fals
     with product_image_lock(gallery_directory, identity, pid):
         record_path = directory/'current.json'
         prior = read_json(record_path, {})
+        if prior.get('channel')=='sku-window' and (reconcile or prior.get('status')!='verified'):
+            raise ValueError('请用 sku-window --reconcile 核对独立规格图原单，禁止换入口重提')
         if reconcile or prior.get('status') in ('submitting', 'submitted', 'awaiting-readback'):
             if not prior.get('expected'):
                 raise ValueError('没有待核验的原编辑回执')
@@ -343,17 +354,20 @@ def run(api, get_detail, identity, pid, images, package=None, *, check_only=Fals
                 result['newRequestApplied'] = False
             return result
         detail = get_detail(pid)
-        old = pictures(detail, pid)
+        old = pictures(detail, pid, strict=True)
         status = (detail.get('applyInfo') or {}).get('draftComputeStatus')
         if str(status) == '1':
             raise ValueError('商品申请正在审核，先核验原申请')
         before = digest(business_state(detail, pid))
         online = api.get('jdo-product-status','/rest/sp-product/v0/products/{productId}',
                          {'productId':pid,'scene':'pop'}).get('data') or {}
-        if pictures(online, pid) != old:
+        if pictures(online, pid, strict=True) != old:
             raise ValueError('线上规格图片与编辑详情不同，请先核对在途申请')
         template = template_for(api, identity, detail, pid, package, prior)
-        edit_schema(template, detail, pid, {sid: 'planned' for sid in images})
+        if not set(images).issubset(old):
+            raise ValueError('指定规格不属于当前商品')
+        # A full edit must also preserve the independent slots outside the request.
+        edit_schema(template, detail, pid, {**old, **{sid: 'planned' for sid in images}})
         if check_only:
             return {'status':'eligible','productId':pid,'skuIds':sorted(old),'writes':0}
         if not images:
@@ -393,13 +407,13 @@ def run(api, get_detail, identity, pid, images, package=None, *, check_only=Fals
                 atomic_json(upload_path, receipt)
             targets[sid] = receipt['url']
         fresh = get_detail(pid)
-        if digest(business_state(fresh, pid)) != before or pictures(fresh, pid) != old or fresh.get('applyInfo') != detail.get('applyInfo'):
+        if digest(business_state(fresh, pid)) != before or pictures(fresh, pid, strict=True) != old or fresh.get('applyInfo') != detail.get('applyInfo'):
             raise ValueError('图片准备期间商品发生变化，已保留上传回执，编辑尚未提交')
         expected = {**old, **targets}
         work = directory/uuid4().hex
         body = {'scene':'pop', 'productApplyDTO':{'productId':pid,'saveActionType':0,
                 'categoryDTO':{'lastCategoryId':int(detail['productInfo']['categoryDetail']['lastCategoryId'])}},
-                'schema':json.dumps(edit_schema(template, detail, pid, targets), ensure_ascii=False)}
+                'schema':json.dumps(edit_schema(template, detail, pid, expected), ensure_ascii=False)}
         if prior.get('status') == 'rejected' and prior.get('businessRequestHash') == digest(body):
             return {'status':'rejected','productId':pid,'platformCode':prior.get('platformCode'),
                     'originalEdit':prior['directory'],'replayed':False}

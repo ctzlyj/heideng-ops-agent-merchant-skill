@@ -177,11 +177,13 @@ def _ask_tk(message, title, expires_at):
 
 def confirm_fee(quote, state, output, *, max_requests, billing='requests', price=None, selected_units=None,
                 quote_path=None, quote_digest=None, mode='native', new_request=False, wait_seconds=300,
-                present_chat=None, replace_pending_page=False):
+                present_chat=None):
     from .image_budget import validate_terms
     from .image_models import TIER_CREDITS
     from . import fee_wait
 
+    if mode not in ('chat', 'desktop', 'native'):
+        raise ValueError('仅允许 WorkBuddy 会话费用卡片或桌面原生弹窗')
     if not isinstance(quote, dict):
         raise ValueError('需要原任务的图片报价')
     quote = quote.get('replacementQuote') or quote.get('feeQuote') or quote
@@ -307,25 +309,24 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
                          "这是新增的费用额度，原预占及未明请求仍保留。")
         wait, proof = fee_wait.begin_locked(state, index, approval, lines, quote_path, quote_digest, output,
                                            mode=mode, new_request=new_request, seconds=wait_seconds,
-                                           prior_approval=previous,can_present=mode != 'chat' or callable(present_chat),
-                                           replace_pending_page=replace_pending_page)
+                                           prior_approval=previous,can_present=mode != 'chat' or callable(present_chat))
     if wait is None:
         return {'status':'chat-unavailable','businessExecuted':False,
-                'nextAction':'当前连接未提供会话费用表单。对同一报价调用 confirm-image-fee 使用本机确认页。'}
-    if not proof or mode == 'page':
+                'nextAction':'当前连接没有可验证的费用卡片。请对同一报价调用 confirm-image-fee --ui native，仅用桌面原生弹窗。无法显示则暂停，禁止网页或代签。'}
+    if not proof or mode == 'desktop':
         return fee_wait.status(state, wait)
     receipt = fee_wait.status(state, wait)
+    if receipt['status'] != 'awaiting-merchant':
+        return receipt
     if mode == 'chat':
         present_chat(wait, proof, '\n\n'.join(lines), receipt['expiresAt'])
-        return receipt
-    if receipt['status'] != 'awaiting-merchant':
         return receipt
     try:
         accepted = _ask_merchant('\n\n'.join(lines), expires_at=receipt['expiresAt'])
     except (OSError, RuntimeError, ValueError):
         fee_wait.finish(state, wait, 'ui-unavailable',proof)
         raise
-    action = 'expired' if accepted is None else 'approved' if accepted else 'declined'
+    action = fee_wait._native_action(accepted)
     decision = fee_wait.finish(state, wait, action, proof)
     if decision['status'] == 'expired':
         return decision

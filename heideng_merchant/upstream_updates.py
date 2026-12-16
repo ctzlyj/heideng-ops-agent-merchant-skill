@@ -9,7 +9,7 @@ from .update_catalog import GitSource, git_environment
 class Reader:
     def __init__(self, path): self.path = Path(path)
     def run(self, *args):
-        p = subprocess.run(["git", "-C", str(self.path), *args], capture_output=True, env=git_environment())
+        p = subprocess.run(["git", "-C", str(self.path), *args], stdin=subprocess.DEVNULL, capture_output=True, env=git_environment())
         if p.returncode: raise SafetyError("upstream-object-or-operation-unavailable")
         return p.stdout
     def blob(self, commit, path):

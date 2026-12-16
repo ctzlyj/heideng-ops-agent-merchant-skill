@@ -21,7 +21,7 @@ from heideng_merchant.workbuddy_fee_peer import trusted_launcher
 VERSIONS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 TOOL = {
     'name': 'confirm_image_fee',
-    'description': '请商家在当前会话确认原任务的生图报价，返回原费用单。此工具只确认预算。',
+    'description': '请商家在当前会话确认原任务的生图报价，返回原费用单。仅确认预算，不接收密钥。没有可信表单时仅可使用桌面原生窗口。',
     'inputSchema': {
         'type':'object', 'additionalProperties':False, 'required':['quote','output','max_requests'],
         'properties':{

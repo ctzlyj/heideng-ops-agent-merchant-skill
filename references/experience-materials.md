@@ -121,5 +121,5 @@
 - 向商家报告 `coverage.inventory` 里的盘点对象数、实际查槽 SKU 数和各状态槽数，另报候选 SPU/SKU 数。属性只报该次属性回执覆盖的商品。旧冻结计划缺覆盖信息时先从已核店运行只读 `audit-pop-coverage`，有差异时保留原回执，用新目录重建计划。
 - 同一 SPU 各 SKU 可以有不同的已通过图或文案。只补有缺口的 SKU 槽；待审保留，驳回按平台原因另修。遇到整批查询不完整或未识别状态，先回查事实。
 - 产生新费用前，把 `feeQuote` 中的店铺、图型、新增张数、覆盖对象与计费条件告诉商家。同时执行已授权独立 workItems，短标题可在等待生图答复时用 `maintain-short-titles` 取得原回执。属性分支按单独范围取数。共享浏览器或同一个写入目标时顺序提交。
-- 普通新素材和维修分别用原报价调用 `confirm-image-fee`。宿主把生成的回执传给 `--fee-approval-file` 或内嵌维修的 `--repair-fee-approval-file`。计价方式见[执行策略](execution-policy.md)。
+- 普通新素材和维修分别用原报价优先调用 WorkBuddy 会话费用卡片。缺少可信表单才用 `confirm-image-fee --ui native`，禁止网页。获批后把对应回执传给 `--fee-approval-file` 或内嵌维修的 `--repair-fee-approval-file`。计价方式见[执行策略](execution-policy.md)。
 - 新聊天先按本店两个官方身份字段查 `task-context`。独立修图任务提供 `originalScope`、原维修结果和只读 `check-repair-status` 命令。旧任务缺 Profile 时补入当前核验的本店 Profile。汇报上传、提交、待审、已生效与结果未知的单位及检查时间；未知项先查原回执。

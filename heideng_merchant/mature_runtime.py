@@ -43,7 +43,7 @@ def node_for_merchant(environment, minimum=24):
             continue
         seen.add(candidate)
         try:
-            probe = subprocess.run([candidate, '--version'], env=environment, capture_output=True,
+            probe = subprocess.run([candidate, '--version'], env=environment, stdin=subprocess.DEVNULL, capture_output=True,
                                    text=True, timeout=15)
         except (OSError, subprocess.TimeoutExpired):
             continue
@@ -278,8 +278,9 @@ def preflight(capability, arguments, *, state, entry=None, package_root=None):
     from .runtime_dependencies import runtime_python
     args=list(arguments)
     if args[:1]==['--']:args=args[1:]
-    command=[str(runtime_python(state)),'-I','-B',str(root/'scripts/runtime_preflight.py'),capability,str(path),*args]
-    result=subprocess.run(command,env=environment,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=150)
+    command=[str(runtime_python(state)),'-I','-B','-X','utf8',str(root/'scripts/runtime_preflight.py'),capability,str(path),*args]
+    from .runtime_dependencies import _setup_process
+    result=_setup_process(command,environment,150,'runtime-preflight')
     if result.returncode:
         # Child's static diagnostics only; never propagate arbitrary stderr/env to the host.
         try:detail=json.loads(result.stdout.strip().splitlines()[-1])
@@ -369,7 +370,12 @@ def _run_with_lease(capability, arguments, *, state, entry=None, package_root=No
         lease_id=update_client.usage(state,'begin',task_id,components=[ROUTES[capability][0]])
         update_client.usage(state,'heartbeat',task_id)
         try:
-            result = subprocess.run(command, cwd=work, env=environment)
+            if os.name=='nt' and capability in ('materials','image-refresh','photo-listing'):
+                # These commands receive a plan and use the desktop UI for input.
+                # A valid stdin also protects subprocesses launched by the adapter.
+                result = subprocess.run(command, cwd=work, env=environment, stdin=subprocess.DEVNULL)
+            else:
+                result = subprocess.run(command, cwd=work, env=environment)
         finally:
             if lease_id:update_client.usage(state,'end',task_id)
     return result.returncode

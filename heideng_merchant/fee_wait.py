@@ -1,31 +1,18 @@
 """Short-lived local fee decisions. A polling client can observe, never approve."""
 from hashlib import sha256
-from html import escape
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import hmac
 import json
 import os
 from pathlib import Path
 import re
 import secrets
-from socketserver import TCPServer
 import subprocess
 import sys
-import threading
 import time
-from urllib.parse import parse_qs
 from uuid import uuid4
 
 from .safety import atomic_json, file_sha, read_json, safe_join
 from .state import FileLock, process_alive
-
-
-class _LocalFeeServer(HTTPServer):
-    def server_bind(self):
-        # The page uses its numeric loopback origin. Starting it does not need reverse DNS.
-        TCPServer.server_bind(self)
-        self.server_name, self.server_port = self.server_address[:2]
 
 
 def _file(state, request_id):
@@ -55,15 +42,18 @@ def _public(record):
     if record['status'] == 'approved':
         reply.update(approvalRef=record['body']['approval']['approvalRef'],output=record['body']['output'])
     elif record['status'] == 'awaiting-merchant':
-        where = '原 WorkBuddy 会话的费用卡片' if record['body']['mode'] == 'chat' else '已打开的本机费用窗口'
-        reply.update(nextAction=f'在{where}选择，随后查询同一 requestId。', pollAfterSeconds=2)
+        chat = record['body']['mode'] == 'chat'
+        instruction = ('请在原 WorkBuddy 会话的费用卡片核对。' if chat else
+                       '已请求桌面原生弹窗，尚未确认是否可见。请商家本人在桌面核对。')
+        reply.update(inputSurface='chat-form' if chat else 'native-window',
+                     nextAction=instruction+'按原 requestId 查结果，不得另开网页、代点或重复申请。', pollAfterSeconds=2)
     elif record['status'] == 'response-unverified':
-        reply['nextAction'] = '宿主返回的表单决定无法核实，本次尚未批准。先核对原费用单。'
+        reply['nextAction'] = '商家的费用决定无法核实，本次尚未批准。先核对原费用单。'
     elif record['status'] == 'superseded':
-        reply.update(nextAction='原网页等待单已作废，请在原生费用确认窗口选择。',
+        reply.update(nextAction='旧确认单已作废，请核对接替它的确认单。',
                      replacementRequestId=record['replacementRequestId'])
     elif record['status'] in ('ui-unavailable','interrupted','expired','cancelled'):
-        reply['nextAction'] = '原单未批准。商家仍要确认时可用原报价 --new-request；桌面原生方式可加 --ui native。'
+        reply['nextAction'] = '原单未批准，暂停付费操作。禁止网页确认或代签。商家明确要求重开时才可用原报价 --new-request。'
     elif record['status'] in ('quote-changed','output-changed'):
         reply['nextAction'] = '原报价或交付路径已变化；请核对原任务、现有批准记录与当前报价。'
     return reply
@@ -78,7 +68,7 @@ def _verify_binding(index, record, request_id):
 def _start(state, request_id, proof):
     worker = Path(__file__).resolve().parents[1]/'scripts/fee_wait_worker.py'
     args = [sys.executable,'-I','-B',str(worker),'--state',str(Path(state).resolve()),'--request-id',request_id]
-    # Keep desktop/session information for opening a browser, without forwarding API keys or a custom browser command.
+    # Pass only the desktop session environment. The proof travels through private stdin.
     names = {'SYSTEMROOT','WINDIR','TEMP','TMP','TMPDIR','PATH','PATHEXT','HOME','USERPROFILE','APPDATA','LOCALAPPDATA',
              'PROGRAMFILES','PROGRAMFILES(X86)','DISPLAY','WAYLAND_DISPLAY','XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS',
              'LANG','LC_ALL','SYSTEMDRIVE'}
@@ -102,9 +92,9 @@ def _start(state, request_id, proof):
 
 
 def begin_locked(state, index, approval, lines, quote_path, quote_digest, output, *, mode, new_request, seconds,
-                 prior_approval=None, can_present=True, replace_pending_page=False):
+                 prior_approval=None, can_present=True):
     """Caller holds the existing per-quote/terms lock through record creation and one worker launch."""
-    if mode not in ('page','native','chat') or type(seconds) is not int or not 1 <= seconds <= 900:
+    if mode not in ('desktop','native','chat') or type(seconds) is not int or not 1 <= seconds <= 900:
         raise ValueError('确认方式或等待时限无效')
     pointer = read_json(index,{})
     previous_id = pointer.get('requestId')
@@ -117,7 +107,8 @@ def begin_locked(state, index, approval, lines, quote_path, quote_digest, output
         current = _advance(state,previous_path,index,previous)
         if current['status'] == 'approved' and not pointer.get('approvalRef'):
             return previous_id, None  # The original approval completed during recovery.
-        replacing = (replace_pending_page and mode == 'native' and previous['body']['mode'] == 'page'
+        # Only migrate an undecided legacy request for the exact same frozen quote.
+        replacing = (previous['body']['mode'] == 'page'
                      and origin is not None and quote_digest is not None
                      and (previous['body']['quote'], previous['body']['quoteSha256']) == (origin, quote_digest)
                      and current['status'] in ('awaiting-merchant','ui-unavailable','interrupted','expired','superseded'))
@@ -137,7 +128,7 @@ def begin_locked(state, index, approval, lines, quote_path, quote_digest, output
     if prior_approval:
         body['priorApprovalRef'] = prior_approval
     record = {'id':rid,'key':index.stem,'body':body,'status':'awaiting-merchant'}
-    if mode == 'chat':
+    if mode in ('chat', 'native'):
         record['workerPid'] = os.getpid()
     atomic_json(path,record)
     if replacing:
@@ -145,7 +136,7 @@ def begin_locked(state, index, approval, lines, quote_path, quote_digest, output
         atomic_json(previous_path,{**previous,'status':'superseded','replacementRequestId':rid})
     proof = secrets.token_urlsafe(32)
     atomic_json(index,{'requestId':rid,'requestSha256':_digest(body),'decisionVerifier':sha256(proof.encode()).hexdigest()})
-    if mode == 'page':
+    if mode == 'desktop':
         try:
             worker = _start(state,rid,proof)
             if worker is not None:
@@ -179,6 +170,10 @@ def _advance(state, path, index, record, action=None, proof=None):
         if existing.get('waitId') != record['id'] or existing.get('requestSha256') != pointer['requestSha256']:
             raise ValueError('批准记录与原确认单不一致')
         action = 'approved'
+    elif body['mode'] == 'page':
+        # Never accept a fresh browser decision, even with an old worker's proof.
+        # An approval already committed to the original ledger is recovered above.
+        action = 'ui-unavailable'
     elif time.time() >= body['expiresAt']:
         action = 'expired'
     elif not action and record.get('workerPid') and process_alive(record['workerPid']) is False:
@@ -231,98 +226,37 @@ def finish(state, request_id, action, proof):
         return _advance(state,path,index,read_json(path),action,proof)
 
 
-def serve(state, request_id, proof, *, opener=None):
-    """Open one person-facing form. The browser-only capability never enters CLI output, logs or disk."""
-    import webbrowser
-    path, index = _source(state,request_id)
-    with FileLock(path.with_suffix('.worker.lock'),timeout=0):
+def _native_action(decision):
+    if decision is True:
+        return 'approved'
+    if decision is False:
+        return 'declined'
+    return 'expired' if decision is None else 'response-unverified'
+
+
+def serve(state, request_id, proof):
+    from .fee_consent import _ask_merchant
+    path, index = _source(state, request_id)
+    with FileLock(path.with_suffix('.worker.lock'), timeout=0):
         with FileLock(index.with_suffix('.lock')):
-            record = read_json(path)
-            if _advance(state,path,index,record)['status'] != 'awaiting-merchant':
+            record = read_json(path, {})
+            pointer = read_json(index, {})
+            _verify_binding(pointer, record, request_id)
+            body = record['body']
+            if body.get('mode') != 'desktop':
+                raise ValueError('仅异步桌面模式由后台确认进程处理')
+            if not _valid_proof(pointer, proof):
+                raise ValueError('请在本次费用确认窗口操作')
+            if _advance(state, path, index, record)['status'] != 'awaiting-merchant':
                 return
-            if record['body']['mode'] != 'page':
-                return
-            if not _valid_proof(read_json(index,{}),proof):
-                raise ValueError('本地窗口与原确认单不符')
-        capability = '/decision/'+secrets.token_urlsafe(32)
-        csrf = secrets.token_urlsafe(32)
-        finished = threading.Event()
-        unavailable = threading.Event()
-
-        class Handler(BaseHTTPRequestHandler):
-            def setup(self):
-                super().setup()
-                self.connection.settimeout(2)
-
-            def log_message(self, *_):
-                pass
-
-            def send(self, code, content):
-                body = content.encode('utf-8')
-                self.send_response(code)
-                self.send_header('Content-Type','text/html; charset=utf-8')
-                self.send_header('Content-Length',str(len(body)))
-                self.send_header('Cache-Control','no-store')
-                self.send_header('Referrer-Policy','no-referrer')
-                self.send_header('Content-Security-Policy',"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-                self.send_header('X-Frame-Options','DENY')
-                self.end_headers()
-                self.wfile.write(body)
-
-            def intended(self):
-                return self.headers.get('Host') == host and hmac.compare_digest(self.path.encode(),capability.encode())
-
-            def do_GET(self):
-                if not self.intended():
-                    return self.send(HTTPStatus.NOT_FOUND,'此链接无效。')
-                paragraphs = ''.join('<p>'+escape(s)+'</p>' for s in record['body']['message'].split('\n\n'))
-                self.send(200, '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" '
-                          'content="width=device-width,initial-scale=1"><title>确认本次生图费用</title><main>'
-                          '<h1>确认本次生图费用</h1>'+paragraphs+'<form method="post" action="'+capability+'">'
-                          '<input type="hidden" name="csrf" value="'+csrf+'">'
-                          '<button type="submit" name="decision" value="declined">暂不批准</button> '
-                          '<button type="submit" name="decision" value="approved">批准本次费用</button></form></main></html>')
-
-            def do_POST(self):
-                if (not self.intended() or self.headers.get('Origin') != origin or
-                        self.headers.get_content_type() != 'application/x-www-form-urlencoded'):
-                    return self.send(403,'此请求无效。')
-                try:
-                    size = int(self.headers.get('Content-Length',0))
-                    if not 0 < size <= 1024:
-                        raise ValueError()
-                    fields = parse_qs(self.rfile.read(size).decode(),strict_parsing=True)
-                    if set(fields) != {'csrf','decision'} or any(len(v)!=1 for v in fields.values()):
-                        raise ValueError()
-                    decision = fields['decision'][0]
-                    if not hmac.compare_digest(fields['csrf'][0],csrf) or decision not in ('approved','declined'):
-                        raise ValueError()
-                except (UnicodeError,ValueError,TypeError):
-                    return self.send(403,'此请求无效。')
-                try:
-                    result = finish(state,request_id,decision,proof)
-                except (OSError,ValueError,RuntimeError):
-                    finished.set()
-                    return self.send(409,'原确认记录有变化，请回到任务核对该单。')
-                finished.set()
-                self.send(200, {'approved':'本次费用已批准。','declined':'已记录暂不批准。'}.get(result['status'],'本次费用未获批准，请回原任务核对。'))
-
-        with _LocalFeeServer(('127.0.0.1',0), Handler) as server:
-            server.timeout = .25
-            host = f'127.0.0.1:{server.server_port}'
-            origin = 'http://'+host
-            def open_browser():
-                try:
-                    if not (opener or webbrowser.open)(origin+capability):
-                        unavailable.set()
-                except Exception:
-                    unavailable.set()
-            threading.Thread(target=open_browser,daemon=True).start()
-            while not finished.is_set() and time.time() < record['body']['expiresAt'] and not unavailable.is_set():
-                if read_json(path,{}).get('status') == 'superseded':
-                    break
-                server.handle_request()
-        if unavailable.is_set():
-            finish(state,request_id,'ui-unavailable',proof)
+            message, expires_at = body['message'], body['expiresAt']
+        # Polling remains available during the dialog. finish() re-checks the
+        # binding, proof, deadline, destination and quote under the original lock.
+        try:
+            decision = _ask_merchant(message, expires_at=expires_at)
+        except Exception:
+            # A GUI toolkit failure must never authorize work or open another surface.
+            action = 'ui-unavailable'
         else:
-            status(state,request_id)
+            action = _native_action(decision)
+        return finish(state, request_id, action, proof)

@@ -102,5 +102,86 @@ class ExactEligibility(unittest.TestCase):
         self.assertEqual(le.evaluate(partial,SHOP,category_id=44,brand_id=77)["status"],"brand-unverified")
 
 
+    def test_verified_empty_brand_page_not_a_transport_failure(self):
+        base=dict(success=True,paginationData=dict(totalItems=0,totalPages=0,currentPage=1))
+        def rows(data):
+            return le._brand_rows(le._Reads(lambda *_:data),33,1)
+        self.assertEqual(rows(base),[])
+        for data in [dict(success=True),dict(base,partial=True),dict(base,data={}),
+                     dict(base,paginationData=dict(totalItems=2,currentPage=1)),
+                     dict(base,paginationData=dict(totalItems=0,currentPage=2)),
+                     dict(base,paginationData=dict(totalItems=0,totalPages=2,currentPage=1)),
+                     dict(base,hasMore=True),dict(base,complete=False)]:
+            with self.subTest(data=data),self.assertRaises(le.EvidenceError):
+                rows(data)
+
+    def test_parent_exact_scoped_child_and_sale_template(self):
+        def query(skill,path,p):
+            self.calls.append((path,p))
+            if path==le.CATEGORIES:
+                parent=cat(33,22,3,False)
+                if p["sceneType"]==2:
+                    parent["subCategories"]=[cat(41,33,4),cat(42,33,4)]
+                    parent["subCategories"][0]["categoryName"]="果篮/果盘"
+                return response([parent])
+            if path==le.SCHEMAS:
+                self.assertEqual(p["lastCategoryId"],41)
+                return response([dict(lastCategoryId=41,componentList=[
+                  dict(componentCode="WareBrand",inputType="number"),
+                  dict(componentCode="SKUS",childrenComponents=[
+                    dict(componentCode="sale-prop-7",extra=dict(isStructure=False))])])])
+            self.assertEqual(path,le.BRANDS)
+            self.assertEqual(p['categoryId'],33)
+            if p["queryType"]==1:
+                return dict(success=True,paginationData=dict(totalItems=0,totalPages=0,currentPage=1))
+            return response([dict(brandId=-1,brandName="无品牌")],
+                            paginationData=dict(totalItems=1,currentPage=1))
+        result=le.evaluate(query,SHOP,category_id=33,terms=["果篮"],brand_id=-1)
+        self.assertEqual(result["category"]["selected"]["categoryId"],41)
+        self.assertEqual(result["status"],"brandless-option-unverified")
+        self.assertTrue(result["brand"]["selectable"])
+        self.assertFalse(result["brand"]["authorized"])
+        self.assertEqual(result["brand"]["saleAttributes"],"non-structured")
+        self.assertEqual(result["platformWrites"],0)
+        self.assertEqual(len(self.calls),5)
+
+    def test_no_ambiguous_or_foreign_parent_inference(self):
+        for foreign in (False,True):
+            def get(skill,path,p):
+                self.assertEqual(path,le.CATEGORIES)
+                if p["sceneType"]==1:
+                    return response([cat(33,22,3,False)])
+                children=[dict(cat(41,33,4),categoryName="同名"),dict(cat(42,99 if foreign else 33,4),categoryName="同名")]
+                return response(children)
+            result=le.evaluate(get,SHOP,category_id=33,terms=["同名"])
+            self.assertIsNone(result["category"]["selected"])
+            self.assertEqual(result["status"],"category-unverified" if foreign else "category-candidates")
+
+    def test_unbranded_item_prepended_to_selectable_catalog(self):
+        special=dict(brandId=-1,brandName="无品牌")
+        choices=[special]+[dict(brandId=i,brandName="合成商标") for i in range(1,21)]
+        def lookup(items,kind=2):
+            reply=response(items,paginationData=dict(totalItems=20,currentPage=1,pageSize=20,totalPages=1))
+            return le._brand_rows(le._Reads(lambda *_:reply),33,kind,wanted_id=-1,probe_only=True)
+        self.assertEqual(lookup(choices)[0]["brandId"],-1)
+        for items in ([choices[1]]+choices[1:], [dict(special,brandName="其他")]+choices[1:],
+                      [special,special]+choices[2:]):
+            with self.assertRaises(le.EvidenceError):
+                lookup(items)
+        with self.assertRaises(le.EvidenceError):
+            lookup(choices,1)
+
+    def test_no_sale_lookup_without_structured_fields(self):
+        from listing_eligibility_entry import sale_templates
+        def deny(*args):
+            raise AssertionError("must not fetch")
+        schema={"componentList":[{"componentCode":"SKUS","childrenComponents":[
+            {"componentCode":"sale-prop-7","extra":{"isStructure":False}}]}]}
+        self.assertIsNone(sale_templates(deny,schema,41))
+        schema["componentList"][0]["childrenComponents"][0]["extra"]["isStructure"]=True
+        seen=[]
+        self.assertEqual(sale_templates(lambda *p:seen.append(p) or {"data":["ok"]},schema,41),["ok"])
+        self.assertEqual(len(seen),1)
+
 if __name__=="__main__":
     unittest.main()

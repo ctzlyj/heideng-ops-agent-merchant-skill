@@ -579,11 +579,8 @@ def _refresh_reference(output, category_id, category_name, brand_category_id, te
     warnings: list[str] = []
     sale_attributes: Any = None
     try:
-        sale_attributes = get(
-            "jdo-product-publish",
-            "/rest/sp-product/v0/categories/{categoryId}/sale-attr-templates",
-            {"categoryId": category_id},
-        ).get("data")
+        from listing_eligibility_entry import sale_templates
+        sale_attributes = sale_templates(get, schema, category_id)
     except JdoError as exc:
         warnings.append(f"销售属性模板暂不可用：{exc}")
 

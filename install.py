@@ -89,8 +89,12 @@ def main(argv=None):
   if not args.offline:
    from heideng_merchant.runtime_dependencies import prepare_runtime,prepare_cutout_weights
    try:result['runtimeDependencies']=prepare_runtime(state,target,optional='cutout')
-   except (SafetyError,OSError):
-    result['runtimeDependencies']={'status':'deferred','independent':True,'reason':'runtime-dependency-preparation-unavailable','originalPackageAndStateRetained':True}
+   except (SafetyError,OSError) as error:
+    reason=str(error) if isinstance(error,SafetyError) else ''
+    if not reason.startswith(('merchant-pip-','merchant-core-','merchant-public-dependency-','merchant-dependency-import-','merchant-isolated-dependency-')) or not reason.replace('-','').isalpha():
+     reason='runtime-dependency-preparation-unavailable'
+    result['runtimeDependencies']={'status':'deferred','independent':True,'reason':reason,
+      'nextAction':'先用本安装的 prepare-core 单独检查基础依赖。可选抠图环境另行核对，不重复提交业务。','originalPackageAndStateRetained':True}
    else:
     try:result['cutoutPreparation']=prepare_cutout_weights(state,target)
     except (SafetyError,OSError):
