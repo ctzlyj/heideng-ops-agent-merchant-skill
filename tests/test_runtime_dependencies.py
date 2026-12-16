@@ -4,6 +4,50 @@ from pathlib import Path
 from unittest.mock import patch
 
 class RuntimeDependencyTests(unittest.TestCase):
+    def test_install_preparation_loads_package_and_shares_the_runtime_cache(self):
+        import shutil
+        from heideng_merchant.runtime_dependencies import prepare_cutout_weights
+        from heideng_merchant.mature_runtime import child_environment
+        root=Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)/'state'
+            target=Path(d)/'installed'
+            (target/'scripts').mkdir(parents=True)
+            shutil.copyfile(root/'scripts/mature_entry.py',target/'scripts/mature_entry.py')
+            shutil.copytree(root/'heideng_merchant',target/'heideng_merchant',
+                            ignore=shutil.ignore_patterns('__pycache__'))
+            script=target/'mature/materials/scripts/jd_material_agent.py'
+            script.parent.mkdir(parents=True)
+            script.write_text("""import os,json,sys
+from pathlib import Path
+from heideng_merchant.safety import safe_join
+assert sys.argv[1:]==['prepare-cutout','--download']
+assert str(Path(__file__).resolve().parents[3])==os.environ['HEIDENG_MERCHANT_PACKAGE']
+assert 'HEIDENG_MERCHANT_LTS4AI_API_KEY' not in os.environ
+assert 'JDO_CLI_PATH' not in os.environ
+state=Path(os.environ['HEIDENG_MERCHANT_HOME'])
+safe_join(state,'paths.json').write_text(json.dumps({k:os.environ[k] for k in ('REMBG_HOME','U2NET_HOME')}))
+print(json.dumps(dict(status='prepared',model='birefnet-general-lite')))
+""",encoding='utf8')
+            with patch.dict(os.environ,{'HEIDENG_MERCHANT_LTS4AI_API_KEY':'synthetic',
+                                        'REMBG_HOME':'wrong','U2NET_HOME':'wrong','JDO_CLI_PATH':'unused'}):
+                self.assertEqual(prepare_cutout_weights(state,target)['status'],'prepared')
+            actual=json.loads((state/'paths.json').read_bytes())
+            with patch('heideng_merchant.runtime_dependencies.bridge_python',return_value=None):
+                expected=child_environment(state,{})
+            self.assertEqual(actual,{name:expected[name] for name in ('REMBG_HOME','U2NET_HOME')})
+
+    def test_cutout_has_room_for_cold_import(self):
+        from heideng_merchant import runtime_dependencies as rt
+        with tempfile.TemporaryDirectory() as d,patch.object(rt,'runtime_python',return_value=Path(sys.executable)), \
+                patch.object(rt,'requirements_for_sources',return_value=['rembg[cpu]==2.0.85']), \
+                patch.object(rt,'_setup_process',return_value=subprocess.CompletedProcess([],0)) as step:
+            state=Path(d)
+            (state/'runtime-venv').mkdir()
+            rt.prepare_runtime(state,state,optional='cutout')
+            self.assertEqual(step.call_args.args[-1],'dependency-import')
+            self.assertGreater(step.call_args.args[-2],60)
+
     def test_prepared_venv_is_selected_and_ignores_host_site(self):
         from heideng_merchant.runtime_dependencies import runtime_python
         with tempfile.TemporaryDirectory() as d:

@@ -81,12 +81,13 @@ def install_network_guard():
     subprocess.Popen = CheckedPopen
 
 def child_environment(state, inherited=None):
+    from .runtime_dependencies import model_cache_environment
     state = Path(state).resolve()
     original = os.environ if inherited is None else inherited
     result = clean_environment(state/'runtime-home', original)
     cli_home = state/'cli-home'/'.jdo-cli'
     result.update(HEIDENG_MERCHANT_HOME=str(state), JDO_HOME=str(cli_home), JDO_CLI_HOME=str(cli_home), JINGMAI_LINKER_HOME=str(state/'linker'),
-                  REMBG_HOME=str(state/'model-cache'/'rembg'), U2NET_HOME=str(state/'model-cache'/'u2net'),
+                  **model_cache_environment(state),
                   JDO_ENV='prod', JINGMAI_LINKER_PORT=str(18000 + int(hashlib.sha256(str(state).encode()).hexdigest()[:6], 16) % 20000),
                   PYTHONIOENCODING='utf-8', PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1', HEIDENG_MERCHANT_PACKAGE=str(PACKAGE_ROOT))
     # Interpreter discovery uses the real machine before HOME is isolated; never copies credentials.

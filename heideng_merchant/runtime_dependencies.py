@@ -158,17 +158,24 @@ def reexec_update_runtime(state, argv=None):
         return subprocess.call([str(interpreter),'-I','-B',str(Path(__file__).resolve().parents[1]/'scripts/merchant.py'),*(sys.argv[1:] if argv is None else argv)],env=env)
 
 
+def model_cache_environment(state):
+    cache = Path(state).resolve()/'model-cache'
+    return {'REMBG_HOME': str(cache/'rembg'), 'U2NET_HOME': str(cache/'u2net')}
+
+
 def prepare_cutout_weights(state, package_root):
     """Prepare the reviewed Lite artifact through the mature offline entry; no shop or paid API."""
     state = Path(state).resolve()
-    script = Path(package_root).resolve()/'mature/materials/scripts/jd_material_agent.py'
+    root = Path(package_root).resolve()
+    script = root/'mature/materials/scripts/jd_material_agent.py'
+    # Use the isolated entry that supplies the installed package namespace.
+    # Pass only the cache and installation paths, never shop or model credentials.
     environment = clean_environment(state/'runtime-home')
-    environment['PYTHONIOENCODING'] = 'utf-8'
-    command = [str(runtime_python(state)), '-I', '-B', str(script), 'prepare-cutout', '--download']
-    try:
-        result = subprocess.run(command, env=environment, stdin=subprocess.DEVNULL, timeout=900, capture_output=True, text=True, encoding='utf-8', errors='replace')
-    except (OSError, subprocess.TimeoutExpired):
-        raise SafetyError('merchant-cutout-weight-preparation-unavailable') from None
+    environment.update(HEIDENG_MERCHANT_HOME=str(state), HEIDENG_MERCHANT_PACKAGE=str(root),
+                       **model_cache_environment(state))
+    command = [str(runtime_python(state)), '-I', '-B', '-X', 'utf8', str(root/'scripts/mature_entry.py'),
+               str(script), 'prepare-cutout', '--download']
+    result = _setup_process(command,environment,900,'cutout-weight-preparation')
     if result.returncode:
         raise SafetyError('merchant-cutout-weight-preparation-failed')
     try:
@@ -224,7 +231,10 @@ def prepare_runtime(state, package_root, optional=None):
         mapping = {'pillow':'PIL','openpyxl':'openpyxl','requests':'requests','numpy':'numpy','opencv-python':'cv2','pyinstaller':'PyInstaller','httpx':'httpx','rembg':'rembg','playwright':'playwright'}
         probe = "import sys,json,importlib,importlib.metadata as m;d=json.loads(sys.argv[1]);[m.version(x) for x in d['names']];[importlib.import_module(x) for x in d['imports']]"
         inputs = json.dumps({'names':names,'imports':[mapping[x.lower()] for x in names if x.lower() in mapping]})
-        check = _setup_process([str(interpreter), '-I', '-c', probe, inputs], environment, 60, 'dependency-import')
+        # First import of the optional CPU segmentation stack can compile its
+        # kernels. Keep the ordinary core probe short and never skip validation.
+        deadline = 300 if optional == 'cutout' else 60
+        check = _setup_process([str(interpreter), '-I', '-c', probe, inputs], environment, deadline, 'dependency-import')
         if check.returncode:
             raise SafetyError('merchant-isolated-dependency-import-failed')
     return {'status':'prepared','interpreter':str(interpreter),'independent':True,'index':'https://pypi.org/simple','businessOrPaidCalls':False,'dependencyScope':{'cutout':'core-plus-cutout','connection-browser':'connection-browser'}.get(optional,'core-only')}

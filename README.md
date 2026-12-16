@@ -1,4 +1,6 @@
-# 黑灯运营智能体商家版 0.4.63 · GitHub 源码内测
+# 黑灯运营智能体商家版 0.4.64 · GitHub 源码内测
+
+安装和实际抠图使用同一套隔离入口和本机模型目录。首次安装会检查抠图依赖能否导入，并核对权重文件的 SHA-256。核对安装回执时分别看核心依赖、官方 CLI 和抠图权重。若抠图权重未就绪，先用原安装的 `run materials -- prepare-cutout --download` 继续准备，再核验结果。此操作不调用生图 API。
 
 Windows 后台运行时，黑灯会独立检查依赖。已有组件能正常加载就直接复用。宿主可以运行 `python scripts/merchant.py prepare-core` 检查、补齐核心依赖，返回 `ready` 后再办理原任务。此操作不读取密钥、不访问店铺、不生图。依赖检查失败、安装失败和安装后验证失败分别记录。
 
@@ -38,7 +40,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 本版标签发布后，将下面这句话发给 WorkBuddy。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.4.63 安装黑灯运营智能体商家版到 WorkBuddy。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.4.64 安装黑灯运营智能体商家版到 WorkBuddy。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -64,8 +66,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.4.63:refs/tags/v0.4.63
-git rev-parse --verify "refs/tags/v0.4.63^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.4.64:refs/tags/v0.4.64
+git rev-parse --verify "refs/tags/v0.4.64^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。
