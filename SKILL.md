@@ -9,7 +9,7 @@ description: |-
   发品前核实际末级类目和品牌  python -B scripts/merchant.py --state $state run photo-listing -- eligibility --store-config $cfg --profile $p --category-id $leaf --brand-id $brand
   批量用 --batch-json $file 代替末两项。资料预检用 ops listing-check。核全分页与 SKU，写入须授权，未知先查原单。
 metadata:
-  version: 0.4.66
+  version: 0.4.67
 ---
 
 # 黑灯运营智能体商家版
@@ -105,7 +105,7 @@ macOS 连接失败时先沿原 Profile 只读核店。保留主动登录、复�
 
 本版是 GitHub 源码内测。WorkBuddy 读取商家提供的链接所指提交，运行仓库根目录的安装器并核对安装回执。仅在安装完成后说明现在可以交办什么。商家首次说连接店铺时直接走该本地 Skill 的 `run connection -- ensure-shop`；扫码、京东官方授权与核店各用相应回执。市场专家的卡片与资格流程属于独立联调渠道。店铺连接和免费贴图均无需生图 Key。具体安装参数见[内测安装入口](README.md)。
 
-由 Agent 从实际源码/解压目录执行 `python install.py --host codex --with-runtime --with-official --no-auto-update`；JoyCode 用 `--host joycode`，WorkBuddy 已核对使用标准个人路径时用 `--host workbuddy`；宿主实际配置不同则用其 `--skills-dir`，不猜用户名/路径。核心与神经抠图 Python 依赖默认准备，标准在线安装还调用原 `prepare-cutout --download` 准备固定 SHA 的 Lite 权重；离线或权重下载失败独立标记未就绪，不影响其他能力。独立名 `heideng-ops-agent-merchant`、状态 `~/.heideng-merchant`；升级不覆盖内部版、个人 Skill、商家记忆、任务结果或运行数据。同版本异包/降级/哈希保护保持，不以手改回执或 rollback→install 当正常更新。
+由 Agent 从实际源码/解压目录执行 `python install.py --host codex --with-runtime --with-official`；JoyCode 用 `--host joycode`，WorkBuddy 已核对使用标准个人路径时用 `--host workbuddy`；宿主实际配置不同则用其 `--skills-dir`，不猜用户名/路径。核心与神经抠图 Python 依赖默认准备，标准在线安装还调用原 `prepare-cutout --download` 准备固定 SHA 的 Lite 权重；离线或权重下载失败独立标记未就绪，不影响其他能力。独立名 `heideng-ops-agent-merchant`、状态 `~/.heideng-merchant`；升级不覆盖内部版、个人 Skill、商家记忆、任务结果或运行数据。同版本异包/降级/哈希保护保持，不以手改回执或 rollback→install 当正常更新。
 
 包装器用法：`python scripts/merchant.py status`；`python scripts/merchant.py run [--entry scripts/已登记入口.py] <capability> -- <原成熟参数>`。入口/来源以 `registry.json` 和 `mature/*/provenance.json` 为准。它是复用成熟工具的便捷路径，**不是所有 Agent 工作必经的统一执行器**。
 
@@ -125,6 +125,6 @@ macOS 连接失败时先沿原 Profile 只读核店。保留主动登录、复�
 
 ## 软件更新与版本使用（不是经营调度）
 
-GitHub 源码内测使用安装链接固定的版本。成熟工具在运行期间持有安装锁。长任务跨调用使用同版代码或需要跨版本恢复时，可用 `update usage begin` 取得 `packageRoot` 快照，租约到期前续期，结束时释放。查看资料、整理结果可直接进行。软件空闲更新、宿主实际加载的版本和旧任务恢复见[持续更新](references/continuous-updates.md)。
+WorkBuddy 首装按 README 固定标签与提交核验，默认使用签名空闲更新。旧版首次切换需商家明确开启，按固定提交安装并加 `--enable-auto-update`。后续可用 `update status|enable|disable`，关闭选择持续保留。软件更新不收集经营数据或聊天。商家主动分享实战记录时先提示遮盖密钥和个人信息。成熟工具在运行期间持有安装锁。长任务跨调用使用同版代码或需要跨版本恢复时，可用 `update usage begin` 取得 `packageRoot` 快照，租约到期前续期，结束时释放。查看资料、整理结果可直接进行。软件空闲更新、宿主实际加载的版本和旧任务恢复见[持续更新](references/continuous-updates.md)。
 
 旧任务unknown回执和商家私有状态不删；必要时usage标记原回执恢复引用。包内来源pin/哈希、业务授权和费用边界均不因自动更新削弱。旧0.3.1需要由宿主首次升级到有更新组件的版本；私有仓库必须是商家本人的读取权限，不能给维护者Token。

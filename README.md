@@ -1,4 +1,10 @@
-# 黑灯运营智能体商家版 0.4.66 · GitHub 源码内测
+# 黑灯运营智能体商家版 0.4.67 · GitHub 稳定版
+
+## WorkBuddy 签名更新
+
+新装默认开启。已有商家版只需按下方固定版本手动升级一次，并在希望后续自动升级时明确选择开启。黑灯在常规任务结束或查看状态时按需检查，每 24 小时最多例行检查一次，有活跃任务时推迟切换。更新不需要填写生图密钥、重新扫码或上传经营记录。商家可以随时说“关闭黑灯自动更新”。[工作方式和恢复](references/continuous-updates.md)
+
+此版还包含大店分批读回、白底图本地加速、按核准外框裁切及登录跳转复查。更新后按新任务加载，旧业务单据不会重新提交。
 
 大店信息分维护可先用 `prepare-core --materials` 核对批量请求环境。商品复核按组并行，素材查询按空闲线程补入下一页，进度汇总与逐页回执分开保存。对账结果区分卖点文案和图片，单笔回执核验完毕后还需检查实际覆盖。见[大店维护与验收](references/experience-materials.md)。
 
@@ -40,9 +46,9 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 0.4.25 会把短标题导入表按每批最多 5,000 条、文件最多 5 MiB 自动处理。平台明确退回的行改好后也走相同规则，商家可以保留原表。采集商品来源表的安装内示例已统一使用 `--input`。
 
-本版标签发布后，将下面这句话发给 WorkBuddy。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
+将下面这句话发给 WorkBuddy。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.4.66 安装黑灯运营智能体商家版到 WorkBuddy。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.4.67 安装或升级黑灯运营智能体商家版，并开启后续空闲自动更新。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -68,8 +74,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.4.66:refs/tags/v0.4.66
-git rev-parse --verify "refs/tags/v0.4.66^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.4.67:refs/tags/v0.4.67
+git rev-parse --verify "refs/tags/v0.4.67^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。
@@ -91,12 +97,14 @@ git rev-parse --verify HEAD
 确认 HEAD 等于上述提交号，且根目录 `VERSION` 与指定版本或发行标签去掉开头的 `v` 后一致，才执行安装。
 
 ```text
-python install.py --host workbuddy --with-runtime --with-official --no-auto-update --expected-commit <完整提交SHA> --summary
+python install.py --host workbuddy --with-runtime --with-official --expected-commit <完整提交SHA> --summary
 ```
 
-核对 `--summary` 回执中的 `version` 和 `sourceCommit` 与本次目标一致，记录 `sourceManifestSha256`、核验文件数和组件状态。短回执保存在 `summaryFile`。核实稳定归档自动更新已关闭，用回执的 `statusArgv` 核对版本和状态目录。若返回 `unchanged`，再核对安装目录 `.merchant-install.json` 的实际来源和文件指纹。同版同内容可能保留原提交，此时向商家说明内容已一致，不能声称已切换到另一提交。
+若商家明确同意开启，给上述命令加 `--enable-auto-update`。这是从旧版进入新签名渠道的一次性授权，须按上文核验 Git 提交。若商家明确关闭，改加 `--no-auto-update`。两个选项互斥。不传选项时保留原有选择。旧版更新器仅打开旧开关不会取得新渠道，新装默认开启。
 
-本内测用下一版发行标签升级，安装命令会关闭该安装的稳定归档自动更新。仅交办升级时，交付安装结果后结束。恢复旧经营任务需要另外交办。标准在线安装会同时准备神经抠图依赖和固定 SHA 的 Lite 权重（首次约 214MiB）。离线或下载失败时，按回执单独恢复相应组件。
+核对 `--summary` 回执的 `version`、`sourceCommit`、`sourceManifestSha256`、文件数和组件状态。新渠道应看到 `automaticUpdates.channel` 为 `workbuddy-signed`，开启时 `enabled` 为 true。若返回 `unchanged`，再核对安装目录 `.merchant-install.json` 和实际指纹。同版同内容可能保留原提交，不声称切到了另一提交。只交办升级就到此结束，恢复旧经营任务需要另外交办。
+
+标准在线安装会同时准备神经抠图依赖和固定 SHA 的 Lite 权重（首次约 214MiB）。离线或下载失败时，按回执单独恢复相应组件。
 
 若同机装有旧市场专家 `heideng-merchant-beta`，本次 GitHub 入口的名称是 `heideng-ops-agent-merchant`。宿主按安装回执的目录调用本版；旧任务、原授权和未知写入仍在它们各自的状态目录。接到“继续上次”时先定位原任务与平台结果，再判断本次还需要做什么。首次连接在商家实际交办后进行。
 
@@ -118,14 +126,7 @@ Codex 用 `--host codex`，JoyCode 用 `--host joycode`；非标准安装位置�
 
 0.3.1上一轮是文档、导航、元数据与分发局部优化；0.4.0仅新增软件持续更新机制，不是重新研发电商业务。静态资料/清单检查不等于真实商家授权、导入、写入、外部服务或各宿主实机通过；具体开发范围和未实测事实保存在源码docs/experience-navigation-0.3.1-2026-11-17.md，不作为产品长期禁止令。
 
-本次源码内测使用页首候选链接。仓库默认分支和已有签名稳定索引仍对应其原有版本。
-
-## 旧版签名归档的更新机制
-
-以下只说明旧版签名归档的行为。本版 Git 源码内测按上方核验步骤安装，关闭归档自动更新。旧版的空闲升级、版本租约、安装回执和中断恢复详见 references/continuous-updates.md。
-
-商家自己的私有仓库读取授权和Git必须可用；没有权限/依赖则deferred，原版继续用，不自动登录。0.3.1安装尚无更新组件，需要宿主首次升级到0.4.0；后续检查不要求商家理解终端。未安装/未授权的商家电脑不能被说成已经自动更新。当前聊天不会因磁盘替换立即刷新，按宿主新任务节点与usage快照处理。
-
+公开签名更新使用独立的 `codex/merchant-stable` 分支。旧版签名目录和原公钥仍保留，旧安装不会静默更换信任来源。软件更新不传送店铺、聊天、收据或密钥。需要排查问题时，请商家自行选择并分享去掉敏感信息的实战记录。
 
 ## 0.4.4 商家实测衔接修复
 

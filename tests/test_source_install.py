@@ -170,7 +170,9 @@ class SourceInstallTests(unittest.TestCase):
         self.assertIn(f'git rev-parse --verify "{tag}^{{commit}}"', readme)
         install = 'python install.py --host workbuddy'
         self.assertEqual(readme.count('python install.py'), 1)
-        self.assertIn(install + ' --with-runtime --with-official --no-auto-update --expected-commit <完整提交SHA> --summary', readme)
+        self.assertIn(install + ' --with-runtime --with-official --expected-commit <完整提交SHA> --summary', readme)
+        self.assertIn('--enable-auto-update',readme)
+        self.assertIn('workbuddy-signed',readme)
         self.assertIn('git fetch --no-tags --depth=1 --filter=blob:none origin <完整提交SHA>', readme)
         self.assertLess(readme.index('在途任务'), readme.index(install))
         self.assertLess(readme.index('git rev-parse --verify HEAD'), readme.index(install))

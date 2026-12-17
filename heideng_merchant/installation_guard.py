@@ -29,7 +29,29 @@ def check_legacy_update(target, state, version):
         raise SafetyError('active-task-update-deferred')
 
 
-def quiesce_mature_connector(target, state):
+def _same_idle_snapshot(target, state):
+    from .distribution import install_digest, verify_install, SKILL_NAME
+    from .update_client import active_usage, area
+    from .safety import is_linked
+    if active_usage(state):
+        return None
+    old = verify_install(target)
+    if not old['valid']:
+        return None
+    receipt = old['receipt']
+    if receipt.get('stateRoot') != str(Path(state).resolve()):
+        return None
+    base = area(state) / 'versions'
+    snap = base / (old['version'] + '-' + install_digest(receipt)[:16]) / SKILL_NAME
+    if any(is_linked(p) for p in (base, snap.parent, snap)) or not snap.is_dir():
+        return None
+    check = verify_install(snap)
+    if check['valid'] and check.get('receipt') == receipt:
+        return snap
+    return None
+
+
+def quiesce_mature_connector(target, state, *, _snapshot=False):
     """Use the verified installed connector's own idle-only shutdown, not new auth gates."""
     target = Path(target).resolve()
     entry = target/'mature/connection/scripts/linker.py'
@@ -44,12 +66,21 @@ def quiesce_mature_connector(target, state):
     code = ("import sys,runpy;sys.path.insert(0,sys.argv[1]);"
             "from heideng_merchant.mature_runtime import install_network_guard;install_network_guard();"
             "m=runpy.run_path(sys.argv[2]);"
-            "m['stop_stale_server']() if m['server_info']() else None")
+            "info=m['server_info']();"
+            "sys.exit(78) if info and m['Path'](info.get('appDir') or '').resolve()!=m['APP_DIR'].resolve() else None;"
+            "m['stop_stale_server']() if info else None")
     try:
         result = subprocess.run([str(runtime_python(state)), '-I', '-B', '-c', code,
                                  str(target), str(entry)], env=environment,
                                 capture_output=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         raise SafetyError('mature-connector-update-review-unavailable') from None
+    if result.returncode == 78 and not _snapshot:
+        # Never use a service-supplied path to select executable code. Derive
+        # our own snapshot and validate the full receipt before asking it to
+        # stop only its own idle server. Active OAuth jobs still return 409.
+        snap = _same_idle_snapshot(target, state)
+        if snap:
+            return quiesce_mature_connector(snap, state, _snapshot=True)
     if result.returncode:
         raise SafetyError('mature-connector-active-or-unidentified-update-deferred')

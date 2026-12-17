@@ -37,7 +37,7 @@ def write_summary(result, state):
     for component in ('officialCli','runtimeDependencies','cutoutPreparation','automaticUpdates','chatFeeConfirmation'):
         if component in result:
             summary[component] = {key:result[component][key] for key in
-                                  ('status','ready','deferred','reason','version','dependencyScope','enabled','server','nextAction')
+                                  ('status','ready','deferred','reason','version','dependencyScope','enabled','server','nextAction','channel')
                                   if key in result[component]}
     path = safe_join(state, 'last-install-summary.json')
     summary['summaryFile'] = str(path)
@@ -53,7 +53,10 @@ def main(argv=None):
  p.add_argument('--state',type=Path,help='商家隔离状态目录')
  p.add_argument('--expected-commit', help='核验源码是指定的完整 40 位 Git 提交')
  p.add_argument('--summary',action='store_true',help='输出简短安装回执，并保存在本安装的状态目录')
+ p.add_argument('--enable-auto-update',action='store_true',help='明确同意在固定提交安装后启用 WorkBuddy 签名更新')
  args=p.parse_args(argv)
+ if args.enable_auto_update and (args.no_auto_update or not args.expected_commit or args.host!='workbuddy' or args.skills_dir):
+  p.error('--enable-auto-update requires an explicit WorkBuddy Git commit, default host directory and no disable flag')
  try:
   if sys.version_info<(3,11):raise SafetyError('python-3.11-or-newer-required-agent-install-official-runtime')
   if args.expected_commit is not None and (args.archive or args.rollback):
@@ -100,11 +103,13 @@ def main(argv=None):
     except (SafetyError,OSError):
      result['cutoutPreparation']={'status':'deferred','independent':True,'reason':'cutout-weight-preparation-unavailable','nextAction':'联网后从原安装目录执行 run materials -- prepare-cutout --download；不影响其他能力。'}
   else:result['runtimeDependencies']={'status':'deferred','independent':True,'reason':'offline-or-not-requested'}
-  from heideng_merchant.update_client import configure, set_enabled, status as update_status
+  from heideng_merchant.update_client import configure, set_enabled, status as update_status, initial_trust, enable_current_channel
   trust_path=target/'updates/trust.json'
   if trust_path.is_file():
-   configure(state,target,read_json(trust_path),host=args.host if not args.skills_dir else 'explicit-skills-dir')
+   host=args.host if not args.skills_dir else 'explicit-skills-dir'
+   configure(state,target,initial_trust(host,read_json(trust_path)),host=host)
    if args.no_auto_update:set_enabled(state,False)
+   if args.enable_auto_update:enable_current_channel(state,workbuddy_install=True)
    result['automaticUpdates']=update_status(state)
   else:result['automaticUpdates']={'enabled':False,'reason':'publisher-trust-not-configured'}
   if args.host=='workbuddy' and target==target_directory('workbuddy',args.home):

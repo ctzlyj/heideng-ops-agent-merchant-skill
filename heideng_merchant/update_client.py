@@ -10,6 +10,43 @@ from .update_catalog import GitSource, verify, canonical, digest, dependency_fin
 INTERVAL = 24 * 3600
 LEASE_SECONDS = 2 * 3600
 
+# This is a separate, source-bootstrapped channel. Existing user pins are
+# never changed by configure(), a background worker, or a downloaded index.
+PUBLIC_TRUST = {
+    "schemaVersion": 1, "repository": "ctzlyj/heideng-ops-agent-merchant-skill",
+    "ref": "refs/heads/codex/merchant-stable",
+    "keys": {"workbuddy-2026": "0a2b21af95acbcc64e7da694d2a2381372f60ea6abe33cf04c76f38c0cb7c5b1"},
+}
+
+
+def initial_trust(host, legacy):
+    return PUBLIC_TRUST if host == 'workbuddy' else legacy
+
+
+def enable_current_channel(state, *, workbuddy_install=False):
+    """Explicit opt-in after a commit-verified manual installation only."""
+    root = area(state)
+    with FileLock(root / 'worker.lock'), FileLock(root / 'settings.lock'):
+        s = settings(state)
+        if (workbuddy_install or s.get('host') == 'workbuddy') and s['trust'] != PUBLIC_TRUST:
+            legacy = read_json(Path(__file__).resolve().parents[1] / 'updates/trust.json')
+            if not legacy or s['trust'] != legacy:
+                raise SafetyError('unrecognized-updater-trust-preserved')
+            current = verify_install(Path(s['target']))
+            commit = current.get('receipt',{}).get('sourceCommit','')
+            if not current['valid'] or not re.fullmatch('[a-f0-9]{40}',commit):
+                raise SafetyError('update-channel-needs-verified-source-install')
+            if active_usage(state):
+                raise SafetyError('update-channel-active-task')
+            # Sequences are scoped to an individual signed feed. Do not reuse
+            # the old candidate or its anti-replay counter for the new key.
+            s = {k:s[k] for k in ('target','host','intervalSeconds')}
+            s.update(host='workbuddy',trust=PUBLIC_TRUST, failures=0, status='configured',nextCheckAt=0)
+        if not s.get('enabled'):
+            s.update(enabled=True,nextCheckAt=0,scheduledUntil=0)
+        atomic_json(root / 'settings.json',s)
+        return {'enabled':True,'channel':'workbuddy-signed' if s['trust']==PUBLIC_TRUST else 'original'}
+
 def area(state):
     base = Path(state).absolute()
     if any(is_linked(p) for p in (base,*base.parents)): raise SafetyError("linked-update-state-parent")
@@ -59,7 +96,8 @@ def status(state):
     if not value: return {"enabled": False, "status": "not-configured"}
     value = settings(state)
     target = Path(value["target"]); installed = verify_install(target)
-    return {k: value.get(k) for k in ("enabled", "status", "nextCheckAt", "failures", "error", "candidate", "lastCheckAt", "hostRefreshRequired", "notice")} | {"diskVersion": installed.get("version"), "localInstallationValid": installed["valid"], "activeUsage": active_usage(state), "loadedContent": "not-inferred-from-disk; loaded-version-is-host-usage-reported; next-task-refresh-is-host-controlled", "privateAccess": "this-computer-user-Git-helper; no-maintainer-token"}
+    value['channel']='workbuddy-signed' if value['trust']==PUBLIC_TRUST else 'original'
+    return {k: value.get(k) for k in ("enabled", "channel", "status", "nextCheckAt", "failures", "error", "candidate", "lastCheckAt", "hostRefreshRequired", "notice")} | {"diskVersion": installed.get("version"), "localInstallationValid": installed["valid"], "activeUsage": active_usage(state), "loadedContent": "not-inferred-from-disk; loaded-version-is-host-usage-reported; next-task-refresh-is-host-controlled", "privateAccess": "this-computer-user-Git-helper; no-maintainer-token"}
 
 def set_enabled(state, enabled):
     with FileLock(area(state) / "settings.lock"):
@@ -245,7 +283,7 @@ def recover_switch(state):
 
 def maybe_schedule(state):
     root = area(state); s = read_json(root / "settings.json", {})
-    if not s.get("enabled"): return
+    if not s.get("enabled") or active_usage(state): return
     idle_download = s.get("status") == "downloaded" and not active_usage(state)
     if not idle_download and time.time() < s.get("nextCheckAt", 0): return
     try:

@@ -229,7 +229,7 @@ def main(argv=None):
             elif name == 'check': result = updater.check(state, force=True)
             elif name == 'apply': result = updater.apply(state)
             elif name == 'enable':
-                result = updater.set_enabled(state, True); updater.maybe_schedule(state)
+                result = updater.enable_current_channel(state); updater.maybe_schedule(state)
             elif name == 'disable': result = updater.set_enabled(state, False)
             elif name == 'recover': result = updater.recover(state, confirm=True)
             elif name == 'repair-switch': result = updater.recover_switch(state)
