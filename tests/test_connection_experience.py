@@ -177,6 +177,24 @@ class ConnectionExperienceTests(unittest.TestCase):
         page=Mock();page.url='https://aq.jd.com/certified/index'
         self.assertEqual(controller._identity(page),{})
 
+    def test_security_redirect_is_observed_without_leaving_original_page(self):
+        from heideng_merchant import host_connection_controller as mod
+        from unittest.mock import Mock, patch
+        for destination in ('https://shop.jd.com/home','https://aq.jd.com/certified/index','https://outside.invalid/'):
+            page=Mock(url='https://aq.jd.com/certified/index')
+            page.is_closed.return_value=False
+            page.wait_for_timeout.side_effect=lambda _:setattr(page,'url',destination)
+            c=Mock(page=page,context=Mock(pages=[page]),oauth_identity=None)
+            c._result.side_effect=lambda value:value
+            with patch.object(mod,'page_identity',return_value={'shopName':'test'}) as identity:
+                result=mod.HostConnectionController._observe(c)
+                self.assertEqual(result['loggedIn'],destination.startswith('https://shop.'))
+                self.assertEqual(bool(result['challenge']),destination.startswith('https://aq.'))
+                self.assertEqual(identity.call_count,int(result['loggedIn']))
+                page.goto.assert_not_called()
+                page.close.assert_not_called()
+                c._launch.assert_not_called()
+
     def test_generation_count_is_per_spu_not_multiplied_by_sku(self):
         pass
 

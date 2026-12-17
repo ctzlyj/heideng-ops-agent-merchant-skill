@@ -117,7 +117,7 @@
     },
     "materials": {
       "repository": "ctzlyj/jd-material-pop-skill",
-      "commit": "63af2bc9833b717ea8b56e0c20f7651803a18876",
+      "commit": "d0fb9b89fc2ad586fdbe633831c584d9bd66569a",
       "files": {
         "mature/materials/scripts/pop_audit_scope.py": {
           "source": "jd-material-pop/scripts/pop_audit_scope.py",
@@ -225,11 +225,15 @@
         },
         "mature/materials/scripts/pop_cutout.py": {
           "source": "jd-material-pop/scripts/pop_cutout.py",
-          "sha256": "dd348bed7ad60b0404d37fdb48ce219157e4131bc6401f171127b85d7ab85885"
+          "sha256": "0792fe8a306f797178f8ddf9ba0d36f3f205976d6c33cafeaaeb0abc0b9c6715"
         },
         "tests/test_large_shop_scope.py": {
           "source": "jd-material-pop/tests/test_large_shop_scope.py",
           "sha256": "9cefcbef5add7f87ec28a61dba8d1632ae31647aae233cf5fcb658cad8280f0a"
+        },
+        "tests/test_frame_alpha.py": {
+          "source": "jd-material-pop/tests/test_frame_alpha.py",
+          "sha256": "e74445fb229d8f8699dbdf0e8a56c91d5343a34c218264bc52583bccbb29884d"
         }
       }
     },

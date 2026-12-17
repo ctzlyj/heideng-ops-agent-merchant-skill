@@ -1639,6 +1639,17 @@ def make_transparent(source: Path, output: Path, *, quality: str='fast') -> dict
     return make_cutout(source, output)
 
 def make_transparent_legacy(source: Path, output: Path) -> None:
+    if Path(source).resolve() == Path(output).resolve():
+        raise ValueError('Source and output must differ')
+    try:
+        import cv2
+        import numpy
+    except ImportError:
+        pass  # Minimal PIL-only installations keep the original 4-connected traversal.
+    else:
+        from pop_cutout import fast_white
+        fast_white(source, output)
+        return
     with Image.open(source) as opened:
         rgb = _square_800(opened.convert('RGB'), (255, 255, 255))
     width, height = rgb.size

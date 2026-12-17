@@ -325,6 +325,18 @@ class HostConnectionController:
             if not state:return {'ok':False,'error':'context-not-opened'}
             self._launch()
         login = urlsplit(self.page.url)
+        if (login.hostname == 'aq.jd.com' and login.path.startswith('/certified')
+                and not self.page.is_closed()):
+            # A cached page.url cannot observe the user's completed verification
+            # until the synchronous driver has dispatched its navigation events.
+            pump = getattr(self.page, 'wait_for_timeout', None)
+            if callable(pump):
+                from playwright.sync_api import Error as PlaywrightError
+                try:
+                    pump(1)
+                except PlaywrightError:
+                    pass
+                login = urlsplit(self.page.url)
         now = time.monotonic()
         if (login.scheme == 'https' and login.hostname == 'passport.shop.jd.com'
                 and not self.page.is_closed() and now >= self._next_login_activation):

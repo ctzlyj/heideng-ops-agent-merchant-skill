@@ -28,7 +28,7 @@ MODULES += ['test_exact_eligibility', 'test_listing_cli_receipt', 'test_copy_bat
 MODULES += ['test_image_evidence','test_sku_window','test_spec_consistency','test_spec_recovery']
 MODULES.append('test_buyer_browser')
 MODULES.append('test_background_runtime')
-MODULES += ['test_large_shop_scope','test_score_scope_receipt']
+MODULES += ['test_large_shop_scope','test_score_scope_receipt','test_frame_alpha']
 
 def main():
     source_only='--source-only' in sys.argv
