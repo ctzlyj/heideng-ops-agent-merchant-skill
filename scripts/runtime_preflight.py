@@ -26,6 +26,14 @@ def main():
         for module in ('httpx','requests','openpyxl','PIL'):importlib.import_module(module)
         if capability in ('materials','short-title'):
             sys.path.insert(0,str(Path(path).parent));import jd_material_agent as a
+            if capability=='materials' and arguments==['--check-material-bridge-only']:
+                import os
+                if not os.environ.get('JDO_CLI_PATH'):
+                    raise ValueError('官方京麦 CLI 尚未就绪，保留只读盘点结果，先修复本安装')
+                runtime_dir=Path(os.environ['HEIDENG_MERCHANT_HOME'])/'work'/'materials'/'bridge-check'
+                a.JdoClient(None,runtime_dir).check_bridge()
+                print(json.dumps({'status':'ready','businessExecuted':False,'paidCalls':False}))
+                return 0
             args=SafeParser(a.build_parser()).parse_args(arguments)
             if args is None:print(json.dumps({'status':'help-or-command-usage','businessExecuted':False}));return 2  # Validate original command contract before key input.
             if args.command in ('auto-maintain','generate-auto-maintain'):

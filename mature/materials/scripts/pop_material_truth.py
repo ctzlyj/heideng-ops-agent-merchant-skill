@@ -362,6 +362,22 @@ def visual_targets(online, needed, sku_references=None):
     return review, primary
 
 
+def _live_sku_groups(client, products, agent):
+    """Overlap distinct product groups. Preserve exact membership and read failure scope."""
+    groups = [products[n:n + 10] for n in range(0, len(products), 10)]
+    if not groups:
+        return
+
+    def fetch(group):
+        try:
+            return group, client.skus(group)
+        except (agent.JdoError, OSError, TimeoutExpired, ValueError):
+            return group, []
+
+    with ThreadPoolExecutor(max_workers=min(agent.READ_CONCURRENCY, len(groups))) as reader:
+        yield from reader.map(fetch, groups)
+
+
 def before_generation(client, prepared, agent, identity):
     """Live reads can only remove frozen cells. Existing receipts remain bound to the same task."""
     if not prepared.jobs or any(getattr(j,'target_slots', None) is None for j in prepared.jobs):
@@ -389,12 +405,7 @@ def before_generation(client, prepared, agent, identity):
     products = sorted({owners[s] for s in expected})
     off = set((prepared.coverage or {}).get('authorizedOffShelfProductIds', ()))
     live = {}
-    for start in range(0,len(products),10):
-        group = products[start:start+10]
-        try:
-            observed = client.skus(group)
-        except (agent.JdoError,OSError,TimeoutExpired,ValueError):
-            continue
+    for group, observed in _live_sku_groups(client,products,agent):
         duplicates = Counter(str(r.get('skuId')) for r in observed)
         for r in observed:
             sid, pid = str(r.get('skuId')), str(r.get('productId'))

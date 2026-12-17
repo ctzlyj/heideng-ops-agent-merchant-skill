@@ -48,6 +48,7 @@ _inference_gate = threading.BoundedSemaphore(1)
 _digest_cache = {}
 _alpha_cache = {}
 _ALPHA_CACHE_LIMIT = 32
+_memory_failure = threading.Event()
 
 def _sha(path):
     result=hashlib.sha256()
@@ -130,6 +131,21 @@ def run_rembg(image, *, session, config):
         return result.getchannel('A')
     return remove(image,session=session,only_mask=True,post_process_mask=False)
 
+def _stage_session(config):
+    # Keep the pinned, immutable graph check. A worker that ran out of memory
+    # must not attempt another large allocation for every queued image.
+    if _memory_failure.is_set():
+        raise CutoutUnavailable('Local cutout worker needs a memory recovery restart; preserve submitted work')
+    try:
+        return load_verified_session(config)
+    except (MemoryError,CutoutUnavailable) as error:
+        if not isinstance(error,MemoryError) and not isinstance(error.__context__,MemoryError):
+            raise
+        _memory_failure.set()
+        _alpha_cache.clear()
+        raise CutoutUnavailable('Local model load ran out of memory; resume only unfinished local cutouts') from None
+
+
 def infer_alpha(image,config):
     key=(config.model,config.cpu_threads)
     # Bound combined infer+matting work; do not create20 ONNX sessions for20 gateway jobs.
@@ -140,18 +156,22 @@ def infer_alpha(image,config):
                 # A single worker/session policy also bounds resident model memory when
                 # switching between Lite and general or different CPU thread settings.
                 _sessions.clear()
-                session=load_verified_session(config);_sessions[key]=session
+                session=_stage_session(config);_sessions[key]=session
         try:
             return run_rembg(image,session=session,config=config)
         except CutoutQualityError:
             raise
         except Exception as error:
-            with _session_lock:_sessions.clear()
+            with _session_lock:
+                _sessions.clear()
+                if isinstance(error,MemoryError):
+                    _memory_failure.set()
+                    _alpha_cache.clear()
             raise CutoutUnavailable('Local inference/matting failed; release memory, inspect preparation/resources and retry only local generation in a new output, never replay merchant writes') from None
 
 def reset_runtime():
     with _inference_gate, _session_lock:
-        _sessions.clear();_digest_cache.clear();_alpha_cache.clear()
+        _sessions.clear();_digest_cache.clear();_alpha_cache.clear();_memory_failure.clear()
 
 def validate_alpha(alpha):
     if not isinstance(alpha,Image.Image) or alpha.size!=(800,800) or alpha.mode!='L':

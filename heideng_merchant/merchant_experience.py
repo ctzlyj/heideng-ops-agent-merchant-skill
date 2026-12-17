@@ -48,14 +48,22 @@ def task_summary(payload):
         uploads=value.get('reconciledUploads') or [];bindings=value.get('reconciledBindings') or []
         unresolved=_count(value.get('unresolvedUploads'))+_count(value.get('unresolvedBindings'))
         pending=sum(1 for item in bindings if item.get('status')=='pending')
+        rejected=sum(item.get('status') in ('rejected','failed') for item in bindings)
+        unknown_status=sum(item.get('status') not in ('approved','pending','rejected','failed') for item in bindings)
+        unresolved+=unknown_status
+        images=sum(item.get('status')=='approved' and str(item.get('materialType')) in ('31','32','33','36') for item in bindings)
+        texts=sum(item.get('status')=='approved' and str(item.get('materialType'))=='1002' for item in bindings)
         receipt_counts = {'uploadsChecked':len(uploads), 'bindingGroupsChecked':len(bindings),
                           'bindingGroupsWaitingReview':pending,
                           'bindingGroupsApproved':sum(item.get('status')=='approved' for item in bindings),
                           'uploadsUnknown':_count(value.get('unresolvedUploads')),
-                          'bindingGroupsUnknown':_count(value.get('unresolvedBindings'))}
-        phase='needs-reconciliation' if unresolved else 'waiting-review' if pending else 'completed'
-        completed=len(uploads)+len(bindings);total=completed+unresolved;failed=unresolved;components={}
-        message=f'原任务已对账，仍有{unresolved}项结果需要核对。' if unresolved else f'原任务已对账，{pending}条绑定等待平台审核。' if pending else '原任务回执已对账，没有未确认的上传或绑定。'
+                          'bindingGroupsUnknown':_count(value.get('unresolvedBindings'))+unknown_status,
+                          'bindingGroupsRejected':rejected,'imageGroupsApproved':images,'textGroupsApproved':texts}
+        phase='needs-reconciliation' if unresolved else 'needs-agent-action' if rejected else 'waiting-review' if pending else 'receipts-checked'
+        completed=len(uploads)+len(bindings)-unknown_status-rejected
+        total=completed+unresolved+rejected;failed=unresolved+rejected;components={}
+        message=(f'仅核对本次原回执。图片绑定通过 {images} 组，卖点文案绑定通过 {texts} 组，'
+                 f'待审 {pending} 组，驳回 {rejected} 组，待核 {unresolved} 项。全店覆盖和实际得分须另行核验。')
     else:
         batches=value.get('batches') or []
         total=_count(value.get('spuCount')) or sum(_count(b.get('spuCount')) for b in batches) or _count(value.get('rows'))+_count(value.get('errors'))
@@ -84,7 +92,23 @@ def task_summary(payload):
                  'submitted':'已提交，尚待平台核验；不代表业务已生效。',
                  'prepared':'本次准备已完成，尚未完成业务提交与核验。',
                  'completed':'本次任务已完成。' if value.get('status') not in _EMPTY else '本次范围没有需要执行的项目。'}[phase]
-    action={'needs-reconciliation':'从原任务读取回执并核对，不要盲目重试。',
+    coverage=value.get('coverage') if isinstance(value.get('coverage'),dict) else {}
+    held=max(_count((coverage.get('preGenerationSlotCounts') or {}).get('needs-image-review')),
+             len({(str(s),r.get('slot')) for r in coverage.get('imageReviewTargets') or []
+                  for s in r.get('skuIds') or []}))
+    if held and phase in ('completed','receipts-checked'):
+        phase='needs-agent-action'
+        message=f'还有 {held} 个规格图位需要核对外观和适用范围，不能按整批完成。'
+    if phase=='completed' and coverage.get('allApproved') is False:
+        if (coverage.get('status')=='verified-snapshot' and coverage.get('pendingSlots')
+                and coverage.get('missingSlots')==coverage.get('rejectedSlots')==0):
+            phase='waiting-review'
+            message=f'本次范围仍有 {coverage["pendingSlots"]} 个素材槽位等待审核。'
+        else:
+            phase='needs-agent-action'
+            message='已执行的批次已返回，素材覆盖仍有缺口或尚未核实，请按原范围回查。'
+    action={'receipts-checked':'对照计划逐项核对实际素材槽、审核和信息分，不重发原请求。',
+            'needs-reconciliation':'从原任务读取回执并核对，不要盲目重试。',
             'needs-merchant-action':'请完成当前本人步骤或范围/费用决策；不重新提交已完成部分。',
             'needs-agent-action':'查看分项结果文件；Agent先诊断，仅补剩余范围，必要决策才询问商家。',
             'waiting-review':'可以离开；稍后从原任务恢复查看，不会重复提交。',
@@ -101,12 +125,16 @@ def task_summary(payload):
     if phase=='needs-merchant-action' and value.get('manualAppealRequired'):
         message='原申诉清单已生成但尚未提交；请按审核原因处理，不重复付费生图。'
         action='按原审核原因处理申诉；Agent继续核对其余剩余项，不重复提交或扩大付费范围。'
-    needs=phase in ('needs-agent-action','needs-reconciliation') or _count(value.get('remainingImageSlotCount'))>0
+    needs=phase in ('needs-agent-action','needs-reconciliation','receipts-checked') or _count(value.get('remainingImageSlotCount'))>0
     return {'phase':phase,'message':message,'nextAction':action,'completed':phase=='completed','canLeave':True,
             'completedCount':completed,'totalCount':total,'pendingReviewCount':pending,'failedCount':failed,
             'needsUserAction':merchant_action,'needsAgentAction':needs,'needsMerchantAction':merchant_action,
             'retryAllowed':False,'components':components,'resultFile':value.get('resultFile'),
-            'receiptCounts':receipt_counts,
+            'receiptCounts':receipt_counts,'heldImageSlots':held,'wholeShopVerified':False,
+            'reconciliationComplete':bool(receipt_counts) and not unresolved,
+            'pendingSlotCount':_count(coverage.get('pendingSlots')),
+            'missingSlotCount':_count(coverage.get('missingSlots')) if 'missingSlots' in coverage else None,
+            'rejectedSlotCount':_count(coverage.get('rejectedSlots')) if 'rejectedSlots' in coverage else None,
             'countUnit':'receipt' if receipt_counts else 'spu-or-reported-scope'}
 
 

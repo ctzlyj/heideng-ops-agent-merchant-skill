@@ -21,7 +21,8 @@ def build_parser():
     sku_window.register(sub)
     st=sub.add_parser('status');st.add_argument('--detail',action='store_true',help='维护者查看完整来源与能力清单')
     sub.add_parser('doctor-cli', help='在临时目录用已校验的京麦 CLI 检查本机启动和官方公开 HTTPS')
-    sub.add_parser('prepare-core',help='隔离检查核心依赖，仅在缺失时准备。不读取密钥、不执行店铺业务')
+    prep=sub.add_parser('prepare-core',help='隔离检查核心依赖，仅在缺失时准备。不读取密钥、不执行店铺业务')
+    prep.add_argument('--materials',action='store_true',help='额外核对本安装的素材大请求通道，不请求店铺数据')
     locations = sub.add_parser('shop-locations', help='查看店铺登记位置与所属安装')
     locations.add_argument('--shop')
     locations.add_argument('--other-install', action='append', type=Path, default=[])
@@ -202,6 +203,10 @@ def main(argv=None):
             can_schedule = False
             from .runtime_dependencies import ensure_core
             result=ensure_core(state,Path(__file__).resolve().parents[1])
+            if args.materials:
+                from .mature_runtime import preflight
+                preflight('materials',['--check-material-bridge-only'],state=state)
+                result.update(largeRequestBridgeReady=True,platformWrites=0,businessExecuted=False)
             print(json.dumps(dict(result,paidCalls=False),ensure_ascii=False))
             return 0
         if args.command == 'key':

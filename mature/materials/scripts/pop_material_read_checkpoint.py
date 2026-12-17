@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import time
 from uuid import uuid4
 
 from pop_safety import atomic_json, fingerprint
@@ -89,7 +90,13 @@ class MaterialReadCheckpoint:
                 else:
                     self._create(signature, requests)
                 self._publish()
-                yield self
+                self._dirty = False
+                self._last_publish = None  # Make the first durable page immediately visible.
+                try:
+                    yield self
+                finally:
+                    if self._dirty:
+                        self._publish()
             finally:
                 self.db.close()
 
@@ -159,7 +166,13 @@ class MaterialReadCheckpoint:
                                    DO UPDATE SET count=count+excluded.count""",
                                 ((slot, state, count) for (slot, state), count in totals.items()))
             self.db.execute('UPDATE run SET read_batches=read_batches+1')
-        self._publish()
+        # Commit every page. The JSON progress view counts the entire inventory,
+        # so refresh it by elapsed time and always flush on exit, even on errors.
+        self._dirty = True
+        if self._last_publish is None or time.monotonic() - self._last_publish >= 2:
+            self._publish()
+            self._last_publish = time.monotonic()
+            self._dirty = False
 
     def summary(self):
         counts = dict(self.db.execute('SELECT state, COUNT(*) FROM observations GROUP BY state'))

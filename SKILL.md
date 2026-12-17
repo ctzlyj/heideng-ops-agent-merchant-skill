@@ -9,7 +9,7 @@ description: |-
   发品前核实际末级类目和品牌  python -B scripts/merchant.py --state $state run photo-listing -- eligibility --store-config $cfg --profile $p --category-id $leaf --brand-id $brand
   批量用 --batch-json $file 代替末两项。资料预检用 ops listing-check。核全分页与 SKU，写入须授权，未知先查原单。
 metadata:
-  version: 0.4.64
+  version: 0.4.65
 ---
 
 # 黑灯运营智能体商家版
@@ -56,7 +56,7 @@ metadata:
 
 商家要改设计时，由宿主根据商品、客群和具体图位选参考、设计新图。原样复制保留每组原图及顺序，核验买家看到的效果时再打开对应规格的前台。已有合格素材可以直接复用。商品信息分维护可以沿用槽位默认模板，也可用 `--image-prompts-file` 指定本商品的设计。
 
-普通“维护信息分”直接用 `run materials -- audit-pop-coverage` 盘点已有在售 SKU 的真实素材状态，并用 `plan-auto-maintain` 计划明确的缺口。只问当前分数或低分榜时用本店已授权的官方健康分列表（`jdo-product-price` 的 `GET /rest/sp-product/v0/health-infos`）整理。维护中明确需要健康诊断、或 T+1 核验诊断结果时再加 `--with-health`。按官方接口契约，成功并明确回显所请求 SKU 身份的空绑定可记为空；SKU 漏回、未报成功又缺字段、或该槽读取失败的行单列待核。短标题取商品详情的 SKU 字段，属性按当前类目模板和现值核对。搬家后核内容时，用两店真实商品及 SKU 素材槽核对原素材；需要分数时再读目标店的改进项。旧复制快照只覆盖它实际读取的字段。遇到“这几条怎么没绑”，从商家点名的目标链接逐件查；历史创建号、申请号和商品回读号有分歧时，同时保留各个候选。空绑定清单、导入表和抽查成功各有自己的口径。[搬家及信息分](references/owned-shop-copy.md)
+维护信息分先用 `prepare-core --materials` 预检大请求环境。只核查用 `audit-pop-coverage`，明确交办执行时优先用 `plan-auto-maintain` 盘点并冻结范围，同一任务续读缺页，避免重复全量扫描。按商品外观和图位核准共享范围。对账只证明所查回执，分别汇报图片、文案、审核和待补缺口，不能把本地文件数或回执组数当成全店完成。详见[大店批量维护](references/experience-materials.md)。只问当前分数或低分榜时用本店已授权的官方健康分列表（`jdo-product-price` 的 `GET /rest/sp-product/v0/health-infos`）整理。维护中明确需要健康诊断、或 T+1 核验诊断结果时再加 `--with-health`。按官方接口契约，成功并明确回显所请求 SKU 身份的空绑定可记为空；SKU 漏回、未报成功又缺字段、或该槽读取失败的行单列待核。短标题取商品详情的 SKU 字段，属性按当前类目模板和现值核对。搬家后核内容时，用两店真实商品及 SKU 素材槽核对原素材；需要分数时再读目标店的改进项。旧复制快照只覆盖它实际读取的字段。遇到“这几条怎么没绑”，从商家点名的目标链接逐件查；历史创建号、申请号和商品回读号有分歧时，同时保留各个候选。空绑定清单、导入表和抽查成功各有自己的口径。[搬家及信息分](references/owned-shop-copy.md)
 
 商家说“只换背景”，先从本商品的正式图源核实主体、文字和结构，按本图的实际用途保留已认可的内容。首样交原图与成图对照。有“等我给要求”的偏好就沿用；允许宿主设计的任务由宿主完成。“换好了没”“继续上传”接回原批的上传与图位核验。追加其余颜色、更多商品或新费用按新的交办范围处理。[主图样张与批量续办](references/experience-images.md)
 

@@ -117,11 +117,11 @@
     },
     "materials": {
       "repository": "ctzlyj/jd-material-pop-skill",
-      "commit": "7b2652c887f4896851675ec7f040f35d9ae12ee5",
+      "commit": "63af2bc9833b717ea8b56e0c20f7651803a18876",
       "files": {
         "mature/materials/scripts/pop_audit_scope.py": {
           "source": "jd-material-pop/scripts/pop_audit_scope.py",
-          "sha256": "aa0e66819781f9aa284bb24d34a2b06f514b27d0c35bfeb128c91237a0d70fdb"
+          "sha256": "6933a5a3526ab465aa587cce51967958bc2b93839ebaedcf3f1baad68b7866f1"
         },
         "tests/pop_audit_contract.py": {
           "source": "jd-material-pop/tests/pop_audit_contract.py",
@@ -169,11 +169,11 @@
         },
         "mature/materials/scripts/pop_material_truth.py": {
           "source": "jd-material-pop/scripts/pop_material_truth.py",
-          "sha256": "879c992737e96c0562a6aaa91a2fe400c71eeab70c13e15167b47e433f5ca138"
+          "sha256": "366dec65bf65d4a46f3ee496aab3326ee791e5497874a86be007467ea3840606"
         },
         "mature/materials/scripts/pop_material_read_checkpoint.py": {
           "source": "jd-material-pop/scripts/pop_material_read_checkpoint.py",
-          "sha256": "bdc9c006e32ebd410ac9b775c9eec54f18c333da3aff92898274d0c1e715332d"
+          "sha256": "738f9e4f61651f34dfb3d45d3ae52516c031406b84157ac35224d8a75b924e6c"
         },
         "mature/materials/scripts/pop_sku_title_truth.py": {
           "source": "jd-material-pop/scripts/pop_sku_title_truth.py",
@@ -222,6 +222,14 @@
         "tests/visual_review_fixture.py": {
           "source": "jd-material-pop/tests/visual_review_fixture.py",
           "sha256": "9e2fe4886cd3e585b8272c041c4af94f0f3cf1f43cfeaf29ed51d7ca9b36c804"
+        },
+        "mature/materials/scripts/pop_cutout.py": {
+          "source": "jd-material-pop/scripts/pop_cutout.py",
+          "sha256": "dd348bed7ad60b0404d37fdb48ce219157e4131bc6401f171127b85d7ab85885"
+        },
+        "tests/test_large_shop_scope.py": {
+          "source": "jd-material-pop/tests/test_large_shop_scope.py",
+          "sha256": "9cefcbef5add7f87ec28a61dba8d1632ae31647aae233cf5fcb658cad8280f0a"
         }
       }
     },

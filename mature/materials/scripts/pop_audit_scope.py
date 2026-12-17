@@ -149,15 +149,18 @@ def read_materials(client, identifiers, error_type, *, read_gaps=None, workers=8
             return [], group, isinstance(exc, (TimeoutExpired, OSError, *unavailable_errors))
 
     from contextlib import nullcontext
-    from concurrent.futures import as_completed
+    from concurrent.futures import wait, FIRST_COMPLETED
     with (checkpoint.session(jobs) if checkpoint else nullcontext()), ThreadPoolExecutor(max_workers=min(workers, max(len(jobs), 1))) as reader:
-        # Submit bounded waves. In particular, a strict first error must not wait for
-        # every other SKU page queued in the executor. A repeatedly unavailable type
-        # is deferred for this read only; every deferred SKU stays explicitly unverified.
+        # Refill on completion, keeping at most workers live. All checkpoint
+        # access stays on this thread. A gap is never evidence of a missing slot.
         unavailable_pages = {}
-        for start in range(0, len(jobs), workers):
-            active = []
-            for job in jobs[start:start + workers]:
+        queue = iter(jobs)
+        futures = {}
+        while True:
+            while len(futures) < workers:
+                job = next(queue, None)
+                if job is None:
+                    break
                 group, kinds, scope = job
                 if checkpoint:
                     cached = checkpoint.cached_rows(group, kinds, scope)
@@ -170,10 +173,13 @@ def read_materials(client, identifiers, error_type, *, read_gaps=None, workers=8
                     for sku in group:
                         read_gaps.setdefault(sku, []).extend(kinds)
                 else:
-                    active.append((group, kinds, scope))
-            futures = {reader.submit(read, job): job for job in active}
-            for future in as_completed(futures):
-                group, kinds, scope = futures[future]
+                    active = (group, kinds, scope)
+                    futures[reader.submit(read, active)] = active
+            if not futures:
+                break
+            completed, _ = wait(futures, return_when=FIRST_COMPLETED)
+            for future in completed:
+                group, kinds, scope = futures.pop(future)
                 rows, missing, unavailable = future.result()
                 if checkpoint:
                     checkpoint.record(group, kinds, scope, rows, missing)
