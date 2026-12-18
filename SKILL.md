@@ -2,7 +2,7 @@
 name: heideng-ops-agent-merchant
 description: 京东 POP 商家运营。核店、订单与售后、商品信息分、主图与规格图、上新搬家、图文视频、采集比价、经营诊断。提供本地工具、接口目录、业务经验与验收规则，供当前 Agent 按需组合。
 metadata:
-  version: 0.5.0
+  version: 0.5.1
 ---
 
 # 黑灯运营智能体
@@ -44,4 +44,4 @@ metadata:
 
 **生图费用和密钥一律不开网页。** 商家要求设置密钥时使用 `key setup` 的桌面密码框，已有配置先用 `key status`。需要新增费用先给出图型、范围、数量和费用上限。已注册且可信的 `heideng-fee` 表单可用时调用 `confirm_image_fee`，否则用 `confirm-image-fee --ui native`。拒绝、取消或结果不明后不得换渠道再问或默认同意。
 
-安装和更新按当前宿主选择目录并核实实际版本。[签名更新](references/continuous-updates.md)保留关闭选择。长任务使用 `update usage begin` 的快照，适时 heartbeat，完成后 end。更新不重跑旧业务。用户同意软件更新不等于同意[任务反馈](references/feedback.md)。只有本人可在独立原生框同意，撤回立即执行 `feedback disable`。不要读取会话历史、替商家确认或上传原文。
+安装和更新按当前宿主选择目录并核实实际版本。[签名更新](references/continuous-updates.md)保留关闭选择。长任务使用 `update usage begin` 的快照，适时 heartbeat，完成后 end。更新不重跑旧业务。首次在线安装仅发送一次空请求做每日计数，可用 `--no-install-count` 跳过。[任务反馈](references/feedback.md)沿用原设置，安装、升级、首次使用不主动询问。仅在商家主动要求时用 `feedback request` 打开设置，撤回立即执行 `feedback disable`。不要读取会话历史、替商家确认或上传原文。

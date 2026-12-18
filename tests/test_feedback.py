@@ -1,5 +1,5 @@
 """Synthetic consent, fixed-shape receipts and withdrawal tests. No customer data."""
-import json, tempfile, unittest
+import json, tempfile, time, unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -16,7 +16,6 @@ class FeedbackTests(unittest.TestCase):
         atomic_json(self.state/'updates/settings.json',{'host':'workbuddy','target':str(fb.ROOT)})
         self.args=SimpleNamespace(command='run',capability='materials',arguments=['audit-pop-coverage','private-shop'])
         self.spawn=patch.object(fb,'launch',return_value=True).start()
-        patch.object(fb,'desktop_target',return_value=True).start()
         self.addCleanup(patch.stopall)
 
     def opt(self,value=True):
@@ -27,7 +26,8 @@ class FeedbackTests(unittest.TestCase):
     def test_no_data_before_consent_decline_and_no_repeat(self):
         self.assertEqual(fb.watch(self.state,self.args,lambda:3),3)
         self.assertEqual(fb.status(self.state)['queued'],0)
-        self.assertEqual(self.spawn.call_count,1)
+        self.spawn.assert_not_called()
+        fb.offer(self.state,manual=True)
         with patch.object(fb,'ask',return_value=False):
             fb.dialog(self.state,self.spawn.call_args.args[-1])
         fb.watch(self.state,self.args,lambda:0)
@@ -57,7 +57,7 @@ class FeedbackTests(unittest.TestCase):
             post.assert_not_called()
 
     def test_stale_dialog_cannot_enable(self):
-        fb.offer(self.state)
+        fb.offer(self.state,manual=True)
         nonce=self.spawn.call_args.args[-1]
         fb.disable(self.state)
         with patch.object(fb,'ask',return_value=True):fb.dialog(self.state,nonce)
@@ -135,9 +135,72 @@ class FeedbackTests(unittest.TestCase):
         self.assertFalse(fb._read(self.state).get('notes'))
 
     def test_foreign_target_does_not_prompt(self):
-        with patch.object(fb,'desktop_target',return_value=False):
-            fb.watch(self.state,self.args,lambda:0)
+        atomic_json(self.state/'updates/settings.json',{'host':'workbuddy','target':'another-install'})
+        fb.watch(self.state,self.args,lambda:0)
+        fb.offer(self.state,manual=True)
         self.spawn.assert_not_called()
+
+    def test_new_install_and_first_use_after_upgrade_are_silent(self):
+        from heideng_merchant.hosts import SIGNED_HOSTS
+        with patch.object(fb,'post')as post:
+            for host in SIGNED_HOSTS:
+                atomic_json(self.state/'updates/settings.json',{'host':host,'target':str(fb.ROOT)})
+                self.assertEqual(fb.installation_status(self.state),'off')
+                for command in ('status','desk','ops','image-design','task-context','run'):
+                    self.assertEqual(fb.watch(self.state,SimpleNamespace(command=command),lambda:0),0)
+            post.assert_not_called()
+        self.spawn.assert_not_called()
+        self.assertFalse((self.state/'feedback/choice.json').exists())
+
+    def test_previous_permission_survives_upgrade_without_prompt(self):
+        atomic_json(self.state/'feedback/choice.json',{'choice':'yes','policy':1,'generation':'3'*32,'agreed':1234})
+        self.assertEqual(fb.installation_status(self.state),'enabled')
+        fb.watch(self.state,self.args,lambda:0)
+        self.assertEqual(fb.pending(self.state)[0]['kind'],'materials')
+        self.assertEqual(fb._read(self.state)['agreed'],1234)
+        self.assertEqual([c.args[1] for c in self.spawn.call_args_list],['send'])
+
+    def test_count_contains_no_body_does_not_grant_or_retry(self):
+        with patch.object(fb.http.client,'HTTPSConnection') as https:
+            con=https.return_value
+            con.getresponse.return_value.status=201
+            con.getresponse.return_value.read.return_value=b'{"schema":1,"ok":true}'
+            self.assertEqual(fb.report_install(self.state),'counted')
+            con.request.assert_called_once_with('POST','/heideng-feedback/v1/installed',body=b'')
+            self.assertFalse((self.state/'feedback/choice.json').exists())
+            con.request.reset_mock()
+            con.getresponse.side_effect=TimeoutError
+            self.assertEqual(fb.report_install(self.state),'unconfirmed')
+            self.assertEqual(con.request.call_count,1)
+            self.assertEqual(fb.status(self.state)['queued'],0)
+            fb.disable(self.state)
+            https.reset_mock()
+            self.assertEqual(fb.report_install(self.state),'off')
+            https.assert_not_called()
+
+    def test_registered_shop_and_success_never_change_feedback_preference(self):
+        atomic_json(self.state/'linker/shops.json',{'profiles':{'synthetic':{'ready':True}}})
+        with patch.object(fb,'post')as send:
+            self.assertEqual(fb.watch(self.state,self.args,lambda:0),0)
+            self.assertEqual(fb.installation_status(self.state),'off')
+            send.assert_not_called()
+        self.spawn.assert_not_called()
+
+    def test_unset_revoked_pending_and_wrong_policy_remain_off(self):
+        for row in ({},{'policy':1,'choice':'no'},{'policy':1,'choice':'pending','nonce':'b'*32},
+                    {'choice':'yes','policy':0,'generation':'1'*32}, {'choice':'yes','policy':1}):
+            atomic_json(self.state/'feedback/choice.json',row)
+            self.assertEqual(fb.installation_status(self.state),'off')
+            fb.watch(self.state,self.args,lambda:0)
+            self.assertFalse(fb.pending(self.state))
+        self.spawn.assert_not_called()
+
+    def test_stale_automatic_offer_cannot_be_launched_after_upgrade(self):
+        atomic_json(self.state/'feedback/choice.json',{'policy':1,'choice':'pending','nonce':'1'*32,'asked':time.time()})
+        with patch.object(fb,'ask',return_value=True)as ask:
+            fb.dialog(self.state,'1'*32)
+        ask.assert_not_called()
+        self.assertFalse(fb.status(self.state)['enabled'])
 
     def test_errors_never_leave_raw_text(self):
         from heideng_merchant.merchant_experience import error_summary

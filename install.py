@@ -26,7 +26,7 @@ from heideng_merchant.hosts import HOSTS, SIGNED_HOSTS, normalize, target_direct
 def write_summary(result, state):
     """Small receipt for source-install handoffs. Detailed capability status stays at its usual entry."""
     keys = ('skill','status','version','previousVersion','previousVersionAvailable','target','stateRoot',
-            'sourceCommit','sourceManifestSha256','verifiedFileCount','statusArgv','warnings','feedbackConsent')
+            'sourceCommit','sourceManifestSha256','verifiedFileCount','statusArgv','warnings','feedbackConsent','installCount')
     summary = {key:result[key] for key in keys if key in result}
     for component in ('officialCli','runtimeDependencies','cutoutPreparation','automaticUpdates','chatFeeConfirmation'):
         if component in result:
@@ -47,6 +47,7 @@ def main(argv=None):
  p.add_argument('--state',type=Path,help='商家隔离状态目录')
  p.add_argument('--expected-commit', help='核验源码是指定的完整 40 位 Git 提交')
  p.add_argument('--summary',action='store_true',help='输出简短安装回执，并保存在本安装的状态目录')
+ p.add_argument('--no-install-count',action='store_true',help='不发送匿名安装成功计数。不会改变任务反馈选择')
  p.add_argument('--enable-auto-update',action='store_true',help='明确同意在固定提交安装后启用 WorkBuddy 签名更新')
  args=p.parse_args(argv)
  args.host=normalize(args.host)
@@ -112,12 +113,12 @@ def main(argv=None):
    result['chatFeeConfirmation']=configure_fee_connector(Path(args.home).resolve() if args.home else Path.home(),target,state)
   result.update(skill=SKILL_NAME,stateRoot=str(state),statusArgv=[sys.executable,str(target/'scripts/merchant.py'),'--state',str(state),'status'],requiresManualCommands=False,employeeDependencies=False,next='仅交办安装时报告版本和就绪状态；已有后续交办时沿用原任务与店铺状态继续。')
   if host in SIGNED_HOSTS:
-   result['feedbackConsent']='first-use'
-   if not args.offline and not args.rollback and not args.home:
-    try:
-     from heideng_merchant import feedback
-     result['feedbackConsent']=feedback.offer_installed(state,target)
-    except Exception:pass
+   from heideng_merchant import feedback
+   result['feedbackConsent']=feedback.installation_status(state)
+   result['installCount']='off'
+   if (result.get('status')=='installed' and not result.get('previousVersion')
+       and not (args.offline or args.rollback or args.home or args.no_install_count)):
+    result['installCount']=feedback.report_install(state)
   if args.summary:
    result=write_summary(result,state)
   else:

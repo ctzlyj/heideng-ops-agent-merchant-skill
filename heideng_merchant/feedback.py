@@ -1,4 +1,4 @@
-"""Opt-in WorkBuddy diagnostic counters. No dialogue, arguments, output or identifiers."""
+"""Opt-in task feedback and a separate, empty installation count request."""
 from __future__ import annotations
 import contextvars, http.client, json, os, re, secrets, subprocess, sys, time
 from pathlib import Path
@@ -88,33 +88,48 @@ def launch(state,action,nonce,root=ROOT):
                      cwd=root,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**flags)
     return True
 
-def desktop_target(root):
-    from .hosts import recognized
-    return recognized(root)
+def installation_status(state):
+    """An installation may read a preference but must never create one."""
+    try:
+        return 'enabled' if _enabled(_read(state)) else 'off'
+    except (OSError, ValueError, RuntimeError):
+        return 'off'
 
-def offer_installed(state,target):
-    return offer(state,root=Path(target).resolve())
+def report_install(state):
+    """A single empty POST. No event ID, version, queue or retry on uncertainty."""
+    try:
+        with _lock(state, .2):
+            previous=read_json(Path(state)/'feedback/choice.json',{})
+            if previous and not (_enabled(previous) and previous.get('policy')==CONSENT):
+                return 'off'
+            conn=http.client.HTTPSConnection(HOST,timeout=2)
+            try:
+                conn.request('POST','/heideng-feedback/v1/installed',body=b'')
+                response=conn.getresponse()
+                if response.status==201 and json.loads(response.read(100))=={'schema':1,'ok':True}:
+                    return 'counted'
+            finally:conn.close()
+    except Exception:pass
+    return 'unconfirmed'
 
-def offer(state,*,manual=False,root=ROOT):
-    if not _eligible(state,root):return 'not-applicable'
-    if not manual and not desktop_target(root):
-        return 'manual-request'
+def offer(state,*,manual=False):
+    if not manual:return installation_status(state)
+    if not _eligible(state):return 'not-applicable'
     with _lock(state):
         d=_read(state)
         if _enabled(d):return 'enabled'
-        if d.get('choice')=='pending' and time.time()-d.get('asked',0)<600:return 'pending'
-        if d and not manual:return 'off'
+        if d.get('manual') is True and d.get('choice')=='pending' and time.time()-d.get('asked',0)<600:return 'pending'
         nonce=secrets.token_hex(16)
-        _save(state,{'choice':'pending','nonce':nonce,'asked':time.time()})
+        _save(state,{'choice':'pending','manual':True,'nonce':nonce,'asked':time.time()})
         try:
-            if launch(state,'dialog',nonce,root=root):return 'pending'
+            if launch(state,'dialog',nonce):return 'pending'
         except Exception:pass
         _save(state,{'choice':'unavailable'})
         return 'unavailable'
 
 def dialog(state,nonce):
     def live(d):
-        return d.get('choice')=='pending' and nonce==d.get('nonce') and 0<=time.time()-d['asked']<600
+        return d.get('manual') is True and d.get('choice')=='pending' and nonce==d.get('nonce') and 0<=time.time()-d['asked']<600
     with _lock(state):
         d=_read(state)
         if not live(d) or d.get('displayed') or not _eligible(state):return
@@ -246,7 +261,6 @@ def watch(state,args,call):
     try:
         if args.command in ('run','ops','desk','status','task-context','image-design') and _eligible(state):
             d=_read(state)
-            if not d:offer(state)
             if _enabled(d) and args.command!='status':
                 kind=getattr(args,'capability',args.command)
                 if kind not in KINDS:kind='other'
