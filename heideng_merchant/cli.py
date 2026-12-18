@@ -11,6 +11,10 @@ def build_parser():
     parser = argparse.ArgumentParser(description='黑灯商家版：复用成熟业务 Skill')
     parser.add_argument('--state', type=Path, default=None)
     sub = parser.add_subparsers(dest='command', required=True)
+    fb=sub.add_parser('feedback',help='自愿任务反馈。仅商家本人能在独立确认框同意')
+    fb.add_argument('action',choices=('status','request','disable','rate'))
+    fb.add_argument('--result',choices=('resolved','not-resolved','slow','wrong-image','fee-question'))
+    fb.add_argument('--area',choices=sorted(set(ROUTES)|{'desk','ops','other'}),default='other')
     from .image_design import register as register_image_design
     register_image_design(sub)
     from . import ops_cli
@@ -82,6 +86,23 @@ def main(argv=None):
             stream.reconfigure(encoding='utf-8', errors='backslashreplace')
     parser = build_parser()
     args = parser.parse_args(argv)
+    from . import feedback
+    if args.command=='feedback':
+        state=args.state or installed_state(Path(__file__).resolve().parents[1])
+        require_local(state,parents=True)
+        if args.action=='disable':value=feedback.disable(state)
+        elif args.action=='request':value={'prompt':feedback.offer(state,manual=True)}
+        elif args.action=='rate':value={'queued':feedback.rate(state,args.result,args.area)}
+        else:value=feedback.status(state)
+        print(json.dumps(value,ensure_ascii=False))
+        return 0
+    try:
+        current=args.state or installed_state(Path(__file__).resolve().parents[1])
+    except Exception:
+        return _dispatch(args)
+    return feedback.watch(current,args,lambda:_dispatch(args))
+
+def _dispatch(args):
     can_schedule = args.command != 'update'
     try:
         state = args.state or installed_state(Path(__file__).resolve().parents[1])

@@ -32,7 +32,7 @@ def target_directory(host,home=None,skills_dir=None):
 def write_summary(result, state):
     """Small receipt for source-install handoffs. Detailed capability status stays at its usual entry."""
     keys = ('skill','status','version','previousVersion','previousVersionAvailable','target','stateRoot',
-            'sourceCommit','sourceManifestSha256','verifiedFileCount','statusArgv','warnings')
+            'sourceCommit','sourceManifestSha256','verifiedFileCount','statusArgv','warnings','feedbackConsent')
     summary = {key:result[key] for key in keys if key in result}
     for component in ('officialCli','runtimeDependencies','cutoutPreparation','automaticUpdates','chatFeeConfirmation'):
         if component in result:
@@ -116,6 +116,13 @@ def main(argv=None):
    from heideng_merchant.workbuddy_fee_connector import configure as configure_fee_connector
    result['chatFeeConfirmation']=configure_fee_connector(Path(args.home).resolve() if args.home else Path.home(),target,state)
   result.update(skill=SKILL_NAME,stateRoot=str(state),statusArgv=[sys.executable,str(target/'scripts/merchant.py'),'--state',str(state),'status'],requiresManualCommands=False,employeeDependencies=False,next='仅交办安装时报告版本和就绪状态；已有后续交办时沿用原任务与店铺状态继续。')
+  if args.host=='workbuddy':
+   result['feedbackConsent']='first-use'
+   if not args.offline and not args.rollback and not args.home and target==target_directory('workbuddy'):
+    try:
+     from heideng_merchant import feedback
+     result['feedbackConsent']=feedback.offer_installed(state,target)
+    except Exception:pass
   if args.summary:
    result=write_summary(result,state)
   else:

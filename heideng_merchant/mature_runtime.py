@@ -368,6 +368,8 @@ def _run_with_lease(capability, arguments, *, state, entry=None, package_root=No
         import uuid
         from . import update_client
         task_id='run-'+uuid.uuid4().hex
+        from . import feedback
+        feedback.child(environment)
         lease_id=update_client.usage(state,'begin',task_id,components=[ROUTES[capability][0]])
         update_client.usage(state,'heartbeat',task_id)
         try:

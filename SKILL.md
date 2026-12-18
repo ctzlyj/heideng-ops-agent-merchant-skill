@@ -9,7 +9,7 @@ description: |-
   发品前核实际末级类目和品牌  python -B scripts/merchant.py --state $state run photo-listing -- eligibility --store-config $cfg --profile $p --category-id $leaf --brand-id $brand
   批量用 --batch-json $file 代替末两项。资料预检用 ops listing-check。核全分页与 SKU，写入须授权，未知先查原单。
 metadata:
-  version: 0.4.67
+  version: 0.4.68
 ---
 
 # 黑灯运营智能体商家版
@@ -125,6 +125,6 @@ macOS 连接失败时先沿原 Profile 只读核店。保留主动登录、复�
 
 ## 软件更新与版本使用（不是经营调度）
 
-WorkBuddy 首装按 README 固定标签与提交核验，默认使用签名空闲更新。旧版首次切换需商家明确开启，按固定提交安装并加 `--enable-auto-update`。后续可用 `update status|enable|disable`，关闭选择持续保留。软件更新不收集经营数据或聊天。商家主动分享实战记录时先提示遮盖密钥和个人信息。成熟工具在运行期间持有安装锁。长任务跨调用使用同版代码或需要跨版本恢复时，可用 `update usage begin` 取得 `packageRoot` 快照，租约到期前续期，结束时释放。查看资料、整理结果可直接进行。软件空闲更新、宿主实际加载的版本和旧任务恢复见[持续更新](references/continuous-updates.md)。
+WorkBuddy 首装按 README 固定标签与提交核验，默认使用签名空闲更新。旧版首次切换需商家明确开启，按固定提交安装并加 `--enable-auto-update`。后续可用 `update status|enable|disable`，关闭选择持续保留。软件更新不收集经营数据或聊天。安装或自动升级后的[任务反馈](references/feedback.md)单独由商家本人选择，默认关闭。用户说撤回即用 `feedback disable`，请求参加用 `feedback request`，不得代替本人同意。安装或自动升级后的[任务反馈](references/feedback.md)单独由商家本人选择，默认关闭。用户说撤回即用 `feedback disable`，请求参加用 `feedback request`，不得代替本人同意。商家主动分享实战记录时先提示遮盖密钥和个人信息。成熟工具在运行期间持有安装锁。长任务跨调用使用同版代码或需要跨版本恢复时，可用 `update usage begin` 取得 `packageRoot` 快照，租约到期前续期，结束时释放。查看资料、整理结果可直接进行。软件空闲更新、宿主实际加载的版本和旧任务恢复见[持续更新](references/continuous-updates.md)。
 
 旧任务unknown回执和商家私有状态不删；必要时usage标记原回执恢复引用。包内来源pin/哈希、业务授权和费用边界均不因自动更新削弱。旧0.3.1需要由宿主首次升级到有更新组件的版本；私有仓库必须是商家本人的读取权限，不能给维护者Token。

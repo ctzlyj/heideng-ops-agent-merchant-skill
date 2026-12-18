@@ -3,6 +3,10 @@
   "files": [
     "heideng_merchant/__init__.py",
     "heideng_merchant/cli.py",
+    "heideng_merchant/feedback.py",
+    "heideng_merchant/feedback_protocol.py",
+    "scripts/feedback_worker.py",
+    "references/feedback.md",
     "heideng_merchant/buyer_browser.py",
     "heideng_merchant/spec_preservation.py",
     "heideng_merchant/ops_cli.py",

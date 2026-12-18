@@ -1,4 +1,8 @@
-# 黑灯运营智能体商家版 0.4.67 · GitHub 稳定版
+# 黑灯运营智能体商家版 0.4.68 · GitHub 稳定版
+
+## 自愿任务反馈
+
+新增[黑灯任务反馈计划](references/feedback.md)。新装时或自动升级后首次常规使用时，商家可在独立确认框选择一次。默认关闭。参加后仅发送黑灯工具的固定分类与分档统计，供每日排障。不会上传对话、图片、账号或店铺标识。拒绝不影响功能或更新。说“关闭黑灯任务反馈”可随时撤回。
 
 ## WorkBuddy 签名更新
 
@@ -48,7 +52,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 将下面这句话发给 WorkBuddy。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.4.67 安装或升级黑灯运营智能体商家版，并开启后续空闲自动更新。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.4.68 安装或升级黑灯运营智能体商家版，并开启后续空闲自动更新。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -74,8 +78,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.4.67:refs/tags/v0.4.67
-git rev-parse --verify "refs/tags/v0.4.67^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.4.68:refs/tags/v0.4.68
+git rev-parse --verify "refs/tags/v0.4.68^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。

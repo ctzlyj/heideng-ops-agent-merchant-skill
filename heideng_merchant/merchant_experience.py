@@ -126,6 +126,9 @@ def task_summary(payload):
         message='原申诉清单已生成但尚未提交；请按审核原因处理，不重复付费生图。'
         action='按原审核原因处理申诉；Agent继续核对其余剩余项，不重复提交或扩大付费范围。'
     needs=phase in ('needs-agent-action','needs-reconciliation','receipts-checked') or _count(value.get('remainingImageSlotCount'))>0
+    from . import feedback
+    feedback.observe({'phase':phase,'totalCount':total,'pendingReviewCount':pending,
+                      'failedCount':failed,'receiptCounts':receipt_counts},value)
     return {'phase':phase,'message':message,'nextAction':action,'completed':phase=='completed','canLeave':True,
             'completedCount':completed,'totalCount':total,'pendingReviewCount':pending,'failedCount':failed,
             'needsUserAction':merchant_action,'needsAgentAction':needs,'needsMerchantAction':merchant_action,
@@ -158,5 +161,7 @@ def error_summary(error):
         kind='merchant-decision';message='需要商家完成本人登录验证或确认新增范围/费用；原任务已保留。'
     else:
         kind='agent-diagnosis';message='任务尚未完成，Agent应查看原任务状态与脱敏技术原因，先诊断处理。'
+    from . import feedback
+    feedback.write_note({'issue':kind})
     return {'kind':kind,'message':message,'needsMerchantAction':kind=='merchant-decision',
             'needsAgentAction':kind!='merchant-decision','retryAllowed':False,'technicalReason':redact(str(error))}
