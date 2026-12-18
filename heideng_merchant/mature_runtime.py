@@ -208,8 +208,11 @@ def _source_path(capability, entry, package_root, checked):
         checked[root] = provenance
     return safe_join(root, path_name), provenance
 
+def contract_key(capability):
+    return {'photo-listing':'listing','matrix-listing':'listing','price-update':'comparison','short-title':'materials','link-replica':'listing','shop-copy':'listing','video-handoff':'video','video-binding':'video','image-refresh':'images'}.get(capability, capability)
+
 def capability_contract(capability, registry):
-    key = {'photo-listing':'listing','matrix-listing':'listing','price-update':'comparison','short-title':'materials','link-replica':'listing','shop-copy':'listing','video-handoff':'video','video-binding':'video','image-refresh':'images'}.get(capability, capability)
+    key = contract_key(capability)
     row = next((x for x in registry.get('capabilities', []) if x.get('id')==key), {})
     return {'status':row.get('migration','verification-required'), 'knownBlockers':row.get('knownBlockers',[])}
 

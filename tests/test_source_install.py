@@ -168,7 +168,9 @@ class SourceInstallTests(unittest.TestCase):
         tag = 'refs/tags/v' + version
         self.assertIn(f'origin {tag}:{tag}', readme)
         self.assertIn(f'git rev-parse --verify "{tag}^{{commit}}"', readme)
-        install = 'python install.py --host workbuddy'
+        install = 'python install.py --host <当前宿主参数>'
+        for name in ('codex','claude-code','workbuddy','antigravity','pi','universal','merchant-signed'):
+            self.assertIn(name, readme)
         self.assertEqual(readme.count('python install.py'), 1)
         self.assertIn(install + ' --with-runtime --with-official --expected-commit <完整提交SHA> --summary', readme)
         self.assertIn('--enable-auto-update',readme)

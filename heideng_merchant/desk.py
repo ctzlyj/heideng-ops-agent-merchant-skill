@@ -83,7 +83,10 @@ def _store(state, req, steps, *, buyer=None):
 
 def execute(action, data, state, *, buyer=None):
     if action == 'routes':
-        from .desk_routes import lookup
+        from .desk_routes import lookup,lookup_many
+        if 'queries' in data:
+            if 'query' in data:raise ValueError('单条与批量查询不能混用')
+            return lookup_many(data['queries'])
         return lookup(data.get('query'))
     if action == 'changes':
         from .desk_changes import run

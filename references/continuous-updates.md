@@ -1,6 +1,10 @@
 # 黑灯商家版持续更新
 
-## WorkBuddy 公开签名渠道
+## 通用商家版签名渠道
+
+0.5.0 起，Codex、Claude Code、Pi、Antigravity 和通用目录的新装使用 merchant-signed。WorkBuddy 的渠道名称保持 workbuddy-signed。两者共用同一个原公钥和签名分支，旧的主动关闭设置不重置。未改用该渠道的旧安装需商家同意并按固定提交升级。
+
+### WorkBuddy 早期兼容
 
 从 0.4.67 开始，新装按 README 核验发行标签和完整提交后，默认使用独立的公开签名分支 `codex/merchant-stable`。旧版一次性升级须由商家明确选择开启，使用已核验的完整提交和 `--enable-auto-update`。已关闭的安装按普通方式重装仍保持关闭。来源不明、修改过的程序包、未知公钥或在途任务不能强制迁移。更新签名私钥仅维护者持有，不随安装包分发。
 

@@ -61,14 +61,8 @@ else: raise AssertionError('nonzero exit was silently accepted')
         from heideng_merchant.safety import file_sha
         with tempfile.TemporaryDirectory() as d:
             base = Path(d)
-            import shutil
-            source = base/'own-source'
-            declaration = json.loads((ROOT/'package-files.json').read_text())
-            for name in [*declaration['files'], 'package-files.json']:
-                destination = source/name
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT/name, destination)
-            bundle = build_bundle(source, base/'merchant.zip', (ROOT/'VERSION').read_text().strip())
+            # Include the entire verified dependency graph required by the source lock.
+            bundle = build_bundle(ROOT, base/'merchant.zip', (ROOT/'VERSION').read_text().strip())
             target = base/'skills'/'heideng-ops-agent-merchant'
             install_archive(bundle, target, base/'state', expected_sha=file_sha(bundle))
             result = subprocess.run([sys.executable, str(target/'install.py'), '--skills-dir', str(base/'skills'), '--home', str(base/'home'), '--offline'], capture_output=True, text=True, encoding='utf-8')
@@ -123,16 +117,8 @@ else: raise AssertionError('nonzero exit was silently accepted')
         checked_command(['jdo-cli.exe', 'status'], system='Windows')
 
     def test_audited_chinese_template_survives_bundle_byte_for_byte(self):
-        import shutil
         with tempfile.TemporaryDirectory() as d:
-            root = Path(d)/'source'
-            declaration = json.loads((ROOT/'package-files.json').read_text())
-            for name in [*declaration['files'], 'package-files.json']:
-                path = root/name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT/name, path)
-            shutil.copytree(ROOT/'mature'/'comparison', root/'mature'/'comparison')
-            bundle = build_bundle(root, Path(d)/'template.zip', (ROOT/'VERSION').read_text().strip())
+            bundle = build_bundle(ROOT, Path(d)/'template.zip', (ROOT/'VERSION').read_text().strip())
             _, files = validate_archive(bundle)
             name = 'mature/comparison/assets/商品导入价格模板.xlsx'
             self.assertEqual(files[name], (ROOT/name).read_bytes())

@@ -11,6 +11,8 @@ def build_parser():
     parser = argparse.ArgumentParser(description='黑灯商家版：复用成熟业务 Skill')
     parser.add_argument('--state', type=Path, default=None)
     sub = parser.add_subparsers(dest='command', required=True)
+    api=sub.add_parser('api',help='跨 Agent 本地只读接口，支持能力发现、操作目录与回执摘要')
+    api.add_argument('--input',type=Path,help='UTF-8 JSON 请求，省略时返回能力目录')
     fb=sub.add_parser('feedback',help='自愿任务反馈。仅商家本人能在独立确认框同意')
     fb.add_argument('action',choices=('status','request','disable','rate'))
     fb.add_argument('--result',choices=('resolved','not-resolved','slow','wrong-image','fee-question'))
@@ -86,6 +88,9 @@ def main(argv=None):
             stream.reconfigure(encoding='utf-8', errors='backslashreplace')
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command=='api':
+        from .agent_api import handle
+        return handle(args.input)
     from . import feedback
     if args.command=='feedback':
         state=args.state or installed_state(Path(__file__).resolve().parents[1])

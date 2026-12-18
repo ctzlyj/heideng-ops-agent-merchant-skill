@@ -474,3 +474,12 @@ def lookup(query: str) -> dict:
                 readOnly=True, writeAllowed=False, executed=False,
                 nextStep=("先用官方 info 核实时方法、路径、字段、权限与风险，再核业务条件。" if names
                           else "未找到精确候选。请查官方最新目录或同店后台，不能根据相似名称推断支持。"))
+
+
+def lookup_many(queries):
+    """One in-memory catalog pass. Preserve order, duplicates and unknowns."""
+    if type(queries) is not list or not 1<=len(queries)<=500:
+        raise ValueError("请提供一至五百个查询")
+    rows=[lookup(q) for q in queries]
+    return dict(status='checked',rows=rows,matched=sum(bool(r['matches']) for r in rows),
+                readOnly=True,writeAllowed=False,executed=False)

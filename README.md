@@ -1,10 +1,25 @@
-# 黑灯运营智能体商家版 0.4.68 · GitHub 稳定版
+# 黑灯运营智能体 0.5.0 · 通用商家版
+
+黑灯提供京东 POP 业务规则、案例、官方操作目录和可调用的本地 CLI。当前 Agent 负责理解意图与选择工具。目录之外可继续使用已获授权的原生工具、新接口和自定义工作流。无需更换模型，不要求一套固定的执行顺序。
+
+## 选择安装位置
+
+| 当前 Agent | --host 参数 | 默认技能目录 |
+|---|---|---|
+| Codex | codex | `~/.codex/skills`，保留原 CODEX_HOME |
+| WorkBuddy | workbuddy | `~/.workbuddy/skills` |
+| Claude Code | claude-code 或 claude | `~/.claude/skills` |
+| Antigravity | antigravity 或 agy | `~/.gemini/config/skills`，已安装时沿用原 antigravity 目录 |
+| Pi | pi | `~/.pi/agent/skills` |
+| 其他支持 Agent Skills 的工具 | universal | `~/.agents/skills`，也可指定 `--skills-dir` |
+
+先核对当前宿主实际加载的目录。若宿主已发现共享安装，请复用，不要在多个搜索目录重复注册同一技能。新安装各自管理本地状态，保留已有店铺授权的归属。无法自动发现技能的 Agent 可直接读取 SKILL.md 或调用[本地 JSON 接口](references/agent-api.md)。只读发现不需要生图密钥。真实业务需要相应的店铺授权及运行环境。
 
 ## 自愿任务反馈
 
 新增[黑灯任务反馈计划](references/feedback.md)。新装时或自动升级后首次常规使用时，商家可在独立确认框选择一次。默认关闭。参加后仅发送黑灯工具的固定分类与分档统计，供每日排障。不会上传对话、图片、账号或店铺标识。拒绝不影响功能或更新。说“关闭黑灯任务反馈”可随时撤回。
 
-## WorkBuddy 签名更新
+## 签名更新
 
 新装默认开启。已有商家版只需按下方固定版本手动升级一次，并在希望后续自动升级时明确选择开启。黑灯在常规任务结束或查看状态时按需检查，每 24 小时最多例行检查一次，有活跃任务时推迟切换。更新不需要填写生图密钥、重新扫码或上传经营记录。商家可以随时说“关闭黑灯自动更新”。[工作方式和恢复](references/continuous-updates.md)
 
@@ -28,7 +43,7 @@ Windows 后台运行时，黑灯会独立检查依赖。已有组件能正常加
 
 搬家核验会区分本次申请和同一商品的其他申请。原单待核时不会借用另一笔的审核结果。图片刷新会统一核对新旧上下架字段，并在上传前处理达到大小上限的图片，保留原图。
 
-此源码用于 WorkBuddy 的 jdo-cli 版本。京麦 App 本地 Agent 由京麦团队按 bpcli 适配并独立发布，两端沿用相同的业务判定和回执。
+此源码使用 jdo-cli，适用于多个 Agent。京麦 App 本地 Agent 由京麦团队按 bpcli 适配并独立发布，两端沿用相同的业务判定和回执。
 
 同店按原样新建商品，或把一个现有商品加入原系列，都可沿本店已核工作台分别办理。需要前台查看时，交付该次目标规格的买家链接。[同店复刻与系列成员](references/owned-shop-copy.md)
 
@@ -50,9 +65,9 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 0.4.25 会把短标题导入表按每批最多 5,000 条、文件最多 5 MiB 自动处理。平台明确退回的行改好后也走相同规则，商家可以保留原表。采集商品来源表的安装内示例已统一使用 `--input`。
 
-将下面这句话发给 WorkBuddy。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
+将下面这句话发给当前使用的 Agent。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.4.68 安装或升级黑灯运营智能体商家版，并开启后续空闲自动更新。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.0 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留原有设置，反馈由我自行选择。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -78,8 +93,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.4.68:refs/tags/v0.4.68
-git rev-parse --verify "refs/tags/v0.4.68^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.0:refs/tags/v0.5.0
+git rev-parse --verify "refs/tags/v0.5.0^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。
@@ -101,12 +116,14 @@ git rev-parse --verify HEAD
 确认 HEAD 等于上述提交号，且根目录 `VERSION` 与指定版本或发行标签去掉开头的 `v` 后一致，才执行安装。
 
 ```text
-python install.py --host workbuddy --with-runtime --with-official --expected-commit <完整提交SHA> --summary
+python install.py --host <当前宿主参数> --with-runtime --with-official --expected-commit <完整提交SHA> --summary
 ```
+
+按页首表格替换宿主参数，不要原样传尖括号。传入自定义技能目录时使用 `--skills-dir`。
 
 若商家明确同意开启，给上述命令加 `--enable-auto-update`。这是从旧版进入新签名渠道的一次性授权，须按上文核验 Git 提交。若商家明确关闭，改加 `--no-auto-update`。两个选项互斥。不传选项时保留原有选择。旧版更新器仅打开旧开关不会取得新渠道，新装默认开启。
 
-核对 `--summary` 回执的 `version`、`sourceCommit`、`sourceManifestSha256`、文件数和组件状态。新渠道应看到 `automaticUpdates.channel` 为 `workbuddy-signed`，开启时 `enabled` 为 true。若返回 `unchanged`，再核对安装目录 `.merchant-install.json` 和实际指纹。同版同内容可能保留原提交，不声称切到了另一提交。只交办升级就到此结束，恢复旧经营任务需要另外交办。
+核对 `--summary` 回执的 `version`、`sourceCommit`、`sourceManifestSha256`、文件数和组件状态。新渠道应看到 `automaticUpdates.channel` 为 `merchant-signed`（原 WorkBuddy 渠道保留 `workbuddy-signed`），开启时 `enabled` 为 true。若返回 `unchanged`，再核对安装目录 `.merchant-install.json` 和实际指纹。同版同内容可能保留原提交，不声称切到了另一提交。只交办升级就到此结束，恢复旧经营任务需要另外交办。
 
 标准在线安装会同时准备神经抠图依赖和固定 SHA 的 Lite 权重（首次约 214MiB）。离线或下载失败时，按回执单独恢复相应组件。
 

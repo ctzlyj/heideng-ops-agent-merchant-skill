@@ -43,7 +43,8 @@ def _enabled(d):
 
 def _eligible(state,root=ROOT):
     reg=read_json(Path(state)/'updates/settings.json',{})
-    return (reg.get('host')=='workbuddy' or (reg.get('host')=='explicit-skills-dir' and '.workbuddy' in root.parts)) and reg.get('target')==str(root)
+    from .hosts import SIGNED_HOSTS
+    return reg.get('host') in SIGNED_HOSTS and reg.get('target')==str(root)
 
 def _queue(d):
     now=time.time()
@@ -88,7 +89,8 @@ def launch(state,action,nonce,root=ROOT):
     return True
 
 def desktop_target(root):
-    return root==(Path.home()/'.workbuddy/skills/heideng-ops-agent-merchant').resolve()
+    from .hosts import recognized
+    return recognized(root)
 
 def offer_installed(state,target):
     return offer(state,root=Path(target).resolve())

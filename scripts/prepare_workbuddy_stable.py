@@ -7,6 +7,7 @@ sys.path.insert(0,str(ROOT))
 from cryptography.hazmat.primitives import serialization
 from heideng_merchant.distribution import build_bundle,validate_archive,version_key,_verify_source_commit,MANIFEST
 from heideng_merchant.update_client import PUBLIC_TRUST
+from heideng_merchant.hosts import SIGNED_HOSTS
 from heideng_merchant.update_catalog import verify,sign,digest,dependency_fingerprint,canonical
 from scripts.audit_release import audit_payload
 
@@ -37,7 +38,8 @@ def prepare(key_file,notes):
     seq=0
     if remote:
         previous=remote[0].decode('ascii')
-        git('fetch','--no-tags',url,ref)
+        try:git('cat-file','-e',previous+':updates/stable-index.json')
+        except subprocess.CalledProcessError:git('fetch','--no-tags',url,ref)
         old=json.loads(git('show',previous+':updates/stable-index.json'))
         payload=verify(old,PUBLIC_TRUST,now=0)
         seq=payload['sequence']
@@ -61,7 +63,7 @@ def prepare(key_file,notes):
                  'sourceCommit':source,'gitBlob':blob,'sizeBytes':path.stat().st_size,
                  'sha256':sha,'manifestSha256':manifest,'publishedAt':time.time(),'notes':notes,
                  'compatibility':{'pythonMinimum':'3.11','platforms':['windows-x64','macos-arm64'],
-                                  'hosts':['workbuddy','explicit-skills-dir']},
+                                  'hosts':list(SIGNED_HOSTS)},
                  'dependencyFingerprint':dependency_fingerprint(files),
                  'components':{n:m['upstreamCommit'] for n,m in components.items()}}
         key=serialization.load_pem_private_key(key_file.read_bytes(),password=None)
@@ -75,7 +77,7 @@ def prepare(key_file,notes):
         top=tree([('updates','040000','tree',sub)])
         parent=['-p',previous] if previous else []
         tip=git('-c','user.name=WorkBuddy publisher','-c','user.email=publisher@localhost',
-                'commit-tree',top,*parent,'-m','Signed WorkBuddy '+version).decode().strip()
+                'commit-tree',top,*parent,'-m','Signed merchant agent '+version).decode().strip()
         if git('show',tip+':updates/workbuddy-'+version+'.zip')!=path.read_bytes():
             raise ValueError('Git blob mismatch')
         return {'channel':ref,'previous':previous,'commit':tip,'source':source,'sequence':seq+1,

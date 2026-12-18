@@ -26,7 +26,8 @@ class PublicChannelTests(unittest.TestCase):
     def test_first_install_uses_pinned_channel(self):
         self.assertEqual(self.channel['ref'],'refs/heads/codex/merchant-stable')
         self.assertNotEqual(self.channel['keys'],self.legacy['keys'])
-        self.assertEqual(client.initial_trust('codex',self.legacy),self.legacy)
+        self.assertEqual(client.initial_trust('codex',self.legacy),self.channel)
+        self.assertEqual(client.initial_trust('joycode',self.legacy),self.legacy)
         client.configure(self.state,self.target,self.channel,host='workbuddy')
         self.assertTrue(client.status(self.state)['enabled'])
         self.assertEqual(client.status(self.state)['channel'],'workbuddy-signed')

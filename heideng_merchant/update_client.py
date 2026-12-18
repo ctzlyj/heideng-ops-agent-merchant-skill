@@ -6,6 +6,7 @@ from .safety import SafetyError, atomic_json, read_json, safe_join, is_linked
 from .state import FileLock
 from .distribution import install_archive, install_digest, verify_install, validate_archive, version_key, rollback, RECEIPT, SKILL_NAME
 from .update_catalog import GitSource, verify, canonical, digest, dependency_fingerprint
+from .hosts import SIGNED_HOSTS, ALIASES
 
 INTERVAL = 24 * 3600
 LEASE_SECONDS = 2 * 3600
@@ -20,15 +21,21 @@ PUBLIC_TRUST = {
 
 
 def initial_trust(host, legacy):
-    return PUBLIC_TRUST if host == 'workbuddy' else legacy
+    return PUBLIC_TRUST if ALIASES.get(host,host) in SIGNED_HOSTS else legacy
 
 
-def enable_current_channel(state, *, workbuddy_install=False):
+def channel_name(value):
+    if value.get('trust')!=PUBLIC_TRUST:return 'original'
+    return 'workbuddy-signed' if value.get('host')=='workbuddy' else 'merchant-signed'
+
+
+def enable_current_channel(state, *, install_host=None, workbuddy_install=False):
     """Explicit opt-in after a commit-verified manual installation only."""
     root = area(state)
     with FileLock(root / 'worker.lock'), FileLock(root / 'settings.lock'):
         s = settings(state)
-        if (workbuddy_install or s.get('host') == 'workbuddy') and s['trust'] != PUBLIC_TRUST:
+        host='workbuddy' if workbuddy_install else install_host or s.get('host')
+        if host in SIGNED_HOSTS and s['trust'] != PUBLIC_TRUST:
             legacy = read_json(Path(__file__).resolve().parents[1] / 'updates/trust.json')
             if not legacy or s['trust'] != legacy:
                 raise SafetyError('unrecognized-updater-trust-preserved')
@@ -41,11 +48,11 @@ def enable_current_channel(state, *, workbuddy_install=False):
             # Sequences are scoped to an individual signed feed. Do not reuse
             # the old candidate or its anti-replay counter for the new key.
             s = {k:s[k] for k in ('target','host','intervalSeconds')}
-            s.update(host='workbuddy',trust=PUBLIC_TRUST, failures=0, status='configured',nextCheckAt=0)
+            s.update(host=host,trust=PUBLIC_TRUST, failures=0, status='configured',nextCheckAt=0)
         if not s.get('enabled'):
             s.update(enabled=True,nextCheckAt=0,scheduledUntil=0)
         atomic_json(root / 'settings.json',s)
-        return {'enabled':True,'channel':'workbuddy-signed' if s['trust']==PUBLIC_TRUST else 'original'}
+        return {'enabled':True,'channel':channel_name(s)}
 
 def area(state):
     base = Path(state).absolute()
@@ -96,7 +103,7 @@ def status(state):
     if not value: return {"enabled": False, "status": "not-configured"}
     value = settings(state)
     target = Path(value["target"]); installed = verify_install(target)
-    value['channel']='workbuddy-signed' if value['trust']==PUBLIC_TRUST else 'original'
+    value['channel']=channel_name(value)
     return {k: value.get(k) for k in ("enabled", "channel", "status", "nextCheckAt", "failures", "error", "candidate", "lastCheckAt", "hostRefreshRequired", "notice")} | {"diskVersion": installed.get("version"), "localInstallationValid": installed["valid"], "activeUsage": active_usage(state), "loadedContent": "not-inferred-from-disk; loaded-version-is-host-usage-reported; next-task-refresh-is-host-controlled", "privateAccess": "this-computer-user-Git-helper; no-maintainer-token"}
 
 def set_enabled(state, enabled):

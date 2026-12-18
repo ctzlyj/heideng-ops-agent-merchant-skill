@@ -20,13 +20,7 @@ from heideng_merchant.safety import SafetyError,atomic_json,redact,safe_join
 from heideng_merchant.state import install_state
 from heideng_merchant.official import OfficialClient
 
-HOSTS={'workbuddy':('.workbuddy','skills'),'codex':('.codex','skills'),'claude':('.claude','skills'),'joycode':('.joycode','skills'),'universal':('.agents','skills')}
-
-def target_directory(host,home=None,skills_dir=None):
- if skills_dir:return Path(skills_dir).resolve()/SKILL_NAME
- user=Path(home).resolve() if home else Path.home()
- if host=='codex' and not home and os.environ.get('CODEX_HOME'):return Path(os.environ['CODEX_HOME']).resolve()/'skills'/SKILL_NAME
- return user.joinpath(*HOSTS[host])/SKILL_NAME
+from heideng_merchant.hosts import HOSTS, SIGNED_HOSTS, normalize, target_directory
 
 
 def write_summary(result, state):
@@ -55,8 +49,10 @@ def main(argv=None):
  p.add_argument('--summary',action='store_true',help='输出简短安装回执，并保存在本安装的状态目录')
  p.add_argument('--enable-auto-update',action='store_true',help='明确同意在固定提交安装后启用 WorkBuddy 签名更新')
  args=p.parse_args(argv)
- if args.enable_auto_update and (args.no_auto_update or not args.expected_commit or args.host!='workbuddy' or args.skills_dir):
-  p.error('--enable-auto-update requires an explicit WorkBuddy Git commit, default host directory and no disable flag')
+ args.host=normalize(args.host)
+ host='explicit-skills-dir' if args.skills_dir else args.host
+ if args.enable_auto_update and (args.no_auto_update or not args.expected_commit or host not in SIGNED_HOSTS):
+  p.error('--enable-auto-update requires a supported host, explicit Git commit and no disable flag')
  try:
   if sys.version_info<(3,11):raise SafetyError('python-3.11-or-newer-required-agent-install-official-runtime')
   if args.expected_commit is not None and (args.archive or args.rollback):
@@ -106,19 +102,18 @@ def main(argv=None):
   from heideng_merchant.update_client import configure, set_enabled, status as update_status, initial_trust, enable_current_channel
   trust_path=target/'updates/trust.json'
   if trust_path.is_file():
-   host=args.host if not args.skills_dir else 'explicit-skills-dir'
    configure(state,target,initial_trust(host,read_json(trust_path)),host=host)
    if args.no_auto_update:set_enabled(state,False)
-   if args.enable_auto_update:enable_current_channel(state,workbuddy_install=True)
+   if args.enable_auto_update:enable_current_channel(state,install_host=host)
    result['automaticUpdates']=update_status(state)
   else:result['automaticUpdates']={'enabled':False,'reason':'publisher-trust-not-configured'}
   if args.host=='workbuddy' and target==target_directory('workbuddy',args.home):
    from heideng_merchant.workbuddy_fee_connector import configure as configure_fee_connector
    result['chatFeeConfirmation']=configure_fee_connector(Path(args.home).resolve() if args.home else Path.home(),target,state)
   result.update(skill=SKILL_NAME,stateRoot=str(state),statusArgv=[sys.executable,str(target/'scripts/merchant.py'),'--state',str(state),'status'],requiresManualCommands=False,employeeDependencies=False,next='仅交办安装时报告版本和就绪状态；已有后续交办时沿用原任务与店铺状态继续。')
-  if args.host=='workbuddy':
+  if host in SIGNED_HOSTS:
    result['feedbackConsent']='first-use'
-   if not args.offline and not args.rollback and not args.home and target==target_directory('workbuddy'):
+   if not args.offline and not args.rollback and not args.home:
     try:
      from heideng_merchant import feedback
      result['feedbackConsent']=feedback.offer_installed(state,target)
