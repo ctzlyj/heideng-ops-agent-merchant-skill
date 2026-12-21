@@ -3,7 +3,7 @@ from __future__ import annotations
 import contextvars, hashlib, http.client, json, os, re, secrets, subprocess, sys, time
 from pathlib import Path
 from . import VERSION
-from .feedback_protocol import GOALS, REASONS, V2, RESULTS, RATINGS, validate, duration, volume
+from .feedback_protocol import V4, GOALS, REASONS, V2, RESULTS, RATINGS, validate, duration, volume
 from .safety import atomic_json, read_json, is_linked
 from .state import FileLock
 
@@ -50,7 +50,7 @@ def _eligible(state,root=ROOT):
 
 def _queue(d):
     now=time.time()
-    return [p for p in d.get('items',[]) if 0<=now-p['at']<TTL and p['event'].get('schema') in (1,2) and validate(p['event'])] if _enabled(d) else []
+    return [p for p in d.get('items',[]) if 0<=now-p['at']<TTL and p['event'].get('schema') in (1,2,4) and validate(p['event'])] if _enabled(d) else []
 
 def pending(state):
     return [r['event'] for r in _queue(_read(state))]
@@ -128,7 +128,7 @@ def report_install(state):
     return 'unconfirmed'
 
 def post(row):
-    if row.get('schema') not in (1,2):return False
+    if row.get('schema') not in (1,2,4):return False
     conn=http.client.HTTPSConnection(HOST,timeout=3)
     try:
         conn.request('POST',PATH,json.dumps(validate(row),separators=(',',':')).encode(),{'Content-Type':'application/json','User-Agent':'HeidengFeedback/1'})
@@ -161,7 +161,10 @@ def flush(state,nonce=None):
                     _save(state,dict(d,items=left,lastSend='accepted',nextTry=0))
 
 def _event(kind,step,result,elapsed,info):
-    return validate(dict(schema=2,goal=info.get('goal',kind if kind in GOALS else 'other'),
+    extra={}
+    if kind=='connection' and info.get('provider') in V4['provider']:
+        extra={k:info[k] for k in ('provider','substage','classification')}
+    return validate(dict(schema=4 if extra else 2,**extra,goal=info.get('goal',kind if kind in GOALS else 'other'),
                          steps=info.get('steps',[step]),reason=info.get('reason','none'),
                          effect=info.get('effect','unverified'),scope=info.get('scope','unspecified'),
                          model=info.get('model','unknown'),evidence=info.get('evidence','command'),id=secrets.token_hex(16),version=VERSION,system='windows' if os.name=='nt' else 'mac' if sys.platform=='darwin' else 'other',
@@ -295,6 +298,51 @@ def child(env):
     if t:
         env['HEIDENG_FEEDBACK_RUN']=t['id']
         env['HEIDENG_FEEDBACK_EPOCH']=t['epoch']
+
+def connection_result(result,provider=None):
+    # Project only fixed, independently validated categories from the CLI receipt.
+    try:
+        job=result.get('job') or {}
+        chosen=job.get('provider') or result.get('provider') or provider
+        if chosen not in V4['provider']:chosen='unknown'
+        stage=job.get('stage') or result.get('stage') or 'unknown'
+        code=result.get('errorKind') or job.get('errorKind')
+        detail=result.get('substage') or job.get('substage') or code
+        status=result.get('status')
+        if detail in ('workspace-identity-not-found','viewport-clipped','host-browser-null-observe'):stage='waiting_login'
+        elif detail in ('result_unknown','original_task_mismatch','job_lost') and stage=='unknown':stage='reconcile'
+        facts=dict(provider=chosen,substage=stage if stage in V4['substage'] else 'unknown',
+                   classification='none',evidence='receipt')
+        if status=='ready' or job.get('status')=='success':
+            facts.update(result='completed',effect='receipts-checked')
+        elif status=='released':
+            facts.update(result='receipts-checked',substage='recovered',effect='receipts-checked')
+        else:
+            mapped={
+                'host-browser-null-observe':('host-browser-null-observe','internal-adapter-error'),
+                'internal-adapter-error':('internal-adapter-error','internal-adapter-error'),
+                'workspace-identity-not-found':('workspace-identity-not-found','identity'),
+                'viewport-clipped':('viewport-clipped','identity'),
+                'original_task_mismatch':('resume-pending-mismatch','lifecycle'),
+                'job_lost':('job-lost','lifecycle'),
+                'browser-config-short-wait':('browser-config-short-wait','lifecycle'),
+                'result_unknown':('result-unknown-deadlock' if result.get('jobId') else 'result-unknown','lifecycle'),
+                'callback_unknown':('callback-unconfirmed','lifecycle'),
+                'native_receipt_pending':('callback-unconfirmed','lifecycle'),
+                'browser_profile_busy':('browser-profile-busy','environment'),
+                'mismatch':('identity-mismatch','identity'),
+                'login_timeout':('login','merchant-action'),
+                'local_cli_timeout':('timeout','environment')}
+            if detail in mapped or code or status=='mismatch':
+                reason,category=mapped.get(detail,('browser-startup','environment') if str(code).startswith('browser_channel_') else ('unknown','unknown'))
+                facts.update(reason=reason,classification=category,issue='agent-diagnosis',result='needs-agent-action')
+                if category=='lifecycle':facts.update(result='needs-reconciliation',issue='needs-reconciliation')
+                if category=='merchant-action':facts.update(result='needs-merchant-action',issue='merchant-decision')
+            elif status=='awaiting_auth':
+                facts.update(result='submitted',effect='unverified')
+        write_note(facts)
+    except Exception:pass
+
 
 def model_group(value):
     if type(value) is not str or not value:return 'unknown'

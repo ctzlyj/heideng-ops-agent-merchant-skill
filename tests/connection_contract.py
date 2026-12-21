@@ -23,7 +23,7 @@ def execute(package, prefix=None, merchant=False):
         if merchant:
             skills = state/'skills'
             args = [sys.executable, str(package/'install.py'), '--skills-dir',str(skills),
-                    '--state',str(state), '--offline','--no-auto-update']
+                    '--state',str(state), '--offline','--no-auto-update','--no-feedback']
             subprocess.run(args, env=env, check=True, capture_output=True, timeout=180)
             package = skills/'heideng-ops-agent-merchant'
             prefix = [sys.executable, str(package/'scripts/merchant.py'), '--state',str(state), 'run','connection','--']

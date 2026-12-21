@@ -6,7 +6,7 @@
 
 ### macOS ARM64 的原授权与本机环境
 
-商家说“继续上次”而同名记录有歧义时，宿主从已核对的原连接回执取 `query`、`profile` 和 `jobId`。用 `run connection -- ensure-shop --shop <原 query> --resume --profile <原 Profile> --job-id <原 jobId>` 只读对账。商家无需记编号。没有匹配的原任务时，按实际店铺身份消歧。
+商家说“继续上次”而同名记录有歧义时，宿主从已核对的原连接回执取 `query`、`profile` 和 `jobId`。用 `run connection -- ensure-shop --shop <原 query> --resume --profile <原 Profile> --job-id <原 jobId>` 核对原单。仅在确认旧任务已丢失且没有有效凭据和在途进程时，允许释放该笔本地请求。商家无需记编号。没有匹配的原任务时，按实际店铺身份消歧。
 
 安装器复核京麦正式归档列出的文件。遇到配套文件缺失、内容改变或 Mac 主程序丢失执行权限时，重新安装会在新的程序目录恢复官方内容，原店铺状态和个人文件继续保留。Mac 正常连接遇到官方程序缺文件错误时，宿主可直接从返回的 `officialCliCheck` 查看同一程序的无账号公开查询结果，并沿原任务对账。
 
@@ -51,7 +51,7 @@
 
 - 首次连接由宿主先 `ensure-shop --no-auth`。已有 `ready` 时复用授权，明确交办连接时补齐桌面入口。确需本店新授权时去掉 `--no-auth`，保留 `awaiting_auth` 的 jobId 和 Profile。
 - 本包提供 `scripts/host_connection_controller.py`。宿主在任务目录用准备好的runtime解释器运行它作为browser_bridge的controller argv，不再自己编写CDP服务、OAuth确认脚本或Profile登记补丁。`python scripts/merchant.py run --entry scripts/browser_bridge.py connection -- --controller '<该argv JSON>' --once --timeout 20`。普通observe没有回报时继续观察原任务；导航/确认未明时先核对，不能重复点击。
-- 控制器只使用商家state/browser-profiles的持久目录和同contextId。登录页为passport.shop.jd.com/login/index.action；不替商家选择扫码/密码/短信，不复制Cookie。商家本人处理登录/风控；认证魔方明确去京东商城App完成安全验证，后台不继续发新授权。
+- 内置控制器默认使用商家 state/browser-profiles 的持久目录和同一 contextId。已明确指定独立 Chrome 目录时按下文复用。登录页为passport.shop.jd.com/login/index.action；不替商家选择扫码/密码/短信，不复制Cookie。商家本人处理登录/风控；认证魔方明确去京东商城App完成安全验证，后台不继续发新授权。
 - 同店普通重试不会返回旧failed job。需要原Profile/页面恢复时用ensure-shop --resume，它先核验已有结果；不擅自cancel，不把result_unknown改为未提交。连接服务用脱离CLI进程组方式启动，宿主结束单条命令不等于结束授权。
 - OAuth确认只用于当前已许可范围；额外权限/费用/挑战交还本人。控制器只回报非敏感页面身份与context/profile元数据；最终ready仍以官方Profile实时venderinfo核店。
 - 这是必要的WorkBuddy/宿主适配。真实京麦登录、账号风控、OAuth与各宿主进程回收仍需实际设备内测，不能把控制器本地测试称为真实商家授权通过。
@@ -77,7 +77,7 @@
 - 新店默认只执行 `run connection -- ensure-shop --shop <目标> --timeout 600`。builtin 在**当前命令进程内**运行既有连接服务；登录和OAuth共用本次有界连接预算；`waiting_browser` 是内置控制器正在打开页面，不是让宿主接管。
 - 不要在这条默认路径里另跑 `jdo-cli login --no-browser`、手工拼 OAuth URL、`Start-Process msedge/chrome`、用 `present_files` 展示链接，或让商家复制链接。上述绕法曾直接造成窗口不可见和商家放弃授权。
 - 商家仍在隔离的京麦登录页自行选择密码/短信/扫码；登录后由原 BrowserAuthJob 导航官方 OAuth、处理当前范围确认并实时核店。日常浏览器 Cookie 不复制，宿主内嵌面板不可操作时不得假称已代点。
-- 老店 ready 在只读解析阶段直接返回，不启动嵌入服务。需要新授权才启动；显式 `--no-wait`、自带 HostBrowser/`--browser-config` 保留原高级路径，但宿主必须真正拥有并持续驱动该会话。
+- 老店 ready 在只读解析阶段直接返回，不启动嵌入服务。需要新授权才启动；指定 Playwright 或内置浏览器配置的命令在前台等完整授权预算。只有显式 `--no-wait` 或使用外部 HostBrowser 时由宿主续办。
 - `job` 或 `wait` 返回 `job_lost` 表示原服务任务已经不在，不能继续声称“窗口开着/任务活着”。同店再次 `ensure-shop` 默认恢复；禁止改成手工 OAuth 或跨店新任务。
 - 黑色控制台、外部窗口是否可见属于真实宿主/Windows 会话证据，未实机看到窗口前不得汇报“已打开”。前台生命周期修复不代替真实商家可见性验收。
 
@@ -105,3 +105,17 @@
 - 明确 rejected 的失败试连 Profile 保留原文件和审计记录，但不作为可用同店候选；真实不同 venderId 仍按原歧义规则处理，网络失败/未知 Profile 不能随意忽略。
 - `ready` 与 `resourceCleanup` 分开：本地浏览器关闭确认无需已经消失的活 contextId；仅已核店、worker 已停止时才可保留 ready 并报告清理待核对。worker 仍活着或回调未知，仍不能声称资源已关闭、后台仍运行或重新发起授权。
 - 以上有离线回归和真实 Playwright/Edge 的拦截页面验证，**不是**真实 WorkBuddy 可见窗口、扫码/OAuth、老店免扫码复用的商家验收。
+
+## 多店连接和已有 Chrome 店铺目录
+
+先核对已有授权。商家明确指定某店的独立 Chrome 快捷方式或用户数据目录时，使用其 `--user-data-dir` 指向的绝对根目录。不要上传路径、遍历个人浏览器或读写、复制 Cookie。商家无需提供数字 ID。仅在本店授权范围内执行，例如
+
+```text
+python -B scripts/merchant.py run connection -- ensure-shop --shop "官方完整店名" --existing-browser-dir "<商家指定的独立目录>" --timeout 600
+```
+
+该入口仅支持独立 Chrome 根目录，需要存在 Default 和 Local State，不能使用个人默认目录、空目录、链接或不同浏览器的配置。不混用 `--browser-config`。优先复用对应目录的可验证本机窗口，否则由 Chrome 正常打开，浏览器可更新自己的会话。被占用时保留原窗口，提示商家关闭该专用目录对应的 Chrome 窗口后续办，不结束其他进程。网页登录有效时可复用，平台要求扫码、风控或重新授权时仍由商家完成。仅操作本次新建的标签，复用已有窗口时不关闭原窗口。核验唯一可见店名后确认 OAuth，最后以官方实时核店结果登记。身份冲突时停止。
+
+多家店分别沿用原店名、Profile 与 jobId。网页已登录时执行 `login-completed --job-id <原号>`，只对原标签重新核验。已进入首页但找不到唯一店名时先展开当前店铺卡片，再沿同一任务复查。宿主桥接时持续处理动作直到收到关闭回执。自管浏览器使用完整超时预算，不另起登录。
+
+任务丢失时，先 `ensure-shop --shop <原称> --profile <原Profile> --resume --job-id <原号>` 核对，结果 `released` 只说明已释放该笔旧请求，尚未取得授权，随后沿同店继续。也可以在商家已明确允许时使用同店 `--resume` 或 `--fresh`。没有在途进程、无有效回执且原 Profile 已不存在或官方明确返回 auth_missing，才可结束旧请求。未知回调、官方回执待核、权限错误或网络失败均不能作为重新提交的依据。不删除 Profile，不重置其他店铺。

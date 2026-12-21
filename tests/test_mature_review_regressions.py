@@ -44,7 +44,10 @@ class Opener:
  def open(self,request,timeout=None):
   calls.append(request.get_method())
   if request.get_method()=='POST':return Response(json.dumps({'data':[{'url':'https://results.example.invalid/a.png?signature=fixture'}]}).encode(),'application/json')
-  return Response(b'\x89PNG\r\n\x1a\n' + b'synthetic-result','image/png')
+  from PIL import Image
+  output=io.BytesIO()
+  Image.new('1',(1024,1024)).save(output,format='PNG')
+  return Response(output.getvalue(),'image/png')
 c.urllib.request.build_opener=lambda *args:Opener()
 client=c.SfImage2Client('synthetic-merchant-marker',retries=0)
 result=client.generate('synthetic product','1024x1024',Path(sys.argv[2]))

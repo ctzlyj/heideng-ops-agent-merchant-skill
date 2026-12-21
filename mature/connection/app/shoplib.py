@@ -256,6 +256,9 @@ def pending_path() -> Path:
 
 
 def save_pending(data: dict) -> None:
+    from pop_connection import index_pending
+    from types import SimpleNamespace
+    index_pending(SimpleNamespace(linker_home=linker_home,norm=norm),data)
     write_json(pending_path(), data)
 
 
@@ -266,6 +269,10 @@ def load_pending() -> dict:
 def clear_pending(job_id=None) -> None:
     original = load_pending()
     if job_id and original.get('jobId') != job_id:
+        from pop_connection import finish_pending, pending_for
+        from types import SimpleNamespace
+        prior=pending_for(SimpleNamespace(linker_home=linker_home,load_pending=load_pending),job_id)
+        if prior.get('jobId')==job_id:finish_pending(linker_home(),prior)
         return
     if job_id and original.get('jobId') == job_id:
         from pop_connection import finish_pending

@@ -44,7 +44,7 @@ class SharedPopTests(unittest.TestCase):
             skill = root / '.workbuddy/skills/heideng-ops-agent-merchant'
             state = root / 'merchant'
             subprocess.run([sys.executable, '-B', str(ROOT / 'install.py'), '--home', str(root),
-                            '--host', 'workbuddy', '--state', str(state), '--offline', '--no-auto-update'],
+                            '--host', 'workbuddy', '--state', str(state), '--offline', '--no-auto-update','--no-feedback'],
                            capture_output=True, check=True, timeout=60)
             from tests.pop_top_sku_contract import run
             run([sys.executable, '-B', str(skill/'scripts/merchant.py'), '--state', str(state),

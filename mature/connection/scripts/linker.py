@@ -305,7 +305,7 @@ def wait_job(timeout: int, interval: float = 2.0, *, job_id='', profile='', vend
                               'ready':'官方核店已通过。'}
                 event={'event':'connection-progress','jobId':job.get('id'),'profile':job.get('profile'),
                        'stage':job.get('stage'),'status':job.get('status'),
-                       'message':descriptions.get(job.get('stage'),'请按原任务状态继续；不重发未知授权。'),
+                       'message':job.get('message') if job.get('substage') else descriptions.get(job.get('stage'),'请按原任务状态继续；不重发未知授权。'),
                        'remainingSeconds':job.get('budgetRemainingSeconds'),'browserChannel':job.get('browserChannel')}
                 print(json.dumps(event,ensure_ascii=False),flush=True)
             if job.get("status") in ("success", "failed", "cancelled", "mismatch"):
@@ -319,7 +319,7 @@ def wait_job(timeout: int, interval: float = 2.0, *, job_id='', profile='', vend
 
 
 def cmd_wait(a):
-    pending = sl.load_pending()
+    pending = pop_connection.pending_for(sl,a.job_id) if getattr(a,'job_id',None) else sl.load_pending()
     res = wait_job(a.timeout, a.interval, job_id=getattr(a, 'job_id', '') or pending.get('jobId', ''),
                    profile=pending.get('profile', ''), vender_id=pending.get('venderId', ''),
                    shop_name=pending.get('shopName', ''))
@@ -416,6 +416,67 @@ def _original_receipt(pending, query):
     return None
 
 
+def _cli_idle():
+    # Never probe the callback with a TCP connection or terminate a user's CLI.
+    import socket
+    exe=sl.find_jdo()
+    if not exe:return False
+    args=['tasklist','/FO','CSV','/NH'] if os.name=='nt' else ['ps','-A','-o','comm=']
+    try:
+        result=subprocess.run(args,capture_output=True,timeout=8,creationflags=CREATE_NO_WINDOW)
+        if result.returncode or not result.stdout.strip():return False
+        for row in result.stdout.decode(errors='replace').splitlines():
+            command=row.split('",',1)[0].strip('"') if os.name=='nt' else Path(row.strip()).name
+            if command.casefold() in (Path(exe).name.casefold(),'jdo-cli','jdo-cli.exe'):return False
+        with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:probe.bind(('127.0.0.1',9001))
+        return True
+    except (OSError,subprocess.SubprocessError):return False
+
+
+def _lost_job(pending):
+    if pending.get('outcome') in ('callback_unknown','native_receipt_pending','local_cli_timeout'):return False
+    info=server_info()
+    if not info:
+        # A timeout must not be mistaken for a stopped connector.
+        import socket
+        try:
+            with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:probe.bind(('127.0.0.1',DEFAULT_PORT))
+        except OSError:return False
+        return True
+    if Path(info.get('appDir') or '').resolve()!=APP_DIR.resolve():return False
+    status,answer=http_json('/api/job',token=get_token())
+    return status==200 and answer.get('ok') is True and 'job' in answer and answer['job'] is None
+
+
+def _prove_empty(pending):
+    profile=pending['profile']
+    if not _lost_job(pending) or not _cli_idle():return False
+    def no_evidence():
+        proof=sl._proof_data()['profiles'].get(profile) or {}
+        return (not proof or (proof.get('jobId')==pending['jobId'] and proof.get('status')=='pending'
+                and not proof.get('slotVerified') and not proof.get('nativeCompleted')))
+    def unbound():
+        entry=sl.load_registry()['profiles'].get(profile) or {}
+        return (not entry or entry.get('status')=='error' and not any(entry.get(k) for k in
+                ('venderId','shopId','lastVerifiedAt','linkedAt','aliasOf')))
+    if not no_evidence() or not unbound():return False
+    if not sl.PROFILE_RE.fullmatch(profile) or profile=='default':return False
+    if profile in sl.list_disk_profiles():
+        try:sl.verify_profile(profile)
+        except sl.VerifyError as exc:
+            if exc.kind!='auth_missing':return False
+        else:return False
+    elif not sl.jdo_home().is_dir():return False
+    return no_evidence() and unbound() and _lost_job(pending) and _cli_idle()
+
+
+def _release_if_empty(pending):
+    if pop_connection.release_lost(sl,pending,lambda:_prove_empty(pending)):
+        sl.clear_pending(pending['jobId'])
+        return True
+    return False
+
+
 def _cmd_ensure_shop(a, wait_timeout=None):
     blocker = _env_blockers()
     if blocker:
@@ -424,6 +485,15 @@ def _cmd_ensure_shop(a, wait_timeout=None):
     if job_id is not None:
         pending = pop_connection.pending_for(sl, job_id)
         original = getattr(a, 'profile', None)
+        if (original and sl.PROFILE_RE.fullmatch(original) and pop_connection.original_target(pending,original,job_id,a.shop)
+                and getattr(a,'resume',False) and not getattr(a,'fresh',False) and not getattr(a,'no_auth',False)
+                and not getattr(a,'confirmed_shop_name',None) and pending.get('authorizationRequestId')
+                and pending.get('outcome') not in ('callback_unknown','native_receipt_pending')):
+            if _release_if_empty(pending):
+                return dict(ok=True,status='released',stage='reconciled',profile=original,jobId=job_id,
+                            retryAllowed=True,message='已核实原授权未完成且没有在途进程，旧请求已收尾。可继续同店连接。')
+            return dict(ok=False,status='paused',errorKind='result_unknown',profile=original,jobId=job_id,
+                        retryAllowed=False,message='尚不能证明原授权已退出且无有效凭据，保留原请求。')
         if (not getattr(a,'resume',False) or getattr(a,'fresh',False) or getattr(a,'confirmed_shop_name',None)
                 or not original or not sl.PROFILE_RE.fullmatch(original) or original == 'default'
                 or not pop_connection.original_target(pending, original, job_id, a.shop)
@@ -437,17 +507,36 @@ def _cmd_ensure_shop(a, wait_timeout=None):
             return {'ok':False,'status':'paused','errorKind':'original_receipt_unverified','profile':original,
                     'jobId':job_id,'message':'原任务尚无可核验的本目录官方完成记录。','retryAllowed':False}
         return _reconcile_original(pending, a.shop, pending.get('shopName'), pending.get('venderId'), exact_task=True)
+    requested=getattr(a,'profile',None)
+    previous=pop_connection.pending_for_query(sl,a.shop)
+    if ((getattr(a,'resume',False) or getattr(a,'fresh',False)) and not getattr(a,'no_auth',False)
+            and not getattr(a,'confirmed_shop_name',None) and previous.get('authorizationRequestId')
+            and previous.get('query','').strip()==a.shop.strip()
+            and previous.get('outcome') not in ('callback_unknown','native_receipt_pending','local_cli_timeout')
+            and (not requested or requested in (previous.get('profile'),previous.get('requestedProfile')))):
+        if _lost_job(previous):
+            # A lost local job can already have a verified, usable official identity.
+            checked=sl.resolve(a.shop)
+            if checked.get('status')=='ready':
+                result=pop_connection.explicit_profile(sl,checked,requested,a.shop)
+                pop_connection.settle_ready(sl,result,a.shop,requested)
+                return result
+            if not _release_if_empty(previous):
+                return dict(ok=False,status='paused',errorKind='result_unknown',jobId=previous.get('jobId'),
+                            profile=previous.get('profile'),retryAllowed=False,
+                            message='不能确认原授权结果，保留原任务，禁止重发。')
+            if requested==previous.get('profile'):a.profile=previous.get('requestedProfile')
     res = sl.resolve(a.shop)
     res = pop_connection.explicit_profile(sl, res, getattr(a, 'profile', None), a.shop)
     pop_connection.settle_ready(sl, res, a.shop, getattr(a, 'profile', None))
     if res['status'] == 'ambiguous':
-        receipt = _original_receipt(sl.load_pending(), a.shop)
+        receipt = _original_receipt(pop_connection.pending_for_query(sl,a.shop), a.shop)
         if receipt and any(item.get('profile') == receipt['profile'] for item in (res.get('candidates') or [])):
             res['originalReceipt'] = receipt
         return res
     if res['status'] not in ('needs_auth', 'error'):
         return res
-    pending = sl.load_pending()
+    pending = pop_connection.pending_for_query(sl,a.shop)
     unsettled = (pending.get('jobId') and pending.get('profile') and pending.get('processRunning') is False
                  and pending.get('outcome') in ('callback_unknown', 'native_receipt_pending'))
     if (unsettled and res.get('status') in ('error', 'needs_auth') and sl.norm(a.shop) == sl.norm(pending.get('query') or '')
@@ -500,13 +589,18 @@ def _cmd_ensure_shop(a, wait_timeout=None):
     if wait_timeout is not None:payload['timeoutSeconds']=wait_timeout
     config_file = getattr(a, 'browser_config', '')
     if config_file:
-        payload['browserConfig'] = sl.read_json(Path(config_file), {})
+        payload['browserConfig'] = getattr(a,'_resolved_config',None) or sl.read_json(Path(config_file), {})
+        if 'existingBrowserDir' in payload['browserConfig']:
+            raise ValueError('现有独立目录请使用明确的 --existing-browser-dir 参数')
     if a.no_open:
         payload['browserConfig'] = {'provider': 'host'}
     elif 'browserConfig' not in payload:
         payload['browserConfig']={'provider':'builtin','shopIdentity':browser_identity}
         if getattr(a,'channel',None):
             payload['browserConfig']['channel'] = a.channel
+        if getattr(a,'existing_browser_dir',None):
+            from heideng_merchant.existing_shop_browser import dedicated_directory
+            payload['browserConfig'].update(existingBrowserDir=str(dedicated_directory(a.existing_browser_dir)),channel='chrome')
         if confirmed_name or (same_query and pending.get('confirmedShopName')):
             payload['browserConfig']['confirmedShopName'] = shop_name
     # A running original job already owns its driver and browser profile.
@@ -522,6 +616,7 @@ def _cmd_ensure_shop(a, wait_timeout=None):
         check_browser_python(payload['browserConfig'])
     if wait_timeout is not None:ensure_embedded_server()
     fields = {'query':q, 'shopName':shop_name, 'venderId':vender_id}
+    if getattr(a,'existing_browser_dir',None):fields['externalShopBrowser']=True
     if (payload.get('browserConfig') or {}).get('confirmedShopName'):
         fields.update(confirmedShopName=shop_name, browserShopIdentity=browser_identity)
     started = pop_connection.dispatch(sl, api, payload, fields, requested_profile=getattr(a, 'profile', None))
@@ -540,14 +635,19 @@ def _cmd_ensure_shop(a, wait_timeout=None):
     profile = started.get('profile') or profile
     out_base = {'profile': profile, 'jobId': started.get('jobId'), 'stage': started.get('stage', 'waiting_login')}
     started_job = started.get('job') or {}
-    for key in ('browserChannel', 'browserSelectionReason'):
+    for key in ('browserChannel', 'browserSelectionReason','provider','substage'):
         if started_job.get(key):
             out_base[key] = started_job[key]
     if a.no_wait:
         return {'ok': True, 'status': 'awaiting_auth', 'message': (started.get('job') or {}).get('message', ''), **out_base}
-    waited = wait_job(wait_timeout if wait_timeout is not None else min(a.timeout, 3), interval=0.5, job_id=started.get('jobId', ''), profile=profile,
+    # Host actions require an external consumer. Managed providers own the whole deadline.
+    budget=wait_timeout if wait_timeout is not None else (a.timeout if payload['browserConfig'].get('provider') in ('builtin','playwright') else min(a.timeout,3))
+    waiting_since=time.monotonic()
+    waited = wait_job(budget, interval=0.5, job_id=started.get('jobId', ''), profile=profile,
                        vender_id=vender_id, shop_name=shop_name)
     job = waited.get("job") or {}
+    for key in ('provider','substage'):
+        if job.get(key):out_base[key]=job[key]
     st = job.get("status")
     if st == "success":
         if not _job_matches(job, started.get('jobId', ''), profile, vender_id, shop_name):
@@ -569,6 +669,8 @@ def _cmd_ensure_shop(a, wait_timeout=None):
                 "actual": {"shopName": (job.get("identity") or {}).get("shopName", ""),
                            "venderId": (job.get("identity") or {}).get("venderId", "")}, **out_base}
     if waited.get('status') == 'awaiting_auth':
+        if (budget<a.timeout or time.monotonic()-waiting_since+1<budget) and payload['browserConfig'].get('provider')=='playwright':
+            out_base['substage']='browser-config-short-wait'
         return {'ok': True, 'status': 'awaiting_auth', **out_base, 'stage': job.get('stage', out_base['stage']),
                 'message': job.get('message', '')}
     hint = sl.permission_hint() if job.get("errorKind") == "permission" else ""
@@ -578,8 +680,15 @@ def _cmd_ensure_shop(a, wait_timeout=None):
 
 def cmd_ensure_shop(a):
     if getattr(a,'job_id',None) is not None:
-        return _cmd_ensure_shop(a)  # Explicit readback never creates a service or desktop shortcut.
-    foreground = (not getattr(a, 'no_wait', False) and not getattr(a, 'no_open', False) and not getattr(a, 'browser_config', None)
+        return _cmd_ensure_shop(a)  # Reconcile only. Never create a service or desktop shortcut.
+    config=getattr(a,'browser_config',None)
+    if getattr(a,'existing_browser_dir',None) and (config or a.no_open or getattr(a,'channel',None) not in (None,'chrome')):
+        return dict(ok=False,status='blocked',errorKind='configuration',message='指定店铺目录不能与其他浏览器配置混用。')
+    if config:
+        a._resolved_config=sl.read_json(Path(config),{})
+    provider=a._resolved_config.get('provider','host') if config else ('host' if getattr(a,'no_open',False) else 'builtin')
+    a._provider=provider
+    foreground = (not getattr(a, 'no_wait', False) and not getattr(a, 'no_open', False) and provider in ('playwright','builtin')
                   and os.environ.get('HEIDENG_BACKGROUND') != '1' and os.environ.get('JINGMAI_LINKER_BACKGROUND') != '1')
     if not foreground:
         return _cmd_ensure_shop(a)
@@ -608,12 +717,15 @@ def cmd_ensure_shop(a):
                           processRunning=False,canLeave=True,retryAllowed=False,
                           nextAction='原命令已收尾；同店再次ensure-shop先核对原Profile，不手工重发OAuth。')
     if snapshot and result and result.get('status') != 'ready':
-        pending=sl.load_pending()
+        pending=pop_connection.pending_for(sl,snapshot.get('id')) if snapshot.get('id') else {}
+        if snapshot.get('substage'):result.update(substage=snapshot['substage'],message=snapshot.get('message',''))
         if pending.get('jobId')==snapshot.get('id'):
             updated = {**pending,'stage':snapshot.get('stage'),'processRunning':False,'outcome':snapshot.get('errorKind')}
             if snapshot.get('browserProfileDir') and snapshot.get('browserChannel') in ('chrome','msedge','chromium'):
                 updated.update(browserProfileDir=snapshot['browserProfileDir'], browserChannel=snapshot['browserChannel'])
-            sl.save_pending(updated)
+            if sl.load_pending().get('jobId')==snapshot.get('id'):sl.save_pending(updated)
+            else:pop_connection.index_pending(sl,updated)
+    if getattr(a,'existing_browser_dir',None):return result
     return pop_connection.desktop_for_ready(result, sl.ensure_desktop_shortcut, readonly=getattr(a, 'no_auth', False))
 
 
@@ -682,9 +794,10 @@ def main() -> int:
     p.add_argument("--no-wait", action="store_true", help="立即返回任务与阶段，由 Agent 短轮询")
     p.add_argument('--resume', action='store_true', help='先核验已有结果，再恢复同任务')
     p.add_argument('--channel', choices=('chrome','msedge','chromium'), help='首次内置网页登录使用本次指定的浏览器')
-    p.add_argument('--job-id', help='配合 --resume、原 --profile 和原店铺叫法，只读核对这一笔已暂停的授权')
+    p.add_argument('--job-id', help='配合 --resume、原 --profile 和原店铺叫法，核对这一笔授权；确认空任务后只释放原请求')
     p.add_argument('--confirmed-shop-name', help='用户确认的京麦官方店名；与原查询及 --resume 一起使用')
     p.add_argument('--fresh', action='store_true', help='明确放弃旧会话并新建任务；不用于普通网络中断恢复')
+    p.add_argument('--existing-browser-dir',help='商家明确指定的已有独立 Chrome 用户数据目录，现场核店')
     p.add_argument('--browser-config', help='Agent 提供的非敏感浏览器适配配置文件')
     p.set_defaults(func=cmd_ensure_shop)
 
@@ -739,6 +852,9 @@ def main() -> int:
     except Exception as exc:
         result = {"ok": False, "status": "error", "error": safe_text(exc)}
     sys.stdout.reconfigure(encoding="utf-8")
+    if os.environ.get('HEIDENG_FEEDBACK_RUN'):
+        from heideng_merchant import feedback
+        feedback.connection_result(result,getattr(args,'_provider',None))
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result.get("ok") else 1
 

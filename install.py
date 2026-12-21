@@ -115,7 +115,15 @@ def main(argv=None):
   result.update(skill=SKILL_NAME,stateRoot=str(state),statusArgv=[sys.executable,str(target/'scripts/merchant.py'),'--state',str(state),'status'],requiresManualCommands=False,employeeDependencies=False,next='仅交办安装时报告版本和就绪状态；已有后续交办时沿用原任务与店铺状态继续。')
   if host in SIGNED_HOSTS:
    from heideng_merchant import feedback
+   # Disposable offline install exercises must not launch background senders.
+   import tempfile
+   isolated=bool(args.offline and args.no_auto_update and (args.home or args.skills_dir)
+                 and target.resolve().is_relative_to(Path(tempfile.gettempdir()).resolve())
+                 and state.resolve().is_relative_to(Path(tempfile.gettempdir()).resolve()))
    if args.no_feedback:feedback.disable(state)
+   elif isolated and not (state/'feedback/choice.json').exists():
+    with feedback._lock(state):
+     if not (state/'feedback/choice.json').exists():feedback._save(state,{'choice':'isolated'})
    mode=feedback.installation_status(state) if args.rollback else feedback.initialize(state,target)
    result['feedbackConsent']=mode
    result['taskFeedback']={'state':mode,'notice':feedback.NOTICE}

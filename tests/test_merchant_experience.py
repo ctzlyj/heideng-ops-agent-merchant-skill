@@ -9,6 +9,8 @@ def load(name,path):
 
 class ExperienceTests(unittest.TestCase):
  def setUp(self):
+  home=self.enterContext(tempfile.TemporaryDirectory())
+  self.enterContext(patch.dict(os.environ,JINGMAI_LINKER_HOME=home,JDO_HOME=str(Path(home)/'cli')))
   self.path=list(sys.path);self.names=('shoplib','redaction','browser_auth','browser_adapters','server','linker')
   self.saved={n:sys.modules.get(n) for n in self.names};sys.path[:0]=[str(SOURCE/'app'),str(SOURCE/'scripts')]
   for n in self.names:sys.modules.pop(n,None)

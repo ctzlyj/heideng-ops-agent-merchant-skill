@@ -18,14 +18,21 @@ V2 = dict(ALLOWED, kind=KINDS|{'video'}, step=ACTIONS, goal=GOALS, reason=REASON
           model=frozenset('unknown gpt-image-2.6 gpt-image-2.5 video-other seedance kling minimax veo sora wan'.split()),
           scope=frozenset('unspecified single batch shop'.split()), evidence=frozenset('command receipt agent merchant'.split()))
 
+CONNECTION_REASONS=frozenset('host-browser-null-observe browser-config-short-wait result-unknown-deadlock resume-pending-mismatch workspace-identity-not-found viewport-clipped internal-adapter-error browser-profile-busy browser-startup job-lost callback-unconfirmed identity-mismatch'.split())
+CONNECTION_STAGES=frozenset('checking_existing checking_browser_runtime waiting_browser waiting_login checking_browser_identity waiting_oauth waiting_oauth_confirmation verifying_cli ready paused cancelled failed mismatch recovered reconcile unknown'.split())
+V4=dict(V2,kind=frozenset({'connection'}),reason=REASONS|CONNECTION_REASONS,
+        provider=frozenset({'builtin','host','playwright','unknown'}),
+        substage=CONNECTION_STAGES,classification=frozenset({'internal-adapter-error','identity','lifecycle','merchant-action','environment','unknown','none'}))
+
+
 def validate(row):
     if type(row) is dict and row.get("schema")==3:return validate_report(row)
-    if type(row) is not dict or type(row.get('schema')) is not int or row['schema'] not in (1,2):
+    if type(row) is not dict or type(row.get('schema')) is not int or row['schema'] not in (1,2,4):
         raise ValueError('revision')
-    rules=V2 if row['schema']==2 else ALLOWED
-    if set(row)!=set(rules)|set(BINS)|{'version','id','schema'}|({'steps'} if row['schema']==2 else set()):
+    rules={1:ALLOWED,2:V2,4:V4}[row['schema']]
+    if set(row)!=set(rules)|set(BINS)|{'version','id','schema'}|({'steps'} if row['schema'] in (2,4) else set()):
         raise ValueError('shape')
-    if row['schema']==2:
+    if row['schema'] in (2,4):
         steps=row['steps']
         if (type(steps) is not list or not 1<=len(steps)<=10 or steps[-1]!=row['step']
             or any(type(s) is not str or s not in ACTIONS for s in steps)):

@@ -66,6 +66,36 @@ class ConnectionBusinessTests(unittest.TestCase):
         self.shared.settle_ready(sl, {**data, 'venderId':'22','status':'ready'}, 'Alpha', data['profile'])
         self.assertTrue(self.shared._client(self.home, data['profile']).exists())
 
+    def test_old_entry_without_query_matches_only_exact_target(self):
+        current=dict(profile='fixture',jobId='one',shopName='First',venderId='11')
+        sl=SimpleNamespace(linker_home=lambda:self.home,load_pending=lambda:current,norm=str.lower)
+        for query in ('first','11'):self.assertEqual(self.shared.pending_for_query(sl,query),current)
+        for query in ('second','12'):self.assertEqual(self.shared.pending_for_query(sl,query),{})
+
+    def test_two_indexed_jobs_keep_updates_and_only_release_proven_empty(self):
+        pop=self.shared
+        sl=SimpleNamespace(linker_home=lambda:self.home,load_pending=lambda:{},norm=str.lower,save_pending=Mock())
+        def send(_,body):
+            return 200,dict(ok=True,jobId='job-'+body['profile'],profile=body['profile'],
+                            authorizationRequestId=body['authorizationRequestId'])
+        for name in ('alpha','beta'):
+            pop.dispatch(sl,send,dict(profile=name,shopName=name),dict(query=name,shopName=name))
+        first=pop.pending_for(sl,'job-alpha')
+        pop.index_pending(sl,dict(first,outcome='job_lost',processRunning=False))
+        first=pop.pending_for_query(sl,'alpha')
+        self.assertEqual(first['outcome'],'job_lost')
+        second=pop.pending_for_query(sl,'beta')
+        self.assertEqual(second['jobId'],'job-beta')
+        for unsafe in [dict(first,profile='another'),dict(first,outcome='callback_unknown'),
+                       dict(first,authorizationRequestId='0'*32)]:
+            self.assertFalse(pop.release_lost(sl,unsafe,lambda:True))
+        self.assertFalse(pop.release_lost(sl,first,lambda:False))
+        self.assertTrue(pop.release_lost(sl,first,lambda:True))
+        self.assertFalse(pop.release_lost(sl,first,lambda:True))
+        self.assertEqual(pop.pending_for_query(sl,'alpha'),{})
+        self.assertEqual(pop.pending_for_query(sl,'beta'),second)
+        self.assertTrue(pop._client(self.home,'lookup/beta').exists())
+
     def test_native_reuse_is_bound_to_this_profile_and_home(self):
         data = {'ok':True,'command':'login','cliVersion':'0.3.7','profile':'fixture','home':str(self.home),
                 'timestamp':100,'authorizationStatus':'reused_existing_credentials','authorizationStage':'credential_reuse',

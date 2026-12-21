@@ -58,6 +58,7 @@ from urllib.parse import urlsplit
 
 
 _HINTS = {
+    "internal-adapter-error": "浏览器适配器没有返回有效的观察结果，保留原任务排查。",
     "browser_error": "浏览器操作未完成，请由宿主核对当前页面状态。",
     "browser_timeout": "等待浏览器报告超时，请核对状态后再继续。",
     "configuration": "浏览器配置无效。",
@@ -170,6 +171,9 @@ def create_browser(config=None):
     if provider == 'builtin':
         identity=config.get('shopIdentity') or {}
         browser = _BUILTIN_FACTORY(identity)
+        if 'existingBrowserDir' in config:
+            from heideng_merchant.existing_shop_browser import ExistingShopController
+            browser.controller=ExistingShopController(config['existingBrowserDir'],identity)
         if 'channel' in config:
             if config['channel'] not in ('chrome','msedge','chromium'):
                 raise BrowserError('configuration')
@@ -217,7 +221,10 @@ class BuiltinBrowser:
     def open_login(self,target):self._call('open_login',target=_target(target));return {'status':'ok'}
     def observe(self):
         value=self._call('observe')
-        return {'loggedIn':bool(value.get('loggedIn')),'identity':value.get('identity') or {},'challenge':value.get('challenge','')}
+        result={'loggedIn':bool(value.get('loggedIn')),'identity':value.get('identity') or {},'challenge':value.get('challenge','')}
+        if value.get('blocker') in ('workspace-identity-not-found','viewport-clipped'):
+            result['blocker']=value['blocker']
+        return result
     def check_workspace_after_login(self):
         self.controller.check_workspace_after_login()
     def open_oauth(self,url):self._call('open_oauth',url=_url(url));self._oauth_confirm_handled=False;return {'status':'ok'}
@@ -325,6 +332,9 @@ class HostBrowser:
                         raise BrowserError("action_pending")
                     remaining = pending["deadline"] - time.monotonic()
                     self._condition.wait(max(0.001, min(remaining, self._poll)))
+                if pending.get('failure'):raise BrowserError(pending['failure'])
+                if not isinstance(pending.get('result'),dict):raise BrowserError('internal-adapter-error')
+                return pending['result']
             finally:
                 if kind == "close":self._closed = True;self._closing = False
 
@@ -442,9 +452,9 @@ class PlaywrightBrowser:
             self._runtime_held = True
             if self._user_data_dir is None:
                 self._engine = self._playwright.chromium.launch(headless=self._headless,chromium_sandbox=True,channel=None if self.profile_channel=='chromium' else self.profile_channel)
-                self._context = self._engine.new_context()
+                self._context = self._engine.new_context(**({} if self._headless else {'no_viewport':True}))
             else:
-                self._context = self._playwright.chromium.launch_persistent_context(self._user_data_dir, headless=self._headless,chromium_sandbox=True,channel=None if self.profile_channel=='chromium' else self.profile_channel)
+                self._context = self._playwright.chromium.launch_persistent_context(self._user_data_dir, headless=self._headless,no_viewport=not self._headless,chromium_sandbox=True,channel=None if self.profile_channel=='chromium' else self.profile_channel)
                 # The launcher-created blank page belongs to this task. Restored
                 # nonblank pages are not ours and must survive adapter.close().
                 self._owned_pages.extend(page for page in self._context.pages if page.url == "about:blank")

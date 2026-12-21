@@ -37,7 +37,7 @@ else:
     APP_DIR = Path(__file__).resolve().parent
     STATIC_DIR = APP_DIR / "static"
 
-SERVER_VERSION = "2.1.0-merchant-pop-dispatch-1"  # Reuse-receipt and browser preflight protocol.
+SERVER_VERSION = "2.1.0-merchant-pop-dispatch-2"  # Reuse-receipt and browser preflight protocol.
 CALLBACK_PORT = sl.CALLBACK_PORT
 LOGIN_TIMEOUT = 600
 DEFAULT_PORT = 8765
@@ -917,7 +917,10 @@ class Handler(BaseHTTPRequestHandler):
                 if (not isinstance(job, BrowserAuthJob) or body.get('jobId') != job.id
                         or not job.request_workspace_check()):
                     return self._send_json(409, {'ok': False, 'error': '原连接当前没有等待网页登录，请读取原任务进度。'})
-                return self._send_json(200, {'ok': True, 'jobId': job.id, 'status': 'workspace_check_requested'})
+                observed=job._workspace_checked.wait(timeout=1.5)
+                return self._send_json(200, {'ok': True, 'jobId': job.id, 'status': 'workspace_check_requested',
+                        'checked':observed,'stage':job.stage,'substage':job.substage,'message':job.message,
+                        'provider':job.browser_config.get('provider','builtin')})
             if path == '/api/browser-report':
                 job = self.manager.current()
                 if not job or body.get('jobId') != job.id:

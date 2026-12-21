@@ -46,6 +46,9 @@ class BrowserAuthJob:
         self._resume_event = threading.Event()
         self._workspace_check_requested = threading.Event()
         self._workspace_check_handled = False
+        self._workspace_checked = threading.Event()
+        self.substage=''
+        self._last_workspace_signal=0
         self._worker_thread = None
         self._cleanup_failed = False
 
@@ -53,6 +56,7 @@ class BrowserAuthJob:
         return safe_value({'id': self.id, 'profile': self.profile, 'shopName': self.shop_name,
                            'expectVenderId': self.expect_vender_id, 'status': self.status,
                            'stage': self.stage, 'message': self.message, 'identity': self.identity,
+                           'provider': self.browser_config.get('provider','host'), 'substage':self.substage,
                            'desktopShortcut': self.desktop_shortcut,
                            'browserProfileDir': str(getattr(self.browser, 'profile_directory', '') or ''),
                            'error': self.error, 'errorKind': self.error_kind,
@@ -188,7 +192,12 @@ class BrowserAuthJob:
 
     def request_workspace_check(self):
         from pop_connection import signal_workspace_check
-        return self.browser_config.get('provider') == 'builtin' and signal_workspace_check(self)
+        if self.browser_config.get('provider')!='builtin':return False
+        if time.monotonic()-self._last_workspace_signal>=3:
+            self._workspace_check_handled=False
+            self._workspace_checked.clear()
+            self._last_workspace_signal=time.monotonic()
+        return signal_workspace_check(self)
 
     def _verify_and_commit(self):
         self._stage('verifying_cli', '正在实时核验这家店的 CLI 连接。', 'verifying')
@@ -200,7 +209,10 @@ class BrowserAuthJob:
             recover_owned_auth_slot(self.profile,self.id)
             sl.require_auth_slot(self.profile,required=True,job_id=self.id)
         identity = sl.verify_profile(self.profile)
-        if not self._matches(identity):
+        if (not self._matches(identity) or
+                self.browser_config.get('existingBrowserDir') and
+                (not identity.get('shopId') or sl.norm(identity['shopName'])!=sl.norm(self.web_identity.get('shopName') or '')
+                 or self.web_identity.get('shopId') and str(self.web_identity['shopId'])!=str(identity['shopId']))):
             sl.mark_auth_rejected(self.profile)
             self.identity = identity
             self._finish('mismatch', 'mismatch', '授权后店铺身份与目标不一致，未登记。', 'mismatch')
@@ -229,7 +241,8 @@ class BrowserAuthJob:
                     except (OSError, ValueError, RuntimeError):
                         pass  # CLI verification remains usable, the web binding still needs a new observation.
             sl.update_registry(self.profile, identity, extra=metadata)
-            self.desktop_shortcut = sl.ensure_desktop_shortcut(self.profile, identity)
+            if not self.browser_config.get('existingBrowserDir'):
+                self.desktop_shortcut = sl.ensure_desktop_shortcut(self.profile, identity)
             self.identity = identity
             self._finish('success', 'ready', '已连接：' + identity['shopName'])
 
@@ -258,6 +271,15 @@ class BrowserAuthJob:
                 try:
                     from pop_connection import observe_workspace
                     observation = observe_workspace(self)
+                    if not isinstance(observation,dict) or type(observation.get('loggedIn')) is not bool:
+                        self.substage=('host-browser-null-observe' if observation is None and
+                                       self.browser_config.get('provider')=='host' else 'internal-adapter-error')
+                        self._finish('failed',self.stage,'浏览器适配器未返回有效观察数据。','internal-adapter-error')
+                        return
+                    self.substage=observation.get('blocker','')
+                    if self.substage in ('workspace-identity-not-found','viewport-clipped'):
+                        self.message='已进入京麦工作台，但尚未识别唯一店铺名称。请展开当前店铺卡片后沿原任务复查。'
+                    if self._workspace_check_handled:self._workspace_checked.set()
                 except Exception as exc:
                     # Login redirects can destroy an evaluation context. Repeat
                     # only the read, bounded by the independent scan deadline.
@@ -274,7 +296,10 @@ class BrowserAuthJob:
                     self.web_identity = identity
                     self.web_checked_at = int(time.time())
                     self._stage('checking_browser_identity', '正在核对网页登录的店铺。')
-                    if not self._browser_matches(identity):
+                    if (not self._browser_matches(identity) or self.browser_config.get('existingBrowserDir')
+                            and (not identity.get('shopName') or
+                                 (self.shop_name and sl.norm(self.shop_name)!=sl.norm(identity['shopName'])) or
+                                 (not self.shop_name and str(identity.get('venderId') or '')!=self.expect_vender_id))):
                         sl.mark_auth_rejected(self.profile)
                         self.identity = identity
                         self._finish('mismatch', 'mismatch', '网页登录的店铺与目标不一致，请选择目标店铺。', 'mismatch')
@@ -343,7 +368,9 @@ class BrowserAuthJob:
         except sl.VerifyError as exc:
             self._finish('failed', 'verifying_cli', exc.message, exc.kind)
         except Exception as exc:
-            kind = getattr(exc, 'kind', '') or ('port_busy' if '9001' in str(exc) else 'browser_error')
+            kind = getattr(exc, 'kind', '') or ('internal-adapter-error' if isinstance(exc,(AttributeError,TypeError,KeyError))
+                                                else 'port_busy' if '9001' in str(exc) else 'browser_error')
+            if kind=='internal-adapter-error':self.substage=kind
             hint = getattr(exc, 'hint', '') or '本次连接尚未完成，请按当前阶段继续；其它店铺未注销。'
             self._finish('failed', self.stage, hint, kind)
 

@@ -139,6 +139,66 @@ def _job_record(home, job_id):
     return Path(home) / 'connect-jobs' / 'pending' / (sha256(job_id.encode()).hexdigest() + '.json')
 
 
+def _query_record(home, query):
+    return Path(home)/'connect-jobs'/'by-query'/(sha256(query.encode()).hexdigest()+'.json')
+
+
+def index_pending(sl, pending):
+    job=pending.get('jobId')
+    if not job:return
+    home=sl.linker_home()
+    _save(_job_record(home,job),pending)
+    if pending.get('query'):
+        _save(_query_record(home,sl.norm(pending['query'])),{'jobId':job})
+
+
+def pending_for_query(sl,query):
+    current=sl.load_pending()
+    key=sl.norm(query)
+    if current and sl.norm(current.get('query') or '')==key:return current
+    if current and not current.get('query') and key:
+        # Old handoffs predate query. Accept only their exact name or numeric seller ID.
+        if ((not query.strip().isdigit() and sl.norm(current.get('shopName') or '')==key)
+                or query.strip().isdigit() and str(current.get('venderId') or '')==query.strip()):
+            return current
+    home=sl.linker_home()
+    hit=_read(_query_record(home,key)) or {}
+    if not hit:
+        # Migrate pre-index clients from the original per-shop handoff.
+        hit=_read(_client(home,'lookup/'+key)) or {}
+    job=hit.get('jobId')
+    item=pending_for(sl,job) if job else {}
+    if item.get('released') or sl.norm(item.get('query') or '')!=key:return {}
+    return item
+
+
+def release_lost(sl,pending,prove_idle_and_empty):
+    """Release this exact client handoff only, never remove a CLI profile or authorization."""
+    locator=pending.get('connectionIntent')
+    job=pending.get('jobId')
+    rid=pending.get('authorizationRequestId')
+    if not all((locator,job,rid,pending.get('profile'),pending.get('query'))):return False
+    path=_client(sl.linker_home(),locator)
+    try:
+        with _lock(path.parent):
+            record=_read(path)
+            current=pending_for(sl,job)
+            if (not record or not record.get('handedOff') or current!=pending or current.get('released')
+                    or current.get('outcome') in ('callback_unknown','native_receipt_pending','local_cli_timeout')
+                    or record.get('jobProfile')!=current.get('profile') or record.get('jobId')!=job
+                    or record.get('requestId')!=rid or record['scope']['profile']!=current.get('requestedProfile')):
+                return False
+            accepted=_read(_server(sl.linker_home(),rid))
+            if accepted and any(accepted.get(k)!=record.get(k) for k in ('requestId','scope','jobId','jobProfile')):
+                return False
+            if not prove_idle_and_empty() or _read(path)!=record or pending_for(sl,job)!=pending:return False
+            _save(_job_record(sl.linker_home(),job),dict(current,released=True,processRunning=False,outcome='empty-profile-reconciled'))
+            path.unlink()
+            return True
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
+        return False
+
+
 def pending_for(sl, job_id):
     current = sl.load_pending()
     if current.get('jobId') == job_id:
@@ -269,7 +329,7 @@ def dispatch(sl, api, payload, pending_fields, *, requested_profile=None):
             pending = {**pending_fields, 'profile':record['jobProfile'], 'jobId':record['jobId'],
                        'requestedProfile':scope['profile'], 'connectionIntent':locator,
                        'authorizationRequestId':record['requestId']}
-            _save(_job_record(sl.linker_home(), record['jobId']), pending)
+            index_pending(sl,pending)
             previous = sl.load_pending()
             if (not previous or previous.get('jobId') == record['jobId']
                     or previous.get('authorizationRequestId') or previous.get('processRunning') is False):

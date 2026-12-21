@@ -7,6 +7,8 @@ ROOT=Path(__file__).resolve().parents[1];APP=ROOT/'mature/connection/app';SCRIPT
 
 class AuditConnectionTests(unittest.TestCase):
     def setUp(self):
+        home=self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ,JINGMAI_LINKER_HOME=home,JDO_HOME=str(Path(home)/'cli')))
         self.old_path=list(sys.path);self.names=('shoplib','redaction','browser_auth','browser_adapters','server','linker')
         self.saved={n:sys.modules.pop(n,None) for n in self.names};sys.path.insert(0,str(APP))
         spec=importlib.util.spec_from_file_location('linker',SCRIPT);self.cli=importlib.util.module_from_spec(spec);sys.modules['linker']=self.cli;spec.loader.exec_module(self.cli)

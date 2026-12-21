@@ -101,7 +101,7 @@ def _public(value):
     return {'actions':['open_login','observe','open_oauth','confirm','close'],'loginUrl':LOGIN_URL,
             'merchantChoosesLoginMethod':True,'challenges':['login','qr','sms','captcha','account-risk-blocked','verification'],
             'oauthConfirmation':'Only current authorized scope; extra scope/cost/challenge requires merchant action',
-            'profileRule':'merchant-owned state/browser-profiles only; no work browser or cookie export'}
+            'profileRule':'managed shop profile or explicitly named dedicated Chrome shop directory; no cookie export'}
 
 
 def _page_text(page):
@@ -113,28 +113,55 @@ def _trusted_shop_page(url):
     return parsed.scheme=='https' and parsed.hostname and (parsed.hostname=='shop.jd.com' or parsed.hostname.endswith('.shop.jd.com') or parsed.hostname=='jingmai.jd.com' or parsed.hostname.endswith('.jingmai.jd.com') or parsed.hostname=='passport.shop.jd.com')
 
 
+_SHOP_NODES = (
+    '.shop-menu-accountV1__right-account-top-name,#shop-base-name,[data-shop-name],'
+    '[data-testid="shop-name"],[data-testid="shopName"],[data-testid="header-shop-name"],'
+    '[data-testid="side-shop-name"],[data-testid="current-shop-name"],[data-testid="banner-shop-name"],'
+    '[data-testid="shop-option"][data-active="true"],.shop-list .shop-item.active,'
+    '[class*="shop-switch"] [aria-selected="true"][data-shop-name],'
+    '[class*="merchant-card"] [class*="shop-name"],[class*="shopHeader"] [class*="shopName"],'
+    '[class*="shop-card"] [class*="shopName"],[class*="shopCard"] [class*="shop-name"],'
+    '[class*="shop-info"] [class*="shopName"],[class*="shopInfo"] [class*="shop-name"],'
+    '[class*="shop-card"] [class*="shop-name"],[class*="shopCard"] [class*="shopName"],'
+    '[class*="shopInfo"] [class*="shopName"],[class*="shop-info"] [class*="shop-name"],'
+    '[class*="shopInfo"] [class*="shopTitle"],[class*="shop-info"] [class*="shop-title"],'
+    '[class*="shopCard"] [class*="title"],[class*="shop-card"] [class*="name"],'
+    '[class*="right-account"] [class*="name"],header [class*="shopName"],header [class*="shop-name"],'
+    'aside [class*="shop-name"],aside [class*="shopName"]'
+)
+
+
 def _identity(page):
-    """Read only public identity DOM, never cookies or authorization codes."""
+    """Use a single consistent visible workspace identity. Ignore generic navigation labels."""
+    names=set()
     for script in (
         """() => {
-            const selectors = ['.shop-menu-accountV1__right-account-top-name', '#shop-base-name', '[data-shop-name]'];
+            const selectors = [SELECTORS];
             return selectors.flatMap(selector => Array.from(document.querySelectorAll(selector))
-                .filter(element => element.getClientRects().length && getComputedStyle(element).visibility === 'visible')
-                .map(element => element.innerText));
-        }""",
-        r"""() => {let t=document.body.innerText;let m=t.match(/(?:店铺名称|当前店铺)[:：]\s*([^\n]{2,80})/);return m&&m[1]}"""):
+                .filter(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible'
+                    && getComputedStyle(el).opacity !== '0' && el.getBoundingClientRect().right>0
+                    && el.getBoundingClientRect().left<innerWidth && el.getBoundingClientRect().top<innerHeight
+                    && el.getBoundingClientRect().bottom>0
+                    && !el.closest('[hidden],[aria-hidden=true]')
+                    && (!el.closest('[role=listbox],[role=menu],.shop-switch-list') ||
+                        el.matches('[aria-selected=true],[data-active=true]')))
+                .map(el => el.getAttribute('data-shop-name') || el.innerText.trim() || el.getAttribute('title')));
+        }""".replace('SELECTORS',json.dumps(_SHOP_NODES)),
+        r"""() => [...document.body.innerText.matchAll(/(?:^|\n)\s*(?:店铺名称|当前店铺|商家名称|当前数据视图)[ \t]*(?:[:：]|\n)[ \t]*([^\n]{2,80})(?=\n|$)/g)].map(m=>m[1])"""):
         try:
-            result = page.evaluate(script)
+            result=page.evaluate(script)
         except Exception:
             continue
-        for value in result if isinstance(result, list) else [result]:
-            if not isinstance(value, str):
-                continue
-            name = value.strip()
-            if (1 < len(name) < 80 and name not in ('京东-欢迎登录','京麦工作台-京东商家一站式工作台','客服','店铺','首页','消息','全部')
-                    and not any(text in name for text in ('密码登录','短信登录','立即登录','开店'))):
-                return {'shopName': name}
-    return {}
+        for value in result if isinstance(result,list) else [result]:
+            if not isinstance(value,str):continue
+            name=value.strip()
+            if (1<len(name)<80 and '\n' not in name and not name.endswith(('...','…'))
+                and name not in ('京东-欢迎登录','京麦工作台-京东商家一站式工作台','客服','店铺','首页','消息','全部',
+                                 '当前店铺','店铺名称','商家名称','店铺信息','店铺概况','店铺数据','切换店铺','店铺管理')
+                and not any(text in name for text in ('密码登录','短信登录','立即登录','开店','://'))):
+                names.add(name)
+        if len(names)>1:return {}
+    return {'shopName':names.pop()} if names else {}
 
 
 def page_identity(page):
@@ -147,22 +174,22 @@ def page_identity(page):
         return {}
     try:
         ids = page.evaluate(r"""(name) => {
-          const elems = [...document.querySelectorAll('.shop-menu-accountV1__right-account-top-name,#shop-base-name,[data-shop-name]')]
+          const elems = [...document.querySelectorAll(SELECTORS)]
             .filter(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible'
-                && el.innerText.trim() === name);
+                && (el.getAttribute('data-shop-name') || el.innerText.trim() || el.getAttribute('title')) === name);
           if (!elems.length) return {};
           const text = document.body.innerText;
           const fields = {};
           for (const [key, attr, label] of [
             ['shopId','data-shop-id',/当前店铺(?:ID|编号)\s*[:：]\s*(\d+)\b/gi],
             ['venderId','data-vender-id',/当前(?:商家|商户)(?:ID|编号)\s*[:：]\s*(\d+)\b/gi]]) {
-            const values = new Set(elems.map(el=>el.getAttribute(attr)).filter(v=>/^\d+$/.test(v)));
+            const values = new Set(elems.map(el=>el.closest('['+attr+']')?.getAttribute(attr)).filter(v=>/^[0-9]+$/.test(v)));
             for (const match of text.matchAll(label)) values.add(match[1]);
             if (values.size > 1) return {ambiguous:true};
             if (values.size === 1) fields[key] = [...values][0];
           }
           return fields;
-        }""",identity['shopName'])
+        }""".replace('SELECTORS',json.dumps(_SHOP_NODES)),identity['shopName'])
     except Exception:
         ids = {}
     if page.url != url or isinstance(ids,dict) and ids.get('ambiguous'):
@@ -242,7 +269,7 @@ class HostConnectionController:
         try:
             self.context=self._playwright.chromium.launch_persistent_context(
                 str(directory), channel=None if self.channel=='chromium' else self.channel,
-                headless=False, accept_downloads=False, timeout=20000,
+                headless=False, no_viewport=True, accept_downloads=False, timeout=20000,
                 offline=local_only, chromium_sandbox=True,
                 args=['--no-first-run','--no-default-browser-check'])
         except Exception as error:
@@ -353,7 +380,7 @@ class HostConnectionController:
         # Do not replace the current pending OAuth page with an unrelated workspace tab.
         if host in {'passport.jd.com','open-oauth.jd.com'} and self.oauth_identity:
             return self._result({'loggedIn':True,'identity':self.oauth_identity,'challenge':''})
-        pages=getattr(self.context,'pages',[])
+        pages=[] if getattr(self,'external_shop',False) is True else getattr(self.context,'pages',[])
         candidates=[self.page,*(p for p in reversed(pages if isinstance(pages,(list,tuple)) else []) if p is not self.page)]
         for page in candidates:
             if page.is_closed():continue
@@ -363,20 +390,38 @@ class HostConnectionController:
             if identity:
                 self.page=page
                 return self._result({'loggedIn':True,'identity':identity,'challenge':''})
-        return self._result({'loggedIn':False,'identity':{},'challenge':''})
+        result={'loggedIn':False,'identity':{},'challenge':''}
+        if host=='shop.jd.com' and urlsplit(url).path.rstrip('/')=='/jdm/home':
+            result['blocker']='workspace-identity-not-found'
+            try:
+                clipped=self.page.evaluate('''() => [...document.querySelectorAll(SELECTORS)].some(el=>{
+                    const r=el.getBoundingClientRect();
+                    return r.width>0 && r.height>0 && (r.x>=innerWidth || r.right<=0 || r.y>=innerHeight)
+                })'''.replace('SELECTORS',json.dumps(_SHOP_NODES)))
+                if clipped is True:result['blocker']='viewport-clipped'
+            except Exception:pass
+        return self._result(result)
 
     def check_workspace_after_login(self):
         """The merchant reported completing login. Reuse the existing page if it did not redirect."""
         if self.page is None or self.page.is_closed():
             return
-        if self._observe().get('loggedIn') or urlsplit(self.page.url).hostname != 'passport.shop.jd.com':
-            return
+        observed=self._observe()
+        if observed.get('loggedIn') or observed.get('challenge'):return observed
+        current=urlsplit(self.page.url)
+        if current.scheme!='https':return observed
         from playwright.sync_api import Error as PlaywrightError
         try:
-            self.page.goto(WORKSPACE_URL, wait_until='domcontentloaded', timeout=10000)
+            if current.hostname=='passport.shop.jd.com':
+                self.page.goto(WORKSPACE_URL, wait_until='domcontentloaded', timeout=10000)
+                return observed  # The worker immediately reads the redirected page.
+            elif current.hostname=='shop.jd.com' and current.path.rstrip('/')=='/jdm/home':
+                self.page.reload(wait_until='domcontentloaded',timeout=6000)
+            else:return observed
         except PlaywrightError:
             # A network change can race the redirect; subsequent polls only read the current pages.
             pass
+        return self._observe()
 
     def _open_oauth(self,action):
         self._launch()

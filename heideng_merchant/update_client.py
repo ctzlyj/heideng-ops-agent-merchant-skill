@@ -212,7 +212,7 @@ def usage(state, action, task_id, *, components=None, receipt=None, loaded_versi
         if action == "end":
             if old: old["active"] = False; atomic_json(path, old)
             return old or {"active": False}
-        if old and not Path(old['packageRoot']).is_dir():
+        if old and old.get('packageRoot') and not Path(old['packageRoot']).is_dir():
             if old.get('active') or old.get('recoveryReceipt') or action!='begin':
                 raise SafetyError('requested-loaded-version-snapshot-unavailable')
             old=None
