@@ -201,6 +201,8 @@ def handle(state,args):
             key=prices.key_for(state,True)
             handler={'quote':_offer,'submit':_submit,'status':_existing,'download':_existing}[args.action]
             result=handler(state,key,args)
+        from . import feedback
+        feedback.media_receipt(args,result)
         print(json.dumps(result,ensure_ascii=False,allow_nan=False))
         if result.get('status') in ('failed','unknown') or (result.get('job')or{}).get('status')=='failed':return 2
         if args.action=='download' and 'file' not in result:return 4

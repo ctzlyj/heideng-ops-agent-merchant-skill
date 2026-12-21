@@ -12,6 +12,7 @@
     "references/agent-api.md",
     "references/merchant-playbook.md",
     "heideng_merchant/feedback.py",
+    "heideng_merchant/update_cleanup.py",
     "heideng_merchant/feedback_protocol.py",
     "scripts/feedback_worker.py",
     "references/feedback.md",

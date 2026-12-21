@@ -52,6 +52,7 @@ def merchant_key():
 
 class MerchantImageClient:
     def __init__(self, key=None, model=MODEL, *, recovery_only=False):
+        self.model = model
         self.recovery_only = recovery_only
         if not recovery_only:
             _check_image_access()
@@ -67,6 +68,16 @@ class MerchantImageClient:
         return self.client.recover_operation(operation_id, size=size)
 
     def edit(self, *, prompt, images, size='1024x1024', operation_id=None):
+        from . import feedback
+        try:
+            data=self._edit(prompt=prompt,images=images,size=size,operation_id=operation_id)
+        except ImageDeliveryError as error:
+            feedback.image_result(self.model,error.category,error.disposition)
+            raise
+        feedback.image_result(self.model)
+        return data
+
+    def _edit(self, *, prompt, images, size='1024x1024', operation_id=None):
         if self.recovery_only:
             raise SafetyError('read-only image recovery cannot generate')
         _check_image_access()

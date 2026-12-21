@@ -162,6 +162,6 @@ def error_summary(error):
     else:
         kind='agent-diagnosis';message='任务尚未完成，Agent应查看原任务状态与脱敏技术原因，先诊断处理。'
     from . import feedback
-    feedback.write_note({'issue':kind})
+    feedback.write_note({'issue':kind,'reason':feedback.reason_for(error)})
     return {'kind':kind,'message':message,'needsMerchantAction':kind=='merchant-decision',
             'needsAgentAction':kind!='merchant-decision','retryAllowed':False,'technicalReason':redact(str(error))}

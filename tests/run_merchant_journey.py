@@ -187,7 +187,7 @@ def main():
         existing_server = {'command': 'fixture-only', 'disabled': True}
         connector_config.write_text(json.dumps({'mcpServers': {'other': existing_server}}), encoding='utf-8')
         installed = json.loads(run([ROOT/'install.py','--home',home,'--state',state,'--host','workbuddy',
-                                    '--offline','--no-auto-update']))
+                                    '--offline','--no-auto-update','--no-feedback']))
         assert installed['version'] == (ROOT/'VERSION').read_text().strip()
         target = home/'.workbuddy/skills/heideng-ops-agent-merchant'
         assert installed['chatFeeConfirmation']['status'] == 'registered'

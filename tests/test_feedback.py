@@ -19,27 +19,23 @@ class FeedbackTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
 
     def opt(self,value=True):
-        fb.offer(self.state,manual=True)
-        with patch.object(fb,'ask',return_value=value):
-            fb.dialog(self.state, self.spawn.call_args.args[-1])
+        if value:fb.enable(self.state)
+        else:fb.disable(self.state)
 
-    def test_no_data_before_consent_decline_and_no_repeat(self):
+    def test_uninstalled_source_does_not_send_or_default(self):
         self.assertEqual(fb.watch(self.state,self.args,lambda:3),3)
-        self.assertEqual(fb.status(self.state)['queued'],0)
-        self.spawn.assert_not_called()
-        fb.offer(self.state,manual=True)
-        with patch.object(fb,'ask',return_value=False):
-            fb.dialog(self.state,self.spawn.call_args.args[-1])
-        fb.watch(self.state,self.args,lambda:0)
-        self.assertEqual(self.spawn.call_count,1)
         self.assertFalse(fb.status(self.state)['enabled'])
+        self.spawn.assert_not_called()
+        self.opt(False)
+        fb.watch(self.state,self.args,lambda:0)
+        self.spawn.assert_not_called()
 
-    def test_opt_in_does_not_include_earlier_work_or_reopen(self):
+    def test_enable_idempotent_no_retroactive_collection(self):
         self.opt()
-        self.assertEqual(fb.status(self.state)['queued'],0)
-        fb.offer(self.state)
-        self.assertEqual(self.spawn.call_count,1)
-        self.assertTrue(fb.status(self.state)['enabled'])
+        original=fb._read(self.state)
+        self.opt()
+        self.assertEqual(fb._read(self.state),original)
+        self.spawn.assert_not_called()
 
     def test_withdrawal_clears_queue_and_revokes_inflight(self):
         self.opt()
@@ -55,13 +51,6 @@ class FeedbackTests(unittest.TestCase):
         with patch.object(fb,'post')as post:
             fb.flush(self.state)
             post.assert_not_called()
-
-    def test_stale_dialog_cannot_enable(self):
-        fb.offer(self.state,manual=True)
-        nonce=self.spawn.call_args.args[-1]
-        fb.disable(self.state)
-        with patch.object(fb,'ask',return_value=True):fb.dialog(self.state,nonce)
-        self.assertFalse(fb.status(self.state)['enabled'])
 
     def test_redaction_and_fixed_fields(self):
         self.opt()
@@ -88,7 +77,7 @@ class FeedbackTests(unittest.TestCase):
         original=fb.pending(self.state)
         with patch.object(fb,'post',side_effect=OSError):fb.flush(self.state)
         self.assertEqual(fb.pending(self.state),original)
-        with patch.object(fb,'post',return_value=True)as p:
+        with patch.object(fb,'post',return_value=True)as p, patch.object(fb.time,'time',return_value=time.time()+901):
             fb.flush(self.state)
             self.assertEqual(p.call_args.args[0],original[0])
         self.assertFalse(fb.pending(self.state))
@@ -137,7 +126,7 @@ class FeedbackTests(unittest.TestCase):
     def test_foreign_target_does_not_prompt(self):
         atomic_json(self.state/'updates/settings.json',{'host':'workbuddy','target':'another-install'})
         fb.watch(self.state,self.args,lambda:0)
-        fb.offer(self.state,manual=True)
+        self.assertFalse(fb.enable(self.state)["enabled"])
         self.spawn.assert_not_called()
 
     def test_new_install_and_first_use_after_upgrade_are_silent(self):
@@ -195,12 +184,8 @@ class FeedbackTests(unittest.TestCase):
             self.assertFalse(fb.pending(self.state))
         self.spawn.assert_not_called()
 
-    def test_stale_automatic_offer_cannot_be_launched_after_upgrade(self):
-        atomic_json(self.state/'feedback/choice.json',{'policy':1,'choice':'pending','nonce':'1'*32,'asked':time.time()})
-        with patch.object(fb,'ask',return_value=True)as ask:
-            fb.dialog(self.state,'1'*32)
-        ask.assert_not_called()
-        self.assertFalse(fb.status(self.state)['enabled'])
+    def test_no_dialog_code(self):
+        self.assertFalse(hasattr(fb,'dialog') or hasattr(fb,'ask'))
 
     def test_errors_never_leave_raw_text(self):
         from heideng_merchant.merchant_experience import error_summary

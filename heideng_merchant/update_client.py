@@ -104,7 +104,7 @@ def status(state):
     value = settings(state)
     target = Path(value["target"]); installed = verify_install(target)
     value['channel']=channel_name(value)
-    return {k: value.get(k) for k in ("enabled", "channel", "status", "nextCheckAt", "failures", "error", "candidate", "lastCheckAt", "hostRefreshRequired", "notice")} | {"diskVersion": installed.get("version"), "localInstallationValid": installed["valid"], "activeUsage": active_usage(state), "loadedContent": "not-inferred-from-disk; loaded-version-is-host-usage-reported; next-task-refresh-is-host-controlled", "privateAccess": "this-computer-user-Git-helper; no-maintainer-token"}
+    return {"cleanup":read_json(area(state)/"cleanup.json",{})} | {k: value.get(k) for k in ("enabled", "channel", "status", "nextCheckAt", "failures", "error", "candidate", "lastCheckAt", "hostRefreshRequired", "notice")} | {"diskVersion": installed.get("version"), "localInstallationValid": installed["valid"], "activeUsage": active_usage(state), "loadedContent": "not-inferred-from-disk; loaded-version-is-host-usage-reported; next-task-refresh-is-host-controlled", "privateAccess": "this-computer-user-Git-helper; no-maintainer-token"}
 
 def set_enabled(state, enabled):
     with FileLock(area(state) / "settings.lock"):
@@ -212,6 +212,10 @@ def usage(state, action, task_id, *, components=None, receipt=None, loaded_versi
         if action == "end":
             if old: old["active"] = False; atomic_json(path, old)
             return old or {"active": False}
+        if old and not Path(old['packageRoot']).is_dir():
+            if old.get('active') or old.get('recoveryReceipt') or action!='begin':
+                raise SafetyError('requested-loaded-version-snapshot-unavailable')
+            old=None
         if old:
             old.update(active=True, expiresAt=time.time() + LEASE_SECONDS)
             if receipt: old["recoveryReceipt"] = str(Path(receipt).resolve())
@@ -262,7 +266,10 @@ def apply(state, *, source=None):
         capture_previous_version(state, Path(s["target"]))
         atomic_json(area(state) / "installed-release.json", release)
         s = settings(state); s.update(status="installed", hostRefreshRequired=True, candidate=None); save_settings(state, s)
-        return result | {"currentHostTaskChanged": False, "nextTaskRefreshRequired": True}
+        from .feedback import initialize
+        from .update_cleanup import collect
+        return result | {"currentHostTaskChanged": False, "nextTaskRefreshRequired": True,
+                         "taskFeedback":initialize(state,Path(s['target'])),"cleanup":collect(state)}
 
 def recover(state, *, source=None, confirm=False):
     if not confirm: raise SafetyError("controlled-recovery-confirmation-required")
@@ -291,8 +298,12 @@ def recover_switch(state):
 def maybe_schedule(state):
     root = area(state); s = read_json(root / "settings.json", {})
     if not s.get("enabled") or active_usage(state): return
+    from .update_cleanup import due
+    maintenance=due(state)
+    if not s.get("enabled") and not maintenance:return
     idle_download = s.get("status") == "downloaded" and not active_usage(state)
-    if not idle_download and time.time() < s.get("nextCheckAt", 0): return
+    local_only=not idle_download and time.time() < s.get("nextCheckAt", 0)
+    if local_only and not maintenance:return
     try:
         with FileLock(root / "schedule.lock", timeout=.01):
             s = settings(state)
@@ -300,7 +311,7 @@ def maybe_schedule(state):
             s["scheduledUntil"] = time.time() + 600; save_settings(state, s)
         from .runtime_dependencies import runtime_python
         target = Path(s["target"])
-        subprocess.Popen([str(runtime_python(state)), "-I", "-B", str(target / "scripts/update_worker.py"), "--state", str(Path(state).resolve())], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=__import__("heideng_merchant.update_catalog", fromlist=["git_environment"]).git_environment(), creationflags=(subprocess.CREATE_NO_WINDOW | 0x00000008) if os.name == "nt" else 0, start_new_session=(os.name != 'nt'))
+        subprocess.Popen([str(runtime_python(state)), "-I", "-B", str(target / "scripts/update_worker.py"), "--state", str(Path(state).resolve()), *(["--cleanup-only"] if local_only else [])], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=__import__("heideng_merchant.update_catalog", fromlist=["git_environment"]).git_environment(), creationflags=(subprocess.CREATE_NO_WINDOW | 0x00000008) if os.name == "nt" else 0, start_new_session=(os.name != 'nt'))
     except (SafetyError, OSError): pass  # Product tasks remain usable if updater cannot run.
 
 

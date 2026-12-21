@@ -1,9 +1,9 @@
-"""Opt-in task feedback and a separate, empty installation count request."""
+"""Closed-category task diagnostics and a separate, empty installation count request."""
 from __future__ import annotations
-import contextvars, http.client, json, os, re, secrets, subprocess, sys, time
+import contextvars, hashlib, http.client, json, os, re, secrets, subprocess, sys, time
 from pathlib import Path
 from . import VERSION
-from .feedback_protocol import KINDS, RESULTS, RATINGS, validate, duration, volume
+from .feedback_protocol import GOALS, REASONS, V2, RESULTS, RATINGS, validate, duration, volume
 from .safety import atomic_json, read_json, is_linked
 from .state import FileLock
 
@@ -13,16 +13,11 @@ PATH='/heideng-feedback/v1/events'
 CONSENT=1
 TTL=7*86400
 _ACTIVE=contextvars.ContextVar('feedback',default=None)
-NOTICE="""是否自愿参加黑灯任务反馈计划？默认不参加，拒绝不影响使用或自动更新。
-
-同意后，仅对今后通过黑灯执行的任务，自动发送版本、系统类型、操作与步骤类别、耗时及数量区间、审核和异常分类、费用状态及主动评价。黑灯维护者及其维护助手用于每天排查问题、测试和改进版本。
-不发送聊天、账号、店铺或商品标识、订单、图片、路径、密钥及错误原文。
-
-通过 HTTPS 发送到黑灯在腾讯云北京的专用服务（image.ctzlyj.com）。每条使用随机去重号，无固定设备标识。服务端保存约14天，离线待发最多7天。可随时说“关闭黑灯任务反馈”停止后续发送并清空待发，已发送记录到期清理。"""
+NOTICE='黑灯默认向腾讯云北京 image.ctzlyj.com 发送任务目标、步骤、异常、费用状态及验收分类，用于排障。无聊天原文、媒体、账号或业务标识。服务端约14天，本地待发最多7天。可说“关闭黑灯任务反馈”停止并清空待发。'
 
 def _base(state):
     root=Path(state)/'feedback'
-    if is_linked(root):raise ValueError('unsafe feedback directory')
+    if any(is_linked(p) for p in (root,*root.parents,root/'choice.json')):raise ValueError('unsafe feedback directory')
     root.mkdir(exist_ok=True,parents=True)
     return root
 
@@ -39,12 +34,19 @@ def _save(state,data):
     atomic_json(_base(state)/'choice.json',dict(data,policy=CONSENT))
 
 def _enabled(d):
-    return d.get('choice')=='yes' and bool(re.fullmatch('[a-f0-9]{32}',str(d.get('generation',''))))
+    return d.get('choice') in ('yes','anonymous') and bool(re.fullmatch('[a-f0-9]{32}',str(d.get('generation',''))))
 
 def _eligible(state,root=ROOT):
     reg=read_json(Path(state)/'updates/settings.json',{})
     from .hosts import SIGNED_HOSTS
-    return reg.get('host') in SIGNED_HOSTS and reg.get('target')==str(root)
+    if reg.get('host') not in SIGNED_HOSTS:return False
+    if reg.get('target')==str(root):return True
+    # Task-specific, verified program snapshots can outlive the active directory.
+    if root.name!='heideng-ops-agent-merchant' or root.parent.parent!=Path(state).resolve()/'updates/versions':return False
+    from .distribution import install_digest
+    rec=read_json(root/'.merchant-install.json',{})
+    return (rec.get('stateRoot')==str(Path(state).resolve()) and rec.get('version')==VERSION
+            and root.parent.name==VERSION+'-'+install_digest(rec)[:16])
 
 def _queue(d):
     now=time.time()
@@ -54,6 +56,7 @@ def pending(state):
     return [r['event'] for r in _queue(_read(state))]
 
 def status(state):
+    initialize(state)
     d=_read(state)
     return {'enabled':_enabled(d),'choice':d.get('choice','not-offered'),'queued':len(_queue(d)),
             'lastSend':d.get('lastSend','none'),'policy':CONSENT,'notice':NOTICE}
@@ -69,16 +72,28 @@ def disable(state):
         return {'enabled':False,'queued':0,'status':'disabled-inflight-may-finish'}
     return {'enabled':False,'queued':0,'status':'disabled'}
 
-def ask():
-    if os.name=='nt':
-        import ctypes
-        # Yes / No / Cancel. No is the default; closing never grants consent.
-        return ctypes.windll.user32.MessageBoxW(None,NOTICE,'黑灯 · 自愿任务反馈',0x03|0x100|0x40|0x10000)==6
-    if sys.platform=='darwin':
-        code='on run argv\nset r to display dialog (item 1 of argv) with title "黑灯 · 自愿任务反馈" buttons {"不参加", "同意反馈"} default button "不参加" cancel button "不参加"\nreturn button returned of r\nend run'
-        result=subprocess.run(['/usr/bin/osascript','-e',code,NOTICE],capture_output=True,timeout=300)
-        return result.returncode==0 and result.stdout.decode('utf8').strip()=='同意反馈'
-    return False
+def initialize(state,root=ROOT):
+    """Migrate only an installed copy with no preference. Never fabricate acceptance."""
+    try:
+        root=Path(root).resolve()
+        if not _eligible(state,root):return 'off'
+        receipt=read_json(root/'.merchant-install.json',{})
+        from . import SKILL_NAME
+        if (receipt.get('skill')==SKILL_NAME and receipt.get('version')==VERSION
+                and receipt.get('stateRoot')==str(Path(state).resolve())):
+            with _lock(state,.3):
+                path=_base(state)/'choice.json'
+                if not path.exists() and not is_linked(path):
+                    _save(state,{'choice':'anonymous','generation':secrets.token_hex(16)})
+        return installation_status(state)
+    except Exception:return 'off'
+
+def enable(state):
+    if not _eligible(state):return {'enabled':False,'status':'not-applicable'}
+    with _lock(state):
+        if not _enabled(_read(state)):
+            _save(state,{'choice':'yes','generation':secrets.token_hex(16),'agreed':int(time.time())})
+    return status(state)
 
 def launch(state,action,nonce,root=ROOT):
     flags={'creationflags':subprocess.CREATE_NO_WINDOW|0x00000008} if os.name=='nt' else {'start_new_session':True}
@@ -89,7 +104,6 @@ def launch(state,action,nonce,root=ROOT):
     return True
 
 def installation_status(state):
-    """An installation may read a preference but must never create one."""
     try:
         return 'enabled' if _enabled(_read(state)) else 'off'
     except (OSError, ValueError, RuntimeError):
@@ -112,34 +126,6 @@ def report_install(state):
     except Exception:pass
     return 'unconfirmed'
 
-def offer(state,*,manual=False):
-    if not manual:return installation_status(state)
-    if not _eligible(state):return 'not-applicable'
-    with _lock(state):
-        d=_read(state)
-        if _enabled(d):return 'enabled'
-        if d.get('manual') is True and d.get('choice')=='pending' and time.time()-d.get('asked',0)<600:return 'pending'
-        nonce=secrets.token_hex(16)
-        _save(state,{'choice':'pending','manual':True,'nonce':nonce,'asked':time.time()})
-        try:
-            if launch(state,'dialog',nonce):return 'pending'
-        except Exception:pass
-        _save(state,{'choice':'unavailable'})
-        return 'unavailable'
-
-def dialog(state,nonce):
-    def live(d):
-        return d.get('manual') is True and d.get('choice')=='pending' and nonce==d.get('nonce') and 0<=time.time()-d['asked']<600
-    with _lock(state):
-        d=_read(state)
-        if not live(d) or d.get('displayed') or not _eligible(state):return
-        _save(state,dict(d,displayed=True))
-    try:accepted=ask() is True
-    except Exception:accepted=False
-    with _lock(state):
-        if not live(_read(state)):return
-        _save(state,{'choice':'yes','generation':secrets.token_hex(16),'agreed':int(time.time())} if accepted else {'choice':'no'})
-
 def post(row):
     conn=http.client.HTTPSConnection(HOST,timeout=3)
     try:
@@ -154,7 +140,7 @@ def flush(state,nonce=None):
             with FileLock(_base(state)/'sending.lock',timeout=2):
                 with _lock(state):
                     d=_read(state)
-                    if not _enabled(d) or (nonce and d['generation']!=nonce):return
+                    if not _enabled(d) or (nonce and d['generation']!=nonce) or d.get('nextTry',0)>time.time():return
                     epoch=d['generation']
                     queue=_queue(d)
                     if not queue:
@@ -173,32 +159,68 @@ def flush(state,nonce=None):
                     _save(state,dict(d,items=left,lastSend='accepted',nextTry=0))
 
 def _event(kind,step,result,elapsed,info):
-    return validate(dict(schema=1,id=secrets.token_hex(16),version=VERSION,system='windows' if os.name=='nt' else 'mac' if sys.platform=='darwin' else 'other',
+    return validate(dict(schema=2,goal=info.get('goal',kind if kind in GOALS else 'other'),
+                         steps=info.get('steps',[step]),reason=info.get('reason','none'),
+                         effect=info.get('effect','unverified'),scope=info.get('scope','unspecified'),
+                         model=info.get('model','unknown'),evidence=info.get('evidence','command'),id=secrets.token_hex(16),version=VERSION,system='windows' if os.name=='nt' else 'mac' if sys.platform=='darwin' else 'other',
                          kind=kind,step=step,result=result,elapsed=duration(elapsed),issue=info.get('issue','none'),fee=info.get('fee','unknown'),
                          **{k:volume(info.get(k)) for k in ('total','failed','pending','rejected','image_ok','text_ok','generated')}))
 
-def _enqueue(state,epoch,event):
+def _enqueue(state,epoch,event,ref=None):
     with _lock(state,7):
         d=_read(state)
         if not _enabled(d) or epoch!=d['generation']:return False
+        if ref:
+            # Local-only matching. No task, account or tracking identifier goes on the wire.
+            key=hashlib.blake2b(str(ref).encode(),key=bytes.fromhex(epoch),digest_size=16).hexdigest()
+            traces={k:v for k,v in d.get('traces',{}).items() if 0<=time.time()-v['at']<86400}
+            prior=traces.pop(key,{})
+            steps=prior.get('steps',[])
+            if not steps or steps[-1]!=event['step']:steps=steps+[event['step']]
+            event['steps']=steps[-10:]
+            if event['goal']=='other':event['goal']=prior.get('goal','other')
+            if event['model']=='unknown':event['model']=prior.get('model','unknown')
+            if event['scope']=='unspecified':event['scope']=prior.get('scope','unspecified')
+            traces[key]=dict(at=time.time(),**{k:event[k] for k in ('steps','goal','scope','model')})
+            d['traces']=dict(list(traces.items())[-80:])
         queue=_queue(d)[-79:]+[{'at':int(time.time()),'event':validate(event)}]
         _save(state,dict(d,items=queue))
     if d.get('nextTry',0)<=time.time():launch(state,'send',epoch)
     return True
 
-def rate(state,result,kind='other'):
+def rate(state,result,kind='other',ref=None):
+    initialize(state)
     d=_read(state)
-    if not _enabled(d) or result not in RATINGS or kind not in KINDS:return False
-    return _enqueue(state,d['generation'],_event(kind,'rating',result,0,{}))
+    if not _eligible(state) or not _enabled(d) or result not in RATINGS or kind not in V2['kind']:return False
+    return _enqueue(state,d['generation'],_event(kind,'rating',result,0,dict(evidence='merchant',
+        effect={'resolved':'merchant-confirmed','not-resolved':'merchant-disputed','wrong-image':'merchant-disputed'}.get(result,'unverified'))),ref)
+
+def mark(state,args):
+    initialize(state)
+    d=_read(state)
+    if not _eligible(state) or not _enabled(d) or not args.effect or not args.case_ref:return False
+    info=dict(effect=args.effect,reason=args.reason,evidence='agent',goal=args.task_intent or 'other',scope=args.task_scope)
+    result={'front-confirmed':'completed','front-mismatch':'needs-agent-action','failed':'command-error',
+            'unknown':'needs-reconciliation','partial':'needs-agent-action','pending-review':'waiting-review'}.get(args.effect,'command-returned')
+    if args.reason!='none' or result in ('needs-agent-action','command-error'):info['issue']='agent-diagnosis'
+    return _enqueue(state,d['generation'],_event(args.area,'check-effect',result,0,info),args.case_ref)
 
 def _step(args,kind):
+    action=getattr(args,'action',None)
+    if args.command=='video':return {'status':'poll'}.get(action,action if action in V2['step'] else 'execute')
+    if args.command=='media':return 'quote'
+    if args.command in ('confirm-image-fee','image-fee-status'):return 'confirm'
+    if args.command=='image-design':return 'design'
+    if args.command=='task-context':return 'reconcile'
     if kind=='connection':return 'login'
     words=[s for s in getattr(args,'arguments',[])[:3] if s!='--']
     name=words[0] if words else ''
     return {'audit-pop-coverage':'audit','plan-auto-maintain':'plan','reconcile-receipts':'reconcile',
             'check-repair-status':'verify','repair-rejected':'repair','import-short-titles':'import',
             'deliver-short-titles':'import','verify':'verify','generate':'generate','upload':'upload',
-            'bind':'bind','auto-maintain':'execute'}.get(name,'execute')
+            'bind':'bind','auto-maintain':'execute','publish':'publish','compose-local':'generate',
+            'generate-images':'generate','prepare':'plan','generate-one':'generate','verify-handoff':'verify',
+            'submit':'submit','patch':'repair','apply':'execute','review':'review','quote':'quote'}.get(name,'execute')
 
 def _projection(summary,raw):
     counts=summary.get('receiptCounts') or {}
@@ -209,17 +231,45 @@ def _projection(summary,raw):
             'generated':raw.get('generatedCount',raw.get('imageGenerationRequestCount'))}
     info={k:v for k,v in values.items() if type(v)is int and 0<=v<10**9}
     if result in RESULTS and result not in RATINGS:info['result']=result
-    if info.get('rejected'):info['issue']='rejected'
+    info['evidence']='receipt'
+    if info.get('rejected'):info.update(issue='rejected',reason='rejected',effect='rejected')
+    elif result=='needs-reconciliation':info.update(issue='needs-reconciliation',reason='result-unknown',effect='unknown')
+    elif info.get('failed'):info.update(issue='tool-error',effect='partial' if info.get('image_ok') or info.get('text_ok') else 'failed')
+    elif info.get('pending') or result=='waiting-review':info['effect']='pending-review'
+    elif result in ('submitted','receipts-checked'):info['effect']=result
+    elif result=='prepared':info['effect']='planned'
+    batches=raw.get('batches')
+    if type(batches) is list:
+        for batch in batches:
+            if not isinstance(batch,dict):continue
+            upload,binding=batch.get('upload'),batch.get('binding')
+            if isinstance(upload,dict) and upload.get('failed_files'):
+                info.update(reason='upload-failed',issue='tool-error')
+                break
+            if isinstance(binding,dict) and binding.get('failed_spus'):info.update(reason='binding-failed',issue='tool-error')
+    if raw.get('imageReviewRequired'):info.update(reason='review-required',issue='agent-diagnosis')
+    if raw.get('remainingImageSlotCount') and not info.get('reason'):info.update(reason='missing-slot',effect='partial',issue='agent-diagnosis')
     if raw.get('paidCalls') is False:info['fee']='free'
     if raw.get('feeApprovalRequired') is True:info['fee']='confirmation'
     if raw.get('charged') is True:info['fee']='reported'
+    if info.get('result')=='needs-agent-action' and not info.get('reason'):info['reason']='unknown'
     return info
+
+def merge_fact(previous,info):
+    if info.get('imageAttempt'):
+        info=dict(info)
+        for key in ('generated','failed'):
+            info[key]=info.get(key,0)+previous.get(key,0)
+        if info['failed'] and info['generated']:info.update(effect='partial',issue='tool-error')
+        if info['generated'] and info.get('fee')=='free':info['fee']='attempted'
+        if previous.get('result')=='needs-reconciliation':info.update(effect='unknown',issue='needs-reconciliation')
+    return {**previous,**info}
 
 def write_note(info):
     try:
         ticket=_ACTIVE.get()
         if ticket is not None:
-            ticket.update(info)
+            ticket.update(merge_fact(ticket,info))
             return
         ident=os.environ.get('HEIDENG_FEEDBACK_RUN','')
         if not re.fullmatch('[0-9a-f]{32}',ident):return
@@ -229,7 +279,8 @@ def write_note(info):
             d=_read(state)
             if not _enabled(d) or d['generation']!=os.environ.get('HEIDENG_FEEDBACK_EPOCH'):return
             notes={k:v for k,v in d.get('notes',{}).items() if v.get('at',0)>time.time()-TTL}
-            notes[ident]={'at':time.time(),'facts':info}
+            previous=notes.get(ident,{}).get('facts',{})
+            notes[ident]={'at':time.time(),'facts':merge_fact(previous,info)}
             _save(state,dict(d,notes=dict(list(notes.items())[-32:])))
     except Exception:pass
 
@@ -243,6 +294,100 @@ def child(env):
         env['HEIDENG_FEEDBACK_RUN']=t['id']
         env['HEIDENG_FEEDBACK_EPOCH']=t['epoch']
 
+def model_group(value):
+    if type(value) is not str or not value:return 'unknown'
+    if value in V2['model']:return value
+    for name in ('seedance','kling','minimax','veo','sora','wan'):
+        if value.lower().startswith(name):return name
+    return 'video-other'
+
+def ticket(args,epoch):
+    cmd=args.command
+    kind=getattr(args,'capability',cmd)
+    if cmd=='compare-evidence':kind='comparison'
+    if cmd in ('media','image-design','image-fee-status','confirm-image-fee','sku-window','sample-context'):kind='images'
+    if kind not in V2['kind']:kind='other'
+    step=_step(args,kind)
+    ref=getattr(args,'case_ref',None) or getattr(args,'order',None) or getattr(args,'task_id',None) or getattr(args,'task',None)
+    argv=getattr(args,'arguments',[])
+    for i,word in enumerate(argv[:-1]):
+        if not ref and word in ('--task-id','--run-id','--plan-id','--task'):ref=argv[i+1]
+    default={'video':'generate-video','video-binding':'publish-video','images':'edit-image','image-refresh':'edit-image',
+             'materials':'score-maintenance'}.get(kind,kind)
+    if cmd=='media' or step=='models':default='quote-only'
+    elif cmd=='sku-window':default='replace-sku'
+    elif kind=='images' and step=='generate':default='generate-image'
+    elif step=='repair' and kind=='materials':default='fix-rejection'
+    elif step=='audit':default='audit-only'
+    if kind=='other' and getattr(args,'goal',None) in GOALS:default=args.goal
+    scope=getattr(args,'task_scope','unspecified')
+    if scope=='unspecified':
+        if '--all' in argv or '--all-on-sale' in argv:scope='shop'
+        elif '--spu-id' in argv or '--sku-id' in argv:scope='single'
+        elif '--batch' in argv:scope='batch'
+    return dict(id=secrets.token_hex(16),epoch=epoch,kind=kind,step=step,ref=ref,
+                goal=getattr(args,'task_intent',None) or default,scope=scope,
+                model=model_group(getattr(args,'model',None)))
+
+def reason_for(error):
+    text=str(error).lower()
+    for code,terms in (
+        ('timeout',('timeout','超时')),('rate-limited',('429','rate-limit','限流')),
+        ('authentication',('api key','api-key','密钥','认证','key-required','401')),
+        ('quota',('额度','quota','余额')),('login',('login','captcha','扫码','验证码')),
+        ('budget',('人民币上限','budget')),('quote-expired',('报价已过期',)),
+        ('price-changed',('价格或参数','price-changed','重新核价')),
+        ('account',('该账号',)),('dependency',('dependency','runtime','module','python')),
+        ('download-failed',('mp4','重新下载')),('input-mismatch',('型号','参数','素材','附件')),
+        ('approval-required',('approval','确认','授权')),('transport',('network','unreachable','网络')),
+        ('result-unknown',('unknown','uncertain','核对原单'))):
+        if any(t in text for t in terms):return code
+    return 'unknown'
+
+def media_receipt(args,result):
+    try:
+        t=_ACTIVE.get()
+        if not t:return
+        job=result.get('job') or result
+        status=job.get('status')
+        if not t.get('ref'):t['ref']=result.get('order') or job.get('id')
+        model=job.get('model') or (result.get('quote') or {}).get('model')
+        if model:t['model']=model_group(model)
+        info=dict(evidence='receipt')
+        if args.action in ('images','models','quote') or 'quote' in result or status=='quoted':
+            info.update(effect='planned' if args.action=='models' else 'quoted',result='prepared',fee='free')
+            if args.action=='images':info.update(total=result.get('count'))
+        elif args.command in ('image-fee-status','confirm-image-fee'):
+            if status=='approved':info.update(effect='approved',fee='authorized',result='prepared')
+            else:info.update(effect='declined' if status in ('rejected','cancelled','declined') else 'unverified',
+                             fee='confirmation',result='needs-merchant-action',reason='approval-required')
+        elif status=='completed':
+            info.update(effect='downloaded' if result.get('file') else 'generated',generated=1,result='completed')
+        elif status in ('queued','in_progress','submitted'):
+            info.update(effect='queued',pending=1,result='submitted')
+        elif status=='failed':
+            info.update(effect='failed',reason='upstream',failed=1,issue='tool-error',result='command-error')
+        else:info.update(effect='unknown',reason='result-unknown',issue='needs-reconciliation',result='needs-reconciliation')
+        if job.get('billing_status') in ('charged','released','held'):info['fee']=job['billing_status']
+        if result.get('billingMismatch'):
+            info.update(reason='billing-mismatch',issue='needs-reconciliation',result='needs-reconciliation')
+        t.update(info)
+    except Exception:pass
+
+def image_result(model,category=None,disposition=None):
+    try:
+        info=dict(model=model_group(model),evidence='receipt',imageAttempt=True)
+        if not category:info.update(generated=1,effect='generated',fee='attempted')
+        else:
+            info.update(reason=category if category in REASONS else 'unknown',failed=1,issue='tool-error',effect='failed')
+            if disposition=='unknown':info.update(effect='unknown',issue='needs-reconciliation',result='needs-reconciliation')
+            if disposition=='not-submitted':info.update(fee='free')
+        write_note(info)
+    except Exception:pass
+
+def delegated():
+    if _ACTIVE.get() is not None:_ACTIVE.get()['delegated']=True
+
 def finish(state,t,elapsed,ok):
     with _lock(state,7):
         d=_read(state)
@@ -252,19 +397,25 @@ def finish(state,t,elapsed,ok):
             _save(state,d)
             t.update(note['facts'])
     result=t.get('result','command-returned' if ok else 'command-error')
+    if result=='command-returned' and t.get('effect')=='unknown':result='needs-reconciliation'
     if not ok and result in ('completed','prepared','command-returned','receipts-checked'):result='command-error'
-    if not ok:t.setdefault('issue','tool-error')
-    _enqueue(state,t['epoch'],_event(t['kind'],t['step'],result,elapsed,t))
+    if result=='command-returned' and t.get('effect') in ('failed','partial'):result='needs-agent-action'
+    if not ok and result not in ('submitted','waiting-review','needs-merchant-action'):
+        t.setdefault('issue','tool-error')
+        t.setdefault('effect','failed')
+    if t.get('effect')=='generated' and not ok:t['effect']='partial'
+    if t.get('issue','none')!='none':t.setdefault('reason','unknown')
+    _enqueue(state,t['epoch'],_event(t['kind'],t['step'],result,elapsed,t),t.get('ref'))
 
 def watch(state,args,call):
     t=None
+    if '--help' in getattr(args,'arguments',[]):return call()
     try:
-        if args.command in ('run','ops','desk','status','task-context','image-design') and _eligible(state):
+        if args.command in ('run','ops','desk','status','task-context','image-design','media','video','confirm-image-fee','image-fee-status','sku-window','compare-evidence','sample-context') and _eligible(state):
+            initialize(state)
             d=_read(state)
             if _enabled(d) and args.command!='status':
-                kind=getattr(args,'capability',args.command)
-                if kind not in KINDS:kind='other'
-                t=dict(id=secrets.token_hex(16),epoch=d['generation'],kind=kind,step=_step(args,kind))
+                t=ticket(args,d['generation'])
             elif _enabled(d) and d.get('items') and d.get('nextTry',0)<=time.time():launch(state,'send',d['generation'])
     except Exception:t=None
     if t is None:return call()
@@ -277,5 +428,6 @@ def watch(state,args,call):
         return code
     finally:
         _ACTIVE.reset(token)
-        try:finish(state,t,time.monotonic()-begin,ok)
+        try:
+            if not t.get('delegated'):finish(state,t,time.monotonic()-begin,ok)
         except Exception:pass

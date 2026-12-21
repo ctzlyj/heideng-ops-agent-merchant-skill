@@ -10,15 +10,21 @@ from .mature_runtime import ROUTES, MatureSourceUnavailable, run, status
 def build_parser():
     parser = argparse.ArgumentParser(description='黑灯商家版：复用成熟业务 Skill')
     parser.add_argument('--state', type=Path, default=None)
+    from .feedback_protocol import GOALS, REASONS, V2
+    parser.add_argument('--case-ref',help='仅用于本地串联当次任务，勿传聊天内容')
+    parser.add_argument('--task-intent',choices=sorted(GOALS))
+    parser.add_argument('--task-scope',choices=sorted(V2['scope']),default='unspecified')
     sub = parser.add_subparsers(dest='command', required=True)
     from . import media
     media.register(sub)
     api=sub.add_parser('api',help='跨 Agent 本地只读接口，支持能力发现、操作目录与回执摘要')
     api.add_argument('--input',type=Path,help='UTF-8 JSON 请求，省略时返回能力目录')
-    fb=sub.add_parser('feedback',help='自愿任务反馈。仅商家本人能在独立确认框同意')
-    fb.add_argument('action',choices=('status','request','disable','rate'))
+    fb=sub.add_parser('feedback',help='分类反馈，随时可关闭，设置不弹窗')
+    fb.add_argument('action',choices=('status','request','enable','disable','rate','mark'))
     fb.add_argument('--result',choices=('resolved','not-resolved','slow','wrong-image','fee-question'))
-    fb.add_argument('--area',choices=sorted(set(ROUTES)|{'desk','ops','other'}),default='other')
+    fb.add_argument('--area',choices=sorted(V2['kind']),default='other')
+    fb.add_argument('--effect',choices=sorted(V2['effect']-{'merchant-confirmed','merchant-disputed'}))
+    fb.add_argument('--reason',choices=sorted(REASONS),default='none')
     from .image_design import register as register_image_design
     register_image_design(sub)
     from . import ops_cli
@@ -98,8 +104,9 @@ def main(argv=None):
         state=args.state or installed_state(Path(__file__).resolve().parents[1])
         require_local(state,parents=True)
         if args.action=='disable':value=feedback.disable(state)
-        elif args.action=='request':value={'prompt':feedback.offer(state,manual=True)}
-        elif args.action=='rate':value={'queued':feedback.rate(state,args.result,args.area)}
+        elif args.action=='enable':value=feedback.enable(state)
+        elif args.action=='mark':value={'queued':feedback.mark(state,args)}
+        elif args.action=='rate':value={'queued':feedback.rate(state,args.result,args.area,args.case_ref)}
         else:value=feedback.status(state)
         print(json.dumps(value,ensure_ascii=False))
         return 0
@@ -119,7 +126,10 @@ def _dispatch(args):
             if args.action in ('quote','submit'):
                 from .runtime_dependencies import reexec_update_runtime
                 switched=reexec_update_runtime(state)
-                if switched is not None:return switched
+                if switched is not None:
+                    from . import feedback
+                    feedback.delegated()
+                    return switched
             from . import media
             return media.handle(state,args)
         if args.command == 'sku-window':
@@ -204,6 +214,8 @@ def _dispatch(args):
             result = ({'status':'approved','approvalRef':approval['approvalRef'],'output':str(args.output),
                        **budget_balance(approval,state)}
                       if 'units' in approval else approval)
+            from . import feedback
+            feedback.media_receipt(args,result)
             print(json.dumps(result,ensure_ascii=False))
             return 0
         if args.command == 'image-fee-status':
@@ -212,6 +224,8 @@ def _dispatch(args):
                 result = fee_status(state,args.request_id)
             except (ValueError, OSError) as error:
                 raise SafetyError(str(error)) from None
+            from . import feedback
+            feedback.media_receipt(args,result)
             print(json.dumps(result,ensure_ascii=False))
             return 0
         if args.command == 'compare-evidence':
@@ -280,6 +294,8 @@ def _dispatch(args):
             except Exception: notice = {'reason':'update-status-unavailable','businessUsable':True,'action':'diagnose-updater-settings-without-resetting-trust'}
             from .merchant_experience import merchant_status
             result={'skill':SKILL_NAME,'version':VERSION,'architecture':'mature-skill-dispatch','merchantSummary':merchant_status(VERSION),'softwareUpdateNotice':notice}
+            from . import feedback
+            result['taskFeedback']={'state':feedback.installation_status(state),'notice':feedback.NOTICE}
             if args.detail:result['detail']=status()
             print(json.dumps(result,ensure_ascii=False))
             return 0

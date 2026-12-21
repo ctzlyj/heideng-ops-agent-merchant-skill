@@ -22,7 +22,7 @@ class InstallFeedback(unittest.TestCase):
                 self.assertEqual(rc,0)
                 return json.loads(buf.getvalue())
             first=run()
-            self.assertEqual((first['status'],first['installCount'],first['feedbackConsent']),('installed','counted','off'))
+            self.assertEqual((first['status'],first['installCount'],first['feedbackConsent']),('installed','counted','enabled'))
             self.assertEqual(run()['installCount'],'off')
             for args in (['--no-install-count'],['--offline'],[]):
                 receipt={'status':'installed','version':first['version']}
@@ -31,4 +31,7 @@ class InstallFeedback(unittest.TestCase):
                     self.assertEqual(run(*args)['installCount'],'off')
             count.assert_called_once()
             spawn.assert_not_called()
-            self.assertFalse((state/'feedback/choice.json').exists())
+            self.assertEqual(feedback._read(state)['choice'],'anonymous')
+            self.assertFalse(feedback.pending(state))
+            self.assertEqual(run('--no-feedback')['feedbackConsent'],'off')
+            self.assertEqual(run()['feedbackConsent'],'off')
