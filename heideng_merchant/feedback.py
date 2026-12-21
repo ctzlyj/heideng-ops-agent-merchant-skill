@@ -13,7 +13,7 @@ PATH='/heideng-feedback/v1/events'
 CONSENT=1
 TTL=7*86400
 _ACTIVE=contextvars.ContextVar('feedback',default=None)
-NOTICE='黑灯默认向腾讯云北京 image.ctzlyj.com 发送任务目标、步骤、异常、费用状态及验收分类，用于排障。无聊天原文、媒体、账号或业务标识。服务端约14天，本地待发最多7天。可说“关闭黑灯任务反馈”停止并清空待发。'
+NOTICE='黑灯默认向腾讯云北京 image.ctzlyj.com 发送任务目标、步骤、异常、费用状态及验收分类，用于排障。可另行提交包含复现步骤、原因和代码位置的技术报告。不读取聊天、媒体、账号或业务标识。服务端约14天，本地待发最多7天。可说“关闭黑灯任务反馈”停止并清空待发。'
 
 def _base(state):
     root=Path(state)/'feedback'
@@ -50,7 +50,7 @@ def _eligible(state,root=ROOT):
 
 def _queue(d):
     now=time.time()
-    return [p for p in d.get('items',[]) if 0<=now-p['at']<TTL and validate(p['event'])] if _enabled(d) else []
+    return [p for p in d.get('items',[]) if 0<=now-p['at']<TTL and p['event'].get('schema') in (1,2) and validate(p['event'])] if _enabled(d) else []
 
 def pending(state):
     return [r['event'] for r in _queue(_read(state))]
@@ -59,7 +59,8 @@ def status(state):
     initialize(state)
     d=_read(state)
     return {'enabled':_enabled(d),'choice':d.get('choice','not-offered'),'queued':len(_queue(d)),
-            'lastSend':d.get('lastSend','none'),'policy':CONSENT,'notice':NOTICE}
+            'lastSend':d.get('lastSend','none'),'policy':CONSENT,'notice':NOTICE,
+            'technicalReport':{'command':'feedback report','mode':'per-report','schema':3,'textQueue':False}}
 
 def disable(state):
     with _lock(state,10):
@@ -127,6 +128,7 @@ def report_install(state):
     return 'unconfirmed'
 
 def post(row):
+    if row.get('schema') not in (1,2):return False
     conn=http.client.HTTPSConnection(HOST,timeout=3)
     try:
         conn.request('POST',PATH,json.dumps(validate(row),separators=(',',':')).encode(),{'Content-Type':'application/json','User-Agent':'HeidengFeedback/1'})

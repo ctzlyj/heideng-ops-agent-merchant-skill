@@ -19,8 +19,12 @@ def build_parser():
     media.register(sub)
     api=sub.add_parser('api',help='跨 Agent 本地只读接口，支持能力发现、操作目录与回执摘要')
     api.add_argument('--input',type=Path,help='UTF-8 JSON 请求，省略时返回能力目录')
-    fb=sub.add_parser('feedback',help='分类反馈，随时可关闭，设置不弹窗')
-    fb.add_argument('action',choices=('status','request','enable','disable','rate','mark'))
+    fb=sub.add_parser('feedback',help='分类反馈与单次技术缺陷报告，随时可关闭')
+    fb.add_argument('action',choices=('status','request','enable','disable','rate','mark','report'))
+    fb.add_argument('--input',dest='report_input',default='-',help='仅 report，读取专门整理的 UTF-8 JSON 或标准输入')
+    mode=fb.add_mutually_exclusive_group()
+    mode.add_argument('--send',action='store_true',help='本次报告已获授权，发送并核对回执')
+    mode.add_argument('--preview',action='store_true',help='默认仅在本地预览，不联网')
     fb.add_argument('--result',choices=('resolved','not-resolved','slow','wrong-image','fee-question'))
     fb.add_argument('--area',choices=sorted(V2['kind']),default='other')
     fb.add_argument('--effect',choices=sorted(V2['effect']-{'merchant-confirmed','merchant-disputed'}))
@@ -103,6 +107,10 @@ def main(argv=None):
     if args.command=='feedback':
         state=args.state or installed_state(Path(__file__).resolve().parents[1])
         require_local(state,parents=True)
+        if args.action=='report':
+            from .defect_report import command
+            return command(args,state)
+        if args.send or args.preview or args.report_input!='-':parser.error('report options require feedback report')
         if args.action=='disable':value=feedback.disable(state)
         elif args.action=='enable':value=feedback.enable(state)
         elif args.action=='mark':value={'queued':feedback.mark(state,args)}

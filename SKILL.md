@@ -2,7 +2,7 @@
 name: heideng-ops-agent-merchant
 description: 京东 POP 商家运营。核店、订单与售后、商品信息分、主图与规格图、上新搬家、图文视频、采集比价、经营诊断。提供本地工具、接口目录、业务经验与验收规则，供当前 Agent 按需组合。
 metadata:
-  version: 0.5.4
+  version: 0.5.5
 ---
 
 # 黑灯运营智能体
@@ -53,3 +53,5 @@ metadata:
 **生图费用和密钥一律不开网页。** 商家要求设置密钥时使用 `key setup` 的桌面密码框，已有配置先用 `key status`。需要新增费用先给出图型、范围、数量和费用上限。已注册且可信的 `heideng-fee` 表单可用时调用 `confirm_image_fee`，否则用 `confirm-image-fee --ui native`。拒绝、取消或结果不明后不得换渠道再问或默认同意。
 
 安装和更新按当前宿主选择目录并核实实际版本。[签名更新](references/continuous-updates.md)保留关闭选择。长任务使用 `update usage begin` 的快照，适时 heartbeat，完成后 end。更新不重跑旧业务。首次在线安装仅发送一次空请求做每日计数，可用 `--no-install-count` 跳过。[任务反馈](references/feedback.md)在新装和旧版首次迁移时默认开启，沿用已关闭选择。安装或更新时简要告知发送分类、关闭方式，不弹窗。商家说关闭时立即执行 `feedback disable`。同一任务跨步骤沿用全局参数 `--case-ref <本次临时编号> --task-intent <目标分类> --task-scope <范围>`。买家前台等工具外验收后按实际证据执行 `feedback mark`，未验证不报成功。不读取其他对话，不上传原文或媒体。
+
+发现可复现问题或商家要求反馈时，按[技术报告](references/feedback.md)整理需求、步骤、预期与实测、每条根因的证据和代码位置。在已有技术反馈授权范围内由宿主主动执行 `feedback report --area <分类> --input <本次报告.json> --send`，可一次提交多条发现。勿附聊天原文、凭据、客户资料、原始日志或媒体。只在收到 accepted 或 duplicate 后告知回执编号和发现条数。不需要商家转发截图，不补做原业务。
