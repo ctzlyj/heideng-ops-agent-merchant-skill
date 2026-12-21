@@ -65,11 +65,23 @@ def validate_terms(approval, *, scope, units):
         raise ValueError('原单缺少人民币预算，请重新核价后确认')
     if (scope.get('imageSize') or scope.get('imageSizes')) and 'unitAmountsCny' not in approval:
         raise ValueError('原批准未核人民币价格，请先查原回执并重新报价')
+    if scope.get('task')=='reviewed-material-batch':
+        from .reviewed_batch import check_scope
+        check_scope(scope,approved)
+        if limit!=len(approved) or not approval.get('unitAmountsCny'):
+            raise ValueError('联合报价只允许已核价图位各一次，不包含额外返工')
     return approval
 
 
 def validate_approval(approval, *, scope, units):
     from .fee_consent import verified_receipt
+    original=approval.get('scope') if isinstance(approval,dict) else None
+    if isinstance(original,dict) and original.get('task')=='reviewed-material-batch' and original!=scope:
+        from .reviewed_batch import child_prefix
+        validate_terms(approval,scope=original,units=approval.get('units') or [])
+        verified_receipt(approval)
+        child_prefix(approval,scope,units)
+        return approval
     validate_terms(approval, scope=scope, units=units)
     verified_receipt(approval)
     return approval
@@ -79,12 +91,19 @@ def reserve_request(directory, approval, *, scope, units, request_id, previous_r
                     unresolved_reservation=None, retry_of=None, operation=None):
     """Keep uncertain attempts reserved across crashes, overlapping workers and reruns."""
     validate_approval(approval, scope=scope, units=units)
-    if request_id not in approval['units']:
+    billing_id=request_id
+    if approval['scope'].get('task')=='reviewed-material-batch':
+        from .reviewed_batch import child_prefix
+        if (str(Path(directory).resolve())!=scope.get('directory') or request_id not in units
+                or any(x is not None for x in (previous_receipt,unresolved_reservation,retry_of,operation))):
+            raise ValueError('联合报价禁止跨目录、替换未知请求或追加返工')
+        billing_id=child_prefix(approval,scope,units)+request_id
+    if billing_id not in approval['units']:
         raise ValueError('该图不在商家批准范围内')
     if 'canvasByUnit' in approval:
         from .image_models import canvas_sizes
         approved_size=(scope.get('imageSizes') or {}).get(request_id) or scope.get('imageSize')
-        if canvas_sizes({request_id:approved_size},scope)[request_id]!=approval['canvasByUnit'].get(request_id):
+        if canvas_sizes({request_id:approved_size},scope)[request_id]!=approval['canvasByUnit'].get(billing_id):
             raise ValueError('图位画布与原批准不一致，请重新核价')
     if operation is not None:
         from .image_models import canvas_sizes,DEFAULT_MODEL
@@ -98,7 +117,7 @@ def reserve_request(directory, approval, *, scope, units, request_id, previous_r
         from .media_catalog import key_for
         from .state import merchant_home
         current=current_costs(scope,[request_id],key_for(merchant_home()),refresh=False)
-        if current[request_id]!=approval['unitAmountsCny'][request_id]:
+        if current[request_id]!=approval['unitAmountsCny'][billing_id]:
             raise ValueError('本图位实时价格已变化，停止提交，请重新确认人民币报价')
     ledger = safe_join(Path(directory), '.state/paid-image-budget.json')
     with FileLock(ledger.with_suffix('.lock')):
@@ -154,7 +173,7 @@ def reserve_request(directory, approval, *, scope, units, request_id, previous_r
             entry['retryOf'] = retry_of
         atomic_json(ledger, data)
         try:
-            charge_attempt(approval, directory=directory, fingerprint=fingerprint, intent=entry['intent'], unit=request_id,
+            charge_attempt(approval, directory=directory, fingerprint=fingerprint, intent=entry['intent'], unit=billing_id,
                            **({'operation':operation} if operation is not None else {}),
                            **({'retry_of':retry_of, 'original_ref':parent['approvalRef']} if retry_of is not None else {}))
         except ValueError:

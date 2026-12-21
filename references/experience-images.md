@@ -77,7 +77,7 @@
 
 - 整店刷新从 `plan-batch.json` 读取图位、用途、商品及原图 URL。下载原图后，以图片 key 为键，将逐图提示词字符串写入任务目录 `host-prompts.json`。对同一张图在不同商品或主图、详情中的用途分别设计。执行 `generate.py <run> --quote-only` 可读取报价，也可用 `--image-prompts-file` 指定该 JSON。
 - 矩阵任务以 `matrix_listing.py snapshot` 取得真实 `material.mainImages`。将沿用的 stem 放入 `variants.json` 的 `keep` 数组，将要生成的逐图设计写为 `variants.<variant>.prompts.<stem>`。运行 `generate --run <run> --variant <v> --quote-only` 查看增量。复刻上新使用 [复刻模式](../mature/listing/references/jd-hot-replica-mode.md) 的来源清单。
-- 用 `image-quote.json` 发起费用确认。WorkBuddy 优先在已注册的 `heideng-fee` 连接器中调用 `confirm_image_fee`，商家在对话内查看范围与费用上限并批准或拒绝。缺少可信表单时仅用 `confirm-image-fee --ui native` 请求桌面窗口，不开网页。查询原单，获批后才把对应批准文件传给 `--fee-approval-file`；继续原进度时复用对应回执。详见[执行策略](execution-policy.md)。
+- 用 `image-quote.json` 发起费用确认。WorkBuddy 优先在已注册的 `heideng-fee` 连接器中调用 `confirm_image_fee`，商家在对话内查看范围与费用上限并批准或拒绝。缺少可信表单时仅用 `confirm-image-fee --ui native --foreground` 请求桌面窗口，不开网页。查询原单，获批后才把对应批准文件传给 `--fee-approval-file`；继续原进度时复用对应回执。详见[执行策略](execution-policy.md)。
 
 ## 经验与接口限制要分开
 

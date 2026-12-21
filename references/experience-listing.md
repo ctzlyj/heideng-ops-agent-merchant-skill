@@ -50,7 +50,7 @@
 
 `make-plan --package <任务包> --image-prompts-file <设计.json>` 读取宿主设计。JSON 对象含 `styleObservations`（有参考时记录实际观察）和有序 `images`。每张有唯一 `id` 和 `role`（main、sku 或 detail）。要生成的图给 `prompt` 和 `photos`（包内 `sourcePhotos` 的子集），复用时给 `reusePhoto` 指向已有图片。SKU 图带 `skuKey`；详情图可带 `kind`、`skuKeys` 和 `exactVisibleText`。宿主对图片及可见文字的核对和设计由本次商品决定。工具按角色校验、保存来源与设计，将完整提示词原样交给模型。信息不全但商家只需独立主图打样时，可用 `--preview`。已上架仅修详情用 `--only detail`。
 
-用 `image-quote.json` 优先走 WorkBuddy 会话费用卡片。缺少可信表单才用 `confirm-image-fee --ui native`，严禁网页。查到商家批准后把原费用回执传给 `generate --approval-file`。已有图片需重做时按报价传对应的 `--redo <图片id>`。已批准范围内继续使用剩余额度。
+用 `image-quote.json` 优先走 WorkBuddy 会话费用卡片。缺少可信表单才用 `confirm-image-fee --ui native --foreground`，严禁网页。查到商家批准后把原费用回执传给 `generate --approval-file`。已有图片需重做时按报价传对应的 `--redo <图片id>`。已批准范围内继续使用剩余额度。
 
 `accept-images` 默认记录宿主质检。商家确实审过当前预览时才用 `--reviewer merchant --evidence <商家答复引用>`。以 `verify` 的 `consumerLinks` 交付各规格商品链接；商品后台状态、消费者页面能否打开及是否有报价分别报告。
 

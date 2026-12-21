@@ -37,6 +37,8 @@ def _source(state, request_id):
 def _public(record):
     reply = {'status':record['status'], 'requestId':record['id'], 'expiresAt':record['body']['expiresAt'],
              'businessExecuted':False}
+    for name in ('presentation','diagnostic'):
+        if name in record:reply[name]=record[name]
     grant=record['body']['approval']
     if grant.get('currency')=='CNY':
         reply.update(currency='CNY',estimatedAmount=grant.get('estimatedAmount'),maxAmount=grant['maxAmount'],actualAmount=None)
@@ -68,6 +70,9 @@ def _verify_binding(index, record, request_id):
         raise ValueError('费用确认范围或原任务已变化，请核对原报价')
 
 
+_FOREGROUND = object()
+
+
 def _start(state, request_id, proof):
     worker = Path(__file__).resolve().parents[1]/'scripts/fee_wait_worker.py'
     args = [sys.executable,'-I','-B',str(worker),'--state',str(Path(state).resolve()),'--request-id',request_id]
@@ -87,7 +92,9 @@ def _start(state, request_id, proof):
         except OSError as exc:
             if getattr(exc,'winerror',None) != 5:
                 raise
-            child = subprocess.Popen(args,**config,creationflags=flags)
+            # A worker in the original host job dies when its owner returns.
+            # Carry the same proof into the foreground after the decision lock is released.
+            return _FOREGROUND
     # Only the child receives the one-use issuing capability, even if the CLI is interrupted.
     with child.stdin:
         child.stdin.write(proof.encode('ascii')+b'\n')
@@ -97,6 +104,8 @@ def _start(state, request_id, proof):
 def begin_locked(state, index, approval, lines, quote_path, quote_digest, output, *, mode, new_request, seconds,
                  prior_approval=None, can_present=True):
     """Caller holds the existing per-quote/terms lock through record creation and one worker launch."""
+    foreground=mode=='foreground'
+    if foreground:mode='desktop'
     if mode not in ('desktop','native','chat') or type(seconds) is not int or not 1 <= seconds <= 900:
         raise ValueError('确认方式或等待时限无效')
     pointer = read_json(index,{})
@@ -141,12 +150,16 @@ def begin_locked(state, index, approval, lines, quote_path, quote_digest, output
     atomic_json(index,{'requestId':rid,'requestSha256':_digest(body),'decisionVerifier':sha256(proof.encode()).hexdigest()})
     if mode == 'desktop':
         try:
-            worker = _start(state,rid,proof)
-            if worker is not None:
-                record['workerPid'] = worker.pid
+            worker = _FOREGROUND if foreground else _start(state,rid,proof)
+            if worker is _FOREGROUND:
+                record.update(workerPid=os.getpid(),presentation='foreground',
+                              diagnostic='requested-foreground' if foreground else 'breakaway-denied')
+                atomic_json(path,record)
+            elif worker is not None:
+                record.update(workerPid=worker.pid,presentation='worker')
                 atomic_json(path,record)
         except (OSError, subprocess.SubprocessError):
-            record['status'] = 'ui-unavailable'
+            record.update(status='ui-unavailable',diagnostic='worker-launch-failed')
             atomic_json(path,record)
     return rid, proof
 
@@ -181,7 +194,9 @@ def _advance(state, path, index, record, action=None, proof=None):
         action = 'expired'
     elif not action and record.get('workerPid') and process_alive(record['workerPid']) is False:
         action = 'interrupted'
+        record['diagnostic']='owner-exited-before-decision'
     if action:
+        if action=='ui-unavailable':record['diagnostic']='native-window-unavailable'
         if action == 'approved':
             destination = Path(body['output'])
             out_lock = safe_join(Path(state),'fee-output-locks/'+sha256(str(destination).encode()).hexdigest()+'.lock')

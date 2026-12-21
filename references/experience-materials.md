@@ -25,7 +25,21 @@
 
 商家问“有没有接口”“为什么这么慢”时，先看原任务回执和官方能力卡，核对该店可用的字段、分页、耗时和失败记录。只查资料的交办用现有证据回答，不另做生产探针图或用假 SKU 试写。不同外观的 SKU 分组核实图片和图位；同一 SPU 只能证明同属一件商品，不能证明共用图适合每个规格。
 
-需要为多个 SKU 共同补图时，宿主在原报告中按实际外观、SKU、图位与参考图复核分组，并保存复核明细。在 `run materials -- prepare-reviewed-material-group --parent-dir <已冻结计划目录> --review-file <复核明细> --profile <本店Profile> --expected-shop-name <已核店名>` 准备该组的子计划。随后沿回执给出的维护命令执行该组，仅在实际新增费用到达原商家确认步骤时使用相应批准。未取得共图依据的规格保持分开。
+## 已审组联合报价
+
+同店多 SKU 补图按外观、数量、组件和适用图位逐组核实。没有共图依据不能共享。保留已完成的文字、属性和历史回执。单组仍可用 `run materials -- prepare-reviewed-material-group`。多个已审组优先在同一父计划下联合报价。以下均是 `scripts/merchant.py` 后面的参数。
+
+```text
+run materials -- reviewed-material-batch --parent-dir <冻结父目录> --profile <原Profile> --expected-shop-name <已核店名> --review-file <审核表.json>
+run materials -- reviewed-material-batch --parent-dir <冻结父目录> --profile <原Profile> --expected-shop-name <已核店名> --all-registered
+```
+
+两条命令按现状选一条。第一条用于新的审核表，顶层包含 `parentPlanHash` 和 `groups` 数组。每项沿用单组字段 groupId、spuId、skuIds、slots、referencePath、referenceSha256 和 review。review 逐项写清 appearance、components、quantity、slotApplicability，skuReferences 为每个已审 SKU 登记 path、sha256、sourceUrl。文件可相对于审核表定位，来源必须与冻结父计划的 imageReviewTargets 一致。单组入口也接受 groups 数组。第二条仅汇总已登记的子计划，不扫描未审核商品。不得把只登记一部分图组说成覆盖全店。
+
+1. 先登记、只读核店并回查平台缺口。已有合格图片、已上传图位、在审和已通过图位不计新费用。遇未核实的素材读数、原预占待核或未知上传先核对原单。同款不同外观分组的同名图位独立核算。白底与透明图默认沿用原免费处理路线，确认需要付费制作缺失白底和本地派生透明图时，报价阶段加 `--model-cutout-images`。透明图本地处理不另计模型请求。
+2. 核对 productCount、groupCount、estimatedPaidImageCount、estimatedAmount、maxAmount 和 feeQuoteFile。整张报价每个待生成图位只允许一次请求。优先对原联合报价开一张可信会话卡，缺少卡片时沿用返回的 confirmArguments 申请一次前台批准。确认后将原回执保存在 approvalFile。新增付费为零时 confirmArguments 为空，不请求费用批准。遇旧单 interrupted 时先核实 image-fee-status，不自动重开已被拒绝或状态不明的单。
+3. 原任务授权包含上传和绑定时，按 nextArguments 续办原 orderId，不拆分批准，不重新执行父计划。每组独立校验原图与图位并按真实价格预占，共享同一笔批准。若费用变化、超出审核范围或发生未决请求，暂停并对账。保留各子目录生成、上传和绑定回执。submitted 表示已提交待核，按平台回读结果判断是否通过，partial 或 needs-reconciliation 先核查 resultFile 中未完成组。不要用原消费次数推断实际账单。
+
 
 交付时分列已生成、已上传、平台已受理、审核中和已过审的数量及依据。短标题分列已制表与实际导入回执，申诉分列待处理清单与原申诉单回执。
 
@@ -136,5 +150,5 @@
 - 向商家报告 `coverage.inventory` 里的盘点对象数、实际查槽 SKU 数和各状态槽数，另报候选 SPU/SKU 数。属性只报该次属性回执覆盖的商品。旧冻结计划缺覆盖信息时先从已核店运行只读 `audit-pop-coverage`，有差异时保留原回执，用新目录重建计划。
 - 同一 SPU 各 SKU 可以有不同的已通过图或文案。只补有缺口的 SKU 槽；待审保留，驳回按平台原因另修。遇到整批查询不完整或未识别状态，先回查事实。
 - 产生新费用前，把 `feeQuote` 中的店铺、图型、新增张数、覆盖对象与计费条件告诉商家。同时执行已授权独立 workItems，短标题可在等待生图答复时用 `maintain-short-titles` 取得原回执。属性分支按单独范围取数。共享浏览器或同一个写入目标时顺序提交。
-- 普通新素材和维修分别用原报价优先调用 WorkBuddy 会话费用卡片。缺少可信表单才用 `confirm-image-fee --ui native`，禁止网页。获批后把对应回执传给 `--fee-approval-file` 或内嵌维修的 `--repair-fee-approval-file`。计价方式见[执行策略](execution-policy.md)。
+- 普通新素材和维修分别用原报价优先调用 WorkBuddy 会话费用卡片。缺少可信表单才用 `confirm-image-fee --ui native --foreground`，禁止网页。获批后把对应回执传给 `--fee-approval-file` 或内嵌维修的 `--repair-fee-approval-file`。计价方式见[执行策略](execution-policy.md)。
 - 新聊天先按本店两个官方身份字段查 `task-context`。独立修图任务提供 `originalScope`、原维修结果和只读 `check-repair-status` 命令。旧任务缺 Profile 时补入当前核验的本店 Profile。汇报上传、提交、待审、已生效与结果未知的单位及检查时间；未知项先查原回执。

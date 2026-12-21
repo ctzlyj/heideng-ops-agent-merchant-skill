@@ -194,7 +194,7 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
     from .media_catalog import key_for
     from . import fee_wait
 
-    if mode not in ('chat', 'desktop', 'native'):
+    if mode not in ('chat', 'desktop', 'native','foreground'):
         raise ValueError('仅允许 WorkBuddy 会话费用卡片或桌面原生弹窗')
     if not isinstance(quote, dict):
         raise ValueError('需要原任务的图片报价')
@@ -225,8 +225,16 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
     if (not isinstance(scope,dict) or billing not in ('amount','requests')
             or any('credit' in k.lower() for k in quote)):
         raise ValueError('旧报价不能用于新的生图，请用原任务重新核对人民币报价')
+    joint=scope.get('task')=='reviewed-material-batch'
+    if joint:
+        from .reviewed_batch import check_scope
+        check_scope(scope,units)
+        if pending!=units or max_requests!=len(units) or selected_units is not None:
+            raise ValueError('联合报价须覆盖全部待生成图位，每张一次，不可扩大授权')
     if scope.get('imageSizes') or scope.get('imageSize'):
         costs=current_costs(scope,pending,key_for(state))
+        if joint and costs!=quote.get('unitAmountsCny'):
+            raise ValueError('联合报价价格已发生变化，请重新核对实时人民币价格')
         units=list(pending)
         total,cap=totals(costs,units,max_requests)
         bound=fmt(max(money(n) for n in costs.values()))
@@ -268,6 +276,20 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
     lines = [f"店铺或任务：{shop or scope.get('task') or scope.get('source') or '本次图片任务'}",
              f"本次待生成 {len(pending)} 张（{summary}）。最多发送 {max_requests} 次计费请求，含返工。",
              '图位：' + '、'.join(units[:12]) + (f' 等 {len(units)} 项' if len(units)>12 else '')]
+    if joint:
+        rows=scope['groups']
+        paid=[row for row in rows if row['units']]
+        lines[2]=f"共 {len({row['spuId'] for row in rows})} 款、{len(rows)} 个已审组，其中 {len(paid)} 组需付费。按组核对，透明图本地派生不另计费。"
+        breakdown=[]
+        for group in paid[:10]:
+            subtotal=sum((money(costs[group['groupId']+'/'+unit]) for unit in group['units']),Decimal(0))
+            label=group['groupId']
+            if len(label)>18:label=label[:9]+'…'+label[-6:]
+            slot_names={'white':'白底','scene1':'场景1','scene2':'场景2','selling':'卖点'}
+            kinds='、'.join(slot_names[u.split('/')[1]] for u in group['units'])
+            breakdown.append(f"{group['spuId']} · {label}  {kinds} {len(group['units'])} 张 ¥{fmt(subtotal)}")
+        if len(paid)>10:breakdown.append(f'另外 {len(paid)-10} 个付费组，完整明细见原联合报价。')
+        lines.append('\n'.join(breakdown))
     products = scope.get('products') or scope.get('sourceProduct')
     if products:
         lines.insert(1, '商品：' + str(products)[:240])
@@ -290,6 +312,7 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
         lines.append(f"最高费用 ¥{approval['maxAmount']}，每次最高 ¥{approval['unitPriceUpperBound']}。")
     else:
         raise ValueError('请先从原任务取得人民币报价')
+    if joint:lines=['\n'.join(lines)]
     # A new host/chat can use a different delivery filename for the same quote.
     # Serialize the decision by original quote and terms, independent of that filename.
     terms = {k:v for k,v in approval.items() if k != 'approvalRef'}
@@ -343,8 +366,11 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
     if wait is None:
         return {'status':'chat-unavailable','businessExecuted':False,
                 'nextAction':'当前连接没有可验证的费用卡片。请对同一报价调用 confirm-image-fee --ui native，仅用桌面原生弹窗。无法显示则暂停，禁止网页或代签。'}
-    if not proof or mode == 'desktop':
-        return fee_wait.status(state, wait)
+    if not proof or mode in ('desktop','foreground'):
+        current=fee_wait.status(state,wait)
+        if proof and current['status']=='awaiting-merchant' and current.get('presentation')=='foreground':
+            return fee_wait.serve(state,wait,proof) or fee_wait.status(state,wait)
+        return current
     receipt = fee_wait.status(state, wait)
     if receipt['status'] != 'awaiting-merchant':
         return receipt

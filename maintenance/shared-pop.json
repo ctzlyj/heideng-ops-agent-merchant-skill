@@ -117,7 +117,7 @@
     },
     "materials": {
       "repository": "ctzlyj/jd-material-pop-skill",
-      "commit": "d0fb9b89fc2ad586fdbe633831c584d9bd66569a",
+      "commit": "115950f521538fa7d25d3e84b21fd142396915ea",
       "files": {
         "mature/materials/scripts/pop_audit_scope.py": {
           "source": "jd-material-pop/scripts/pop_audit_scope.py",
@@ -133,7 +133,7 @@
         },
         "mature/materials/scripts/pop_scope.py": {
           "source": "jd-material-pop/scripts/pop_scope.py",
-          "sha256": "c8dcba45a31749c63350ece9e790e66c70bdaa902f3426066b5d2c0896f6c284"
+          "sha256": "0d072a2ca6d5716d812cae1edb25b964dce4714703be77deb3590fb99e8e40d1"
         },
         "mature/materials/scripts/pop_title_batches.py": {
           "source": "jd-material-pop/scripts/pop_title_batches.py",

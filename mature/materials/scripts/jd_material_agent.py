@@ -2437,7 +2437,7 @@ def _write_results(prepared: PreparedSource, output: Path, state: dict, failures
         (output / '失败SPU清单.xlsx').unlink(missing_ok=True)
     return BatchResult(len(prepared.jobs), len(completed), len(incomplete), output, manifest_path, short_title_path, failure_path)
 
-def material_image_approval(prepared, batches, output, existing, shop, approval_file, *, source_id=None, scene_model=None, image_model=None):
+def material_image_approval(prepared, batches, output, existing, shop, approval_file, *, source_id=None, scene_model=None, image_model=None, preview_only=False):
     """Quote the remaining paid SPU slots across batches after remote and local reuse."""
     from heideng_merchant.image_budget import validate_approval
     from heideng_merchant.safety import read_json, atomic_json
@@ -2490,6 +2490,7 @@ def material_image_approval(prepared, batches, output, existing, shop, approval_
             quote = previous
         validate_approval(approval,scope=scope,units=quote['units'])
         return (output, approval, quote)
+    if preview_only:return {'feeQuote':quote}
     atomic_json(path, quote)
     return {'status':'fee-approval-required','needsMerchantAction':True,'feeQuote':quote,'feeQuoteFile':str(path)}
 
@@ -3324,7 +3325,7 @@ def run_generate_auto_maintain(args) -> dict[str, Any]:
     if superseded:
         return superseded
     from heideng_merchant.reviewed_materials import apply_review_guard
-    apply_review_guard(args, prepared, sys.modules[__name__])
+    apply_review_guard(args, prepared, sys.modules[__name__],existing_materials)
     from pop_material_truth import before_generation
     prepared = before_generation(client, prepared, sys.modules[__name__], _shop_identity(seller))
     prepared, batch_image_handoff = route_jingmai_batch_images(prepared, model_cutout_images=getattr(args, "model_cutout_images", False))
@@ -3349,7 +3350,7 @@ def run_generate_auto_maintain(args) -> dict[str, Any]:
         for job in batch.jobs:
             target_reference = references / f'{job.spu_id}.jpg'
             override = _parse_reference_overrides(getattr(args, 'reference_override', ()) or (), prepared).get(job.spu_id)
-            if not _model_kinds(job):
+            if not _model_kinds(job) and not (job.needs_transparent and override):
                 continue
             if override:
                 references.mkdir(parents=True, exist_ok=True)
@@ -3499,7 +3500,7 @@ def run_auto_maintain(args) -> dict[str, Any]:
                            short_title_sku_ids=() if materials_only else job.short_title_sku_ids) for job in prepared.jobs),
                            frozen_jobs=frozen)
     from heideng_merchant.reviewed_materials import apply_review_guard
-    apply_review_guard(args, prepared, sys.modules[__name__])
+    apply_review_guard(args, prepared, sys.modules[__name__],existing_materials)
     from pop_material_truth import before_generation
     prepared = before_generation(client, prepared, sys.modules[__name__], _shop_identity(seller))
     prepared, batch_image_handoff = route_jingmai_batch_images(prepared, model_cutout_images=getattr(args, 'model_cutout_images', False))
@@ -3552,7 +3553,7 @@ def run_auto_maintain(args) -> dict[str, Any]:
         for job in batch.jobs:
             target_reference = references / f'{job.spu_id}.jpg'
             override = _parse_reference_overrides(getattr(args, 'reference_override', ()) or (), prepared).get(job.spu_id)
-            if not _model_kinds(job):
+            if not _model_kinds(job) and not (job.needs_transparent and override):
                 continue
             if override:
                 references.mkdir(parents=True, exist_ok=True)
@@ -4406,6 +4407,11 @@ def main(argv: list[str] | None=None) -> int:
 
 def _main(argv: list[str] | None=None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == 'reviewed-material-batch':
+        from heideng_merchant import reviewed_batch
+        result=reviewed_batch.run(args,sys.modules[__name__])
+        print(json.dumps(result,ensure_ascii=False,default=str))
+        return 0 if result['status'] in ('fee-approval-required','reviewed-batch-planned','submitted','completed','waiting-review') else 2
     if args.command == 'prepare-reviewed-material-group':
         from heideng_merchant import reviewed_materials
         result = reviewed_materials.prepare(args, sys.modules[__name__])

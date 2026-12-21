@@ -250,14 +250,14 @@ def validate_groups(scope, definitions, *, agent):
         gid = group.get('groupId','')
         ids = group.get('skuIds',[])
         slots = group.get('slots',[])
-        if not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',gid) or gid in group_ids:
+        if not isinstance(gid,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',gid) or gid.casefold() in group_ids:
             raise ValueError('Invalid/duplicate groupId')
         if not ids or len(set(ids)) != len(ids) or not slots or len(set(slots)) != len(slots) or set(slots) - set(IMAGE_SLOTS):
             raise ValueError('Invalid group SKU or image slot scope')
         keys = {cell_key({'spuId':group.get('spuId'),'skuId':sku,'slot':slot}) for sku in ids for slot in slots}
         if not keys.issubset(target) or occupied.intersection(keys):
             raise ValueError('Group overlaps or extends frozen parent SKU x slot scope')
-        group_ids.add(gid);occupied.update(keys)
+        group_ids.add(gid.casefold());occupied.update(keys)
         group['status'] = 'ready'
         source = Path(group.get('referencePath',''))
         try:
