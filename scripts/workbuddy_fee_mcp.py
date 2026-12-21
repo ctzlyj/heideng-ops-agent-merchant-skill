@@ -29,7 +29,7 @@ TOOL = {
             'output':{'type':'string','description':'原任务费用回执的本机绝对路径'},
             'max_requests':{'type':'integer','minimum':1},
             'units':{'type':'array','items':{'type':'string'},'minItems':1},
-            'billing':{'type':'string','enum':['credits','requests','amount']},
+            'billing':{'type':'string','enum':['amount','requests']},
             'currency':{'type':'string'}, 'max_amount':{'type':'number','exclusiveMinimum':0},
             'unit_price_upper_bound':{'type':'number','exclusiveMinimum':0}, 'price_evidence':{'type':'string'},
             'new_request':{'type':'boolean','description':'商家明确要求对原报价重新确认或追加额度'},
@@ -109,9 +109,9 @@ class FeeSession:
         if any(not isinstance(args[k],str) or not Path(args[k]).is_absolute() for k in ('quote','output')):
             return error(call_id,-32602,'请指定原报价与本次费用回执的绝对路径')
         quote, output = (Path(args[k]).resolve() for k in ('quote','output'))
-        billing = args.get('billing','requests')
+        billing = args.get('billing','amount')
         if (quote == output or not output.is_relative_to(quote.parent)
-                or billing not in ('requests','credits','amount')):
+                or billing not in ('requests','amount')):
             return error(call_id,-32602,'报价文件、回执路径或计费方式无效')
         if output.exists():
             existing = json.loads(output.read_bytes())

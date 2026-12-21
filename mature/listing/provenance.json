@@ -55,7 +55,7 @@
       "upstreamCommit": "5ff3ccdb659206cd1f825a80ffd95c158fc16cbd",
       "upstreamPath": "scripts/photo_listing.py",
       "upstreamSha256": "33d2be0aa15c1700ebcda23f3f59a57373afdce4f95de058fe5538ecd59dcbbe",
-      "sha256": "5760fa647eb21a30c327fb999a14a7554e5cc9c94afef42d955ae70a972390f2",
+      "sha256": "c1788333d2035315c7d1e1f9853545ea809306555c956a7e1c9452f448ca881e",
       "adapted": true
     },
     "scripts/photo_contract.py": {
@@ -65,12 +65,12 @@
     },
     "scripts/photo_generation.py": {
       "upstreamSha256": "892e17c68cd038e2c0d3bdb0d84e31da983e2e4a5c9f69698cc14ab6c1a2ce50",
-      "sha256": "8c190fe366cb30db04a523166d1900c8467d9bc2fa05d021411038c4c2b27e16",
+      "sha256": "24491f7abcf1ab6e54bf23f709d9ad32f0e98a5baede0f85e381979cedb2875f",
       "adapted": true
     },
     "scripts/company_jpeg_edits.py": {
       "upstreamSha256": "4e044efd666bea87b45976aa6fe39614eaacec4ef34a3c59a06f7d9f22f07b93",
-      "sha256": "dc5dd05f4e3b8c1b09922687a6edf1f16317d34611d29eb815516971f5da0318",
+      "sha256": "29fdd62a58a72a7c6ab464fd1d32ea4df0e202df2741526007cac3053a0c208d",
       "adapted": true
     },
     "scripts/image_patch_update.py": {

@@ -7,6 +7,8 @@ from argparse import Namespace
 from unittest.mock import Mock,patch
 import tests.test_mature_materials as helpers
 
+from tests.fee_consent import offline_prices as setUpModule
+
 class TaskImagePromptTests(unittest.TestCase):
     setUp=helpers.MatureMaterialsTests.setUp
     tearDown=helpers.MatureMaterialsTests.tearDown

@@ -37,6 +37,9 @@ def _source(state, request_id):
 def _public(record):
     reply = {'status':record['status'], 'requestId':record['id'], 'expiresAt':record['body']['expiresAt'],
              'businessExecuted':False}
+    grant=record['body']['approval']
+    if grant.get('currency')=='CNY':
+        reply.update(currency='CNY',estimatedAmount=grant.get('estimatedAmount'),maxAmount=grant['maxAmount'],actualAmount=None)
     if record['body'].get('priorApprovalRef'):
         reply['priorApprovalRef'] = record['body']['priorApprovalRef']
     if record['status'] == 'approved':

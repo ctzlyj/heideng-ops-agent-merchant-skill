@@ -8,6 +8,8 @@ SOURCE=ROOT/'mature/materials'
 def load(name,file):
     spec=importlib.util.spec_from_file_location(name,file);module=importlib.util.module_from_spec(spec);sys.modules[name]=module;spec.loader.exec_module(module);return module
 
+from tests.fee_consent import offline_prices as setUpModule
+
 class MatureMaterialsTests(unittest.TestCase):
     def test_identity_only_material_read_is_distinct_from_an_unreported_sku(self):
         agent=self.agent()
@@ -28,7 +30,7 @@ class MatureMaterialsTests(unittest.TestCase):
             audit.write_text(json.dumps({'rows':[{'productId':'fixture','slots':{'white':{'state':'unknown'}}}]}))
             estimate=agent.audit_generation_summary(audit)
             self.assertFalse(estimate['estimateComplete'])
-            self.assertIsNone(estimate['estimatedCredits'])
+            self.assertIsNone(estimate['estimatedAmount'])
     def setUp(self):
         self.path=list(sys.path);sys.path.insert(0,str(SOURCE/'scripts'))
         self.names=('jd_material_agent','pop_attrs','pop_browser','pop_cutout','pop_repair','pop_safety','pop_text','pop_workflow','jdo_bridge_probe')

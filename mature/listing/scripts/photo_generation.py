@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor,as_completed
 from pathlib import Path
 from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from heideng_merchant.image_models import MODELS, image_credit_quote, model_for
+from heideng_merchant.image_models import MODELS, image_quote, model_for
 
 class GenerationUnknown(RuntimeError):pass
 class GenerationRejected(RuntimeError):
@@ -160,7 +160,7 @@ def inspect_attempts(tasks, out, scope, selected=None):
     if parents and (not chosen or chosen == set(parents)):
         quote = {'scope':dict(scope, possibleDuplicateCharge=True, unresolvedRequests=parents),
                  'units':sorted(parents), 'maxRequests':len(parents), 'actualAmount':None,
-                 **image_credit_quote({t['id']:t['size'] for t in tasks if t['id'] in parents}),
+                 **image_quote({t['id']:t['size'] for t in tasks if t['id'] in parents},scope),
                  'pricing':'原请求仍可能计费；每张另发一次，需要商家批准本次额外费用。'}
     return {'readOnly':True, 'submittedCount':0, 'providerChargeStatus':'unknown',
             'rows':rows, 'replacementQuote':quote}
@@ -317,7 +317,7 @@ def generate_tasks(tasks, out, *, client=None, redo=None, approval=None, scope=N
 
         submitted_models = []
         if todo:
-            models = tuple(scope['models']) if 'models' in scope else (scope.get('model', 'gpt-image-2.5'),)
+            models = tuple(scope['models']) if 'models' in scope else (scope.get('model', MODELS[0]),)
             if not models or not set(models).issubset(MODELS):
                 raise ValueError('图像模型超出本次可用范围')
             submitted_models = [model_for(index, models) for index in range(len(todo))]

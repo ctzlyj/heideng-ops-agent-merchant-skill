@@ -2,7 +2,7 @@
 name: heideng-ops-agent-merchant
 description: 京东 POP 商家运营。核店、订单与售后、商品信息分、主图与规格图、上新搬家、图文视频、采集比价、经营诊断。提供本地工具、接口目录、业务经验与验收规则，供当前 Agent 按需组合。
 metadata:
-  version: 0.5.1
+  version: 0.5.2
 ---
 
 # 黑灯运营智能体
@@ -39,6 +39,12 @@ metadata:
 | 经营与广告诊断、视频 | [诊断](references/experience-diagnosis.md) · [视频](references/experience-video.md) |
 
 商品信息分维护可以沿用槽位默认模板，也可按实际商品、用户要求和原素材设计提示词，传 `--image-prompts-file`。先核对真实图位、画面、框色和组合，保留原商品结构。缺资料不臆造，不把同一 SPU 的全部规格当成相同外观。
+
+## 生图与视频
+
+新生图默认且只用 `gpt-image-2.6`。旧单按原记录恢复，不擅自换型号。用 `media images --size 1024x1024 --count 1` 查实时人民币价格。混合尺寸逐图核算，先扣除复用和本地处理，分开说明预计、授权上限和实际扣款。上游已开始处理的失败或超时也可能收费。见[图片计价](references/lts4ai-image.md)。
+
+商家要生成视频时，先用 `video models` 展示可用的准确型号、分辨率、时长和每秒或每次的人民币价格，让商家选择。无默认视频模型。只问价格不上传。按指定素材 `video quote` 免费核对合计，明确确认后才用原订单、原报价号和人民币上限提交一次。状态不明先查原单。下载原片与发布到店铺分开处理。见[视频流程](references/experience-video.md)。
 
 ## 费用、更新与反馈
 

@@ -126,6 +126,9 @@ class ImageOperations(unittest.TestCase):
     operation = "27c5188d-436e-47c6-b062-31d378eae4c0"
 
     def setUp(self):
+        from unittest.mock import patch
+        self.enterContext(patch('heideng_merchant.media_catalog.fetch',return_value={'success':True,
+            'data':{'quota_display_type':'CNY','quota_per_unit':500000,'usd_exchange_rate':5}}))
         self.client = MerchantImageClient('fixture-private')
         self.calls = []
         self.get_status, self.get_result, self.post_status = 200, 200, 200
@@ -184,8 +187,9 @@ class ImageOperations(unittest.TestCase):
             self.assertEqual(self.client.edit(prompt='edit',images=[ref],operation_id=other),original)
         receipt, data = self.recover()
         self.assertEqual(data,original)
-        self.assertEqual((receipt['request_id'],receipt['httpStatus'],receipt['charged_quota']),
-                         ('gateway-original',200,4500))
+        self.assertEqual((receipt['request_id'],receipt['httpStatus'],receipt['actualAmount']),
+                         ('gateway-original',200,'0.045'))
+        self.assertNotIn('charged_quota',receipt)
         self.assertEqual(self.calls[0][2]['X-LTS4AI-Operation-ID'],self.operation)
         self.assertEqual(self.calls[1][2]['X-LTS4AI-Operation-ID'],other)
         op_url = '/v1/images/operations/'+self.operation

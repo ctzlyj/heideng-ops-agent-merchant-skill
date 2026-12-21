@@ -72,7 +72,7 @@ def request_repair_image(agent, model, kind, prompt, reference, adapter, tempora
     if saved.get('status')=='rejected':raise ValueError('原请求已明确审核拒绝；由Agent设计新提示词，不重复旧请求。')
     if model is None:
         raise agent.ModelRequestLimitError('当前维修范围没有新增生图批准；请先核对缺项')
-    selected = model.select_image_model() if callable(getattr(type(model),'select_image_model',None)) else 'gpt-image-2.5'
+    selected = model.select_image_model() if callable(getattr(type(model),'select_image_model',None)) else 'gpt-image-2.6'
     _save(temporary.with_suffix('.prompt.json'),{'fingerprint':identity,'kind':kind,'prompt':prompt,'model':selected})
     saved={'status':'intent','fingerprint':identity,'model':selected,'size':agent.MATERIAL_IMAGE_SIZE}
     if repair_scope:saved['repairScope']=repair_scope
@@ -608,13 +608,12 @@ def run_rejected_repairs(args,agent=None):
         approval_file = getattr(args, 'fee_approval_file', None)
         approval = json.loads(Path(approval_file).read_text(encoding='utf-8-sig')) if approval_file else {}
         # Previous versions froze this precise target set without a model field: only 2.5 was available then.
-        if approval.get('scope') != fee_scope:
-            fee_scope.update(agent.model_scope())
-            fee_scope['imageSize'] = agent.MATERIAL_IMAGE_SIZE
-        quote = {**agent.image_credit_quote(dict.fromkeys(units, agent.MATERIAL_IMAGE_SIZE)),
+        fee_scope.update(agent.model_scope())
+        fee_scope['imageSize'] = agent.MATERIAL_IMAGE_SIZE
+        quote = {**agent.image_quote(dict.fromkeys(units, agent.MATERIAL_IMAGE_SIZE),fee_scope),
                  'scope': fee_scope, 'units': units, 'estimatedPaidImageCount': len(units),
-                 'amount': None, 'actualAmount': None, 'provider': 'LTS4AI',
-                 'nextAction': '优先复用已有素材。本次信息分图为 1K，两款模型均按 3 积分/张报价，按剩余图位确认。'}
+                 'actualAmount': None, 'provider': 'LTS4AI',
+                 'nextAction': '优先复用已有素材。按剩余图位核对模型、尺寸与人民币上限。'}
         if not targets:
             status='needs-image-review' if image_review else 'jingmai-submitted-awaiting-review' if jingmai.get('submittedSlots') else 'appeal-only' if appeal_delivery else 'no-rejections'
             result={'status':status,'rows':[],'shopName':identity['shopName'],'productTextAppeals':appeal_delivery,'jingmaiFirst':jingmai,
@@ -667,7 +666,7 @@ def run_rejected_repairs(args,agent=None):
             from heideng_merchant.mature_image import merchant_key
             key = os.environ.get(agent.PROVIDER.api_key_env) or merchant_key()
             model = agent.ModelClient(key,image_concurrency=min(20,getattr(args,'image_concurrency',20)),timeout=getattr(args,'timeout',180))
-            model.image_models = tuple(fee_scope.get('models') or ['gpt-image-2.5'])
+            model.image_models = tuple(fee_scope.get('models') or [fee_scope.get('model',agent.MODELS[0])])
             model.max_model_requests = limit
             model.reserve_persistent_request = reserve
             model.cancel_event = cancel_event

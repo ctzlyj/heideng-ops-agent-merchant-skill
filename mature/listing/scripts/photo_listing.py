@@ -360,13 +360,13 @@ def make_plan(root, reference=None, preview=False, only=None, design=None, redo=
 
 def generation_quote(root, manifest, tasks, redo=()):
     from photo_generation import generation_scope, pending_ids
-    from heideng_merchant.image_models import image_credit_quote
+    from heideng_merchant.image_models import image_quote
     scope = generation_scope(manifest, tasks, root)
     units = pending_ids(tasks, root/'.generation', redo)
     return {'scope': scope, 'units': units, 'canSelectUnits': True, 'estimatedPaidImageCount': len(units),
             'reusedImageCount': len(tasks) - len(units), 'maxRequests': len(units),
-            **image_credit_quote({task['id']:task['size'] for task in tasks if task['id'] in units}),
-            'actualAmount': None, 'pricing': 'LTS4AI 按实际图像尺寸计积分，具体积分见本次报价。',
+            **image_quote({task['id']:task['size'] for task in tasks if task['id'] in units},scope),
+            'actualAmount': None, 'pricing': 'LTS4AI 按尺寸分档，以确认时的实时人民币报价为准。',
             'nextAction': ('已交办生成：简述本报价并立即打开本机费用确认窗口；商家只在窗口确认一次。只询价时仅展示报价。'
                            if units else '新增计费请求为零，直接复用已有图片。')}
 

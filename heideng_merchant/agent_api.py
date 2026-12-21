@@ -15,6 +15,8 @@ def query(data):
     if op=='catalog' and not fields:
         return dict(base,capabilities=list(ROUTES),hosts=list(DIRECTORIES),extensible=True,
                     operations=['catalog','describe','routes','summary'],
+                    media={'currency':'CNY','defaultImage':'gpt-image-2.6','imagePrices':['media','images'],
+                           'videoModels':['video','models'],'defaultVideo':None,'videoQuote':['video','quote','--help']},
                     guide='references/experience-navigation.md',cli='scripts/merchant.py')
     if op=='describe' and fields=={'name'}:
         name=data['name']

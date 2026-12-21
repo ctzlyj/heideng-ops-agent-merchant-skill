@@ -7,7 +7,7 @@ from PIL import Image
 from heideng_merchant.mature_image import MerchantImageClient
 
 class ImageBoundaryTests(unittest.TestCase):
-    def wire(self, response_code=200, error_message="synthetic upstream failure", model='gpt-image-2.5'):
+    def wire(self, response_code=200, error_message="synthetic upstream failure", model='gpt-image-2.6'):
         requests = []
         payload = io.BytesIO()
         Image.new('RGB', (32, 32), 'red').save(payload, 'PNG')
@@ -38,8 +38,9 @@ class ImageBoundaryTests(unittest.TestCase):
         self.assertEqual(len(requests), 1)
         self.assertEqual(requests[0][0], '/v1/images/generations')
         body = json.loads(requests[0][2])
-        self.assertEqual(body['model'], 'gpt-image-2.5')
-        self.assertEqual(set(body), {'model','prompt','size','output_format'})
+        self.assertEqual(body['model'], 'gpt-image-2.6')
+        self.assertEqual(body['n'],1)
+        self.assertEqual(set(body), {'model','prompt','size','output_format','n'})
         with Image.open(io.BytesIO(output)) as image:
             self.assertEqual(image.format, 'JPEG')
             self.assertEqual(image.size, (32, 32))
@@ -53,7 +54,7 @@ class ImageBoundaryTests(unittest.TestCase):
         self.assertEqual(len(requests), 1)
         self.assertEqual(requests[0][0], '/v1/images/edits')
         self.assertTrue(requests[0][1].startswith('multipart/form-data; boundary='))
-        self.assertIn(b'gpt-image-2.5', requests[0][2])
+        self.assertIn(b'gpt-image-2.6', requests[0][2])
         self.assertIn(b'name="image"', requests[0][2])
 
     def test_new_model_reaches_generate_and_edit_without_extra_requests(self):

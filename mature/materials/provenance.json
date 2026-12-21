@@ -11,7 +11,7 @@
       "upstreamCommit": "d0fb9b89fc2ad586fdbe633831c584d9bd66569a",
       "upstreamPath": "jd-material-pop/scripts/jd_material_agent.py",
       "upstreamSha256": "f222815c88630b90d66fbfdf6036aebd5f89bc93c28ea2843071c97090440b28",
-      "sha256": "d5bb4b6310e01e2b9b4303fc79758f0d4fba1d0d843a101c8f751718f28f4f59",
+      "sha256": "d1a309080238a367051b9bed9be2f524715274499a4475499f4c75af02fb8822",
       "adapted": true
     },
     "scripts/jdo_bridge_probe.py": {
@@ -47,7 +47,7 @@
       "upstreamCommit": "94d4aee7dafc0b269f207aa52be99fdc381dc9a0",
       "upstreamPath": "jd-material-pop/scripts/pop_repair.py",
       "upstreamSha256": "54aae0ce3db23faf9eb94d459272df9120a80ab512f8be72fc973dc63e88f875",
-      "sha256": "2325bf1bf1d5c309aa63594801ea97b3414638dc0571943c6bfd7d8dfbba3f9c",
+      "sha256": "a92c1d5fb71a9f0020b6319c5fee8f082fffd2d48c1562dd68f26215015f5001",
       "adapted": true
     },
     "scripts/pop_safety.py": {

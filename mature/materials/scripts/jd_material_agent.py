@@ -51,7 +51,7 @@ JDO_IMAGE_BASE = 'https://img14.360buyimg.com/imgzone/'
 JDO_PERMISSION_CODES = {'99904030007', '99904030008'}
 JDO_MATERIAL_SLOTS = {'white': (31, 1), 'scene1': (32, 1), 'scene2': (32, 2), 'selling': (33, 1), 'transparent': (36, 1), 'point1': (1002, 1), 'point2': (1002, 2), 'point3': (1002, 3)}
 
-from heideng_merchant.image_models import MODELS, image_credit_quote, model_for, model_scope
+from heideng_merchant.image_models import MODELS, estimate_amount, image_quote, model_for, model_scope
 
 MATERIAL_IMAGE_SIZE = '1024x1024'
 IMAGE_MODEL_POOL = tuple((model, 1) for model in MODELS)
@@ -76,10 +76,10 @@ class ProviderConfig:
     image_start_interval_seconds: float = 0.0
     image_response_format: str | None = None
     scene_image_model: str | None = None
-    flare_model: str = 'gpt-image-2.5'
+    flare_model: str = 'gpt-image-2.6'
     flare_endpoint: str = 'images/edits'
     image_model_pool: tuple[tuple[str, int], ...] = IMAGE_MODEL_POOL
-PROVIDER = ProviderConfig(id='merchant-lts4ai', base_url='https://api.lts4ai.com/v1', text_model='external-text-not-configured', image_model=MODELS[0], api_key_env='HEIDENG_MERCHANT_LTS4AI_API_KEY', text_endpoint='', image_endpoint='images/edits', text_concurrency=20, default_image_concurrency=10, maximum_image_concurrency=20, text_start_interval_seconds=0.75, image_start_interval_seconds=0.1, scene_image_model=None, flare_model='gpt-image-2.5', image_model_pool=IMAGE_MODEL_POOL)
+PROVIDER = ProviderConfig(id='merchant-lts4ai', base_url='https://api.lts4ai.com/v1', text_model='external-text-not-configured', image_model=MODELS[0], api_key_env='HEIDENG_MERCHANT_LTS4AI_API_KEY', text_endpoint='', image_endpoint='images/edits', text_concurrency=20, default_image_concurrency=10, maximum_image_concurrency=20, text_start_interval_seconds=0.75, image_start_interval_seconds=0.1, scene_image_model=None, flare_model='gpt-image-2.6', image_model_pool=IMAGE_MODEL_POOL)
 IMAGE_SUFFIXES = {'white': '白底图.jpg', 'transparent': '透明图.png', 'scene1': '场景图1.jpg', 'scene2': '场景图2.jpg', 'selling': '卖点图.jpg'}
 BANNED_SELLING_POINT_TERMS = {'第一', '顶级', '独家', '国家级', '最先进', '金牌', '质量免检', '销量', '好评', '包邮', '京东', '自营', '物流', '官方', '授权', '专供', '特供', '热卖', '疯抢', '直降', '清仓', '推荐', '爆款', '首发', '让利', '特价', '折', '赠'}
 SKU_HEADERS = {'SKUID', 'SKUID（必填）', 'SKUID(必填)'}
@@ -1031,7 +1031,7 @@ def audit_generation_summary(path):
             'imageGenerationRequestCount':None if uncertain else new,'newImageCandidateCount':new,
             'reuseImageSlotCount':0,'transparentDerivationCount':derived,'sourceIssues':uncertain,
             'estimateComplete':not uncertain,'spuImageReuse':False,
-            'estimatedCredits':None if uncertain else new * image_credit_quote({'slot':MATERIAL_IMAGE_SIZE})['estimatedCredits'],
+            'currency':'CNY','estimatedAmount':None if uncertain else estimate_amount(new,MATERIAL_IMAGE_SIZE),'actualAmount':None,
             'note':'按 SKU 图位记录缺口；跨 SKU 复用待核实外观和图位。透明图本地派生不计付费生图。'}
 
 
@@ -1418,7 +1418,7 @@ class ModelClient:
         self.pool_failures: dict[str, int] = {}
         self.pool_attempts: dict[str, int] = {}
         self.max_model_requests=None
-        self.image_models = MODELS
+        self.image_models = (MODELS[0],)
         self._pool_cursor = 0
         self._pool_lock = threading.Lock()
         self.cancel_event = None
@@ -1809,7 +1809,7 @@ def _image_model_for_kind(kind: str, scene_model: str | None=None, image_model: 
         raise ValueError('Transparent is locally derived; no image model may generate it')
     if kind not in {'white', 'scene1', 'scene2', 'selling'}:
         raise ValueError('Unknown image material kind')
-    selected = (scene_model if scene_model is not None else IMAGE_MODEL_POOL_ALIAS) if kind in {'scene1', 'scene2'} else (image_model if image_model is not None else IMAGE_MODEL_POOL_ALIAS)
+    selected = (scene_model if scene_model is not None else MODELS[0]) if kind in {'scene1', 'scene2'} else (image_model if image_model is not None else MODELS[0])
     if selected not in (*MODELS, IMAGE_MODEL_POOL_ALIAS):
         raise ValueError('Unsupported LTS4AI material image model')
     return selected
@@ -2458,13 +2458,16 @@ def material_image_approval(prepared, batches, output, existing, shop, approval_
     previous = read_json(path, {})
     approval = read_json(Path(approval_file)) if approval_file else {}
     # Existing scopes predate model routing: keep their budget fingerprints and 2.5 limitation.
-    if scope in (previous.get('scope'), approval.get('scope')):
+    legacy=dict(scope,model='gpt-image-2.5',imageSize=MATERIAL_IMAGE_SIZE,
+                materialRoutes={k:'gpt-image-2.5' for k in ('scene1','scene2','white','selling')})
+    if any(s in (scope,legacy) for s in (previous.get('scope'),approval.get('scope'))):
         if any(value not in (None, IMAGE_MODEL_POOL_ALIAS, 'gpt-image-2.5') for value in (scene_model,image_model)):
             raise ValueError('原单模型范围仅批准 gpt-image-2.5；先核对原费用回执')
+        scope=legacy
     else:
         planned = {kind for job in prepared.jobs for kind in _model_kinds(job)}
         routes = {kind: _image_model_for_kind(kind, scene_model, image_model) for kind in sorted(planned)}
-        choices = MODELS if IMAGE_MODEL_POOL_ALIAS in routes.values() else tuple(m for m in MODELS if m in routes.values())
+        choices = tuple(m for m in MODELS if m in routes.values() or (m==MODELS[0] and IMAGE_MODEL_POOL_ALIAS in routes.values()))
         scope.update(model_scope(choices))
         scope['imageSize'] = MATERIAL_IMAGE_SIZE
         if scene_model or image_model:
@@ -2479,8 +2482,8 @@ def material_image_approval(prepared, batches, output, existing, shop, approval_
             if current_id != reservation_id:
                 raise JdoWriteUncertainError('该图位已有其他模型范围的预占；先核对原回执，不能切换模型再发。')
     quote = {'scope':scope,'units':sorted(units),'estimatedPaidImageCount':len(units),
-             'amount':None,'actualAmount':None,'maxRequestsSuggested':len(units),
-             **image_credit_quote(dict.fromkeys(units, MATERIAL_IMAGE_SIZE))}
+             'actualAmount':None,'maxRequestsSuggested':len(units),
+             **image_quote(dict.fromkeys(units, MATERIAL_IMAGE_SIZE),scope)}
     if approval_file:
         # Completed units may disappear during a resumed run. Only the previously quoted scope may be reused.
         if previous.get('scope') == scope and set(units).issubset(previous['units']) and approval.get('units') == previous['units']:
@@ -2574,7 +2577,9 @@ def generate_batch(prepared: PreparedSource, reference_dir: str | Path, output_d
         client = model_client_factory() if model_client_factory else ModelClient(os.environ.get(PROVIDER.api_key_env, ''), timeout=timeout, image_concurrency=image_concurrency, text_model=text_model)
     if client is not None and fee_context and fee_context[2]:
         authorized = fee_context[2]['scope']
-        client.image_models = tuple(authorized.get('models') or [authorized.get('model', 'gpt-image-2.5')])
+        client.image_models = tuple(authorized.get('models') or [authorized.get('model', MODELS[0])])
+        if authorized.get('model') and not scene_image_model and not image_model:
+            scene_image_model = image_model = authorized['model']
     if client is not None and getattr(client, 'text_model', None) == 'auto':
         with client._title_registry_lock:
             for item in state['jobs'].values():
@@ -4144,8 +4149,8 @@ def build_parser() -> argparse.ArgumentParser:
     generate.add_argument('--timeout', type=float, default=600)
     generate.add_argument('--existing-url-export', nargs='+', type=Path, default=[])
     generate.add_argument('--agent-text-file', type=Path)
-    generate.add_argument('--scene-model', help='场景图可选单个 LTS4AI 图片模型；默认两款并发分工，每张一次请求。')
-    generate.add_argument('--image-model', help='白底及卖点图可选单个 LTS4AI 图片模型；默认两款并发分工，透明图本地派生。')
+    generate.add_argument('--scene-model', help='场景图可选单个 LTS4AI 图片模型；默认使用 gpt-image-2.6，每张一次请求。')
+    generate.add_argument('--image-model', help='白底及卖点图可选单个 LTS4AI 图片模型；默认使用 gpt-image-2.6，透明图本地派生。')
     generate.add_argument('--text-model', help='网关文本模型显式 opt-in；默认不调用网关文本，文本由 agent 按 SKILL 规则自拟并通过 --agent-text-file 注入。')
     fill = sub.add_parser('fill-template')
     fill.add_argument('--manifest', required=True, type=Path)
@@ -4174,8 +4179,8 @@ def build_parser() -> argparse.ArgumentParser:
     generate_auto.add_argument('--image-concurrency', type=int)
     generate_auto.add_argument('--timeout', type=float, default=600)
     generate_auto.add_argument('--agent-text-file', type=Path)
-    generate_auto.add_argument('--scene-model', help='场景图可选单个 LTS4AI 图片模型；默认两款并发分工，每张一次请求。')
-    generate_auto.add_argument('--image-model', help='白底及卖点图可选单个 LTS4AI 图片模型；默认两款并发分工，透明图本地派生。')
+    generate_auto.add_argument('--scene-model', help='场景图可选单个 LTS4AI 图片模型；默认使用 gpt-image-2.6，每张一次请求。')
+    generate_auto.add_argument('--image-model', help='白底及卖点图可选单个 LTS4AI 图片模型；默认使用 gpt-image-2.6，透明图本地派生。')
     generate_auto.add_argument('--text-model', help='网关文本模型显式 opt-in；默认不调用网关文本，文本由 agent 按 SKILL 规则自拟并通过 --agent-text-file 注入。')
     generate_auto.add_argument('--model-cutout-images', action='store_true', help='京麦免费方案无法完成时，可对获准图组启用付费白底和本地透明派生。')
     generate_auto.add_argument('--reference-override', action='append', default=[], help='按 SPU 覆盖参考图，格式 SPUID=本地图片路径；用于主图含人物/道具时改用裁好的纯商品图。')
@@ -4256,8 +4261,8 @@ def build_parser() -> argparse.ArgumentParser:
     auto.add_argument('--exclude-binding', action='append', default=[], help='字段级排除绑定，格式 SPUID:素材类型(31/32/33/36/1002)；用于已人工申诉接管的驳回槽位，整槽不重绑。')
     auto.add_argument('--skip-transparent', action='store_true', default=False)
     auto.add_argument('--agent-text-file', type=Path)
-    auto.add_argument('--scene-model', help='场景图可选单个 LTS4AI 图片模型；默认两款并发分工，每张一次请求。')
-    auto.add_argument('--image-model', help='白底及卖点图可选单个 LTS4AI 图片模型；默认两款并发分工，透明图本地派生。')
+    auto.add_argument('--scene-model', help='场景图可选单个 LTS4AI 图片模型；默认使用 gpt-image-2.6，每张一次请求。')
+    auto.add_argument('--image-model', help='白底及卖点图可选单个 LTS4AI 图片模型；默认使用 gpt-image-2.6，透明图本地派生。')
     auto.add_argument('--text-model', default='agent', help='auto: discover/probe current-key text models and generate in a shared20 request pool; agent: agent-text-file only; explicit model: legacy opt-in single route')
     auto.add_argument('--model-cutout-images', action='store_true', help='京麦免费方案无法完成时，可对获准图组启用付费白底和本地透明派生。')
     auto.add_argument('--batch-image-handoff', action='store_true', help='白底和透明图优先走京麦免费处理。')

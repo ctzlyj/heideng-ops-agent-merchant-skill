@@ -13,6 +13,8 @@ from tests.fee_consent import isolated_fees, signed_fixture
 from tests.test_mature_listing import module
 
 
+from tests.fee_consent import offline_prices as setUpModule
+
 class CategoryImageRecoveryTests(unittest.TestCase):
     @isolated_fees
     def test_two_lost_responses_need_separate_informed_decisions(self):

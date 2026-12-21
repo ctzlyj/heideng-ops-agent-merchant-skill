@@ -46,28 +46,25 @@ def validate_terms(approval, *, scope, units):
         raise ValueError('生图需要明确的计费请求上限')
     if not isinstance(approval.get('approvalRef'), str) or not approval['approvalRef'].strip():
         raise ValueError('缺少商家费用批准的原始消息或回执引用')
-    if approval.get('billing') == 'credits':
-        from .image_models import TIER_CREDITS, resolution_tier
-        costs = approval.get('creditCostsByUnit')
-        if (not isinstance(costs,dict) or set(costs) != set(approved)
-                or any(type(c) is not int or c not in TIER_CREDITS.values() for c in costs.values())
-                or limit < len(costs)):
-            raise ValueError('图位积分和计费请求上限不一致')
-        for unit, cost in costs.items():
-            size = scope.get('imageSizes',{}).get(unit) or scope.get('imageSize')
-            if size and cost != TIER_CREDITS[resolution_tier(size)]:
-                raise ValueError('图位积分与实际请求的分辨率不一致')
-        cap = sum(costs.values()) + (limit-len(costs))*max(costs.values())
-        if approval.get('maxCredits') != cap:
-            raise ValueError('批准积分与报价上限不一致')
+    if approval.get('billing')=='amount' and 'unitAmountsCny' in approval:
+        from .image_models import totals
+        costs=approval['unitAmountsCny']
+        if not isinstance(costs,dict) or set(costs)!=set(approved) or approval.get('currency')!='CNY' or not approval.get('priceEvidence'):
+            raise ValueError('人民币报价和图位不一致')
+        total,cap=totals(costs,approved,limit)
+        if (approval.get('maxAmount')!=cap or approval.get('estimatedAmount')!=total or
+                _positive_amount(approval.get('unitPriceUpperBound'))!=max(_positive_amount(c) for c in costs.values())):
+            raise ValueError('人民币报价与批准上限不一致')
     elif approval.get('billing') == 'amount':
         evidence = approval.get('priceEvidence')
-        if not re.fullmatch('[A-Z]{3}', str(approval.get('currency', ''))) or not isinstance(evidence, str) or not evidence.strip():
+        if approval.get('currency')!='CNY' or not isinstance(evidence, str) or not evidence.strip():
             raise ValueError('按金额控制费用需要币种和可核验的价格依据')
         if _positive_amount(approval.get('unitPriceUpperBound')) * limit > _positive_amount(approval.get('maxAmount')):
             raise ValueError('按单次最高费用和请求数计算将超出批准金额')
-    elif approval.get('billing') != 'requests':
-        raise ValueError('金额未知时需要商家明确接受按计费请求数控制')
+    else:
+        raise ValueError('原单缺少人民币预算，请重新核价后确认')
+    if (scope.get('imageSize') or scope.get('imageSizes')) and 'unitAmountsCny' not in approval:
+        raise ValueError('原批准未核人民币价格，请先查原回执并重新报价')
     return approval
 
 
@@ -84,6 +81,13 @@ def reserve_request(directory, approval, *, scope, units, request_id, previous_r
     validate_approval(approval, scope=scope, units=units)
     if request_id not in approval['units']:
         raise ValueError('该图不在商家批准范围内')
+    if 'unitAmountsCny' in approval:
+        from .image_models import current_costs
+        from .media_catalog import key_for
+        from .state import merchant_home
+        current=current_costs(scope,[request_id],key_for(merchant_home()),refresh=False)
+        if current[request_id]!=approval['unitAmountsCny'][request_id]:
+            raise ValueError('本图位实时价格已变化，停止提交，请重新确认人民币报价')
     ledger = safe_join(Path(directory), '.state/paid-image-budget.json')
     with FileLock(ledger.with_suffix('.lock')):
         data = read_json(ledger, {'approvals': {}, 'requests': {}})

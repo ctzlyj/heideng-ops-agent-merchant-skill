@@ -25,6 +25,8 @@ from tests.fee_consent import signed_fixture
 from tests.test_mature_refresh import load, SOURCE
 
 
+from tests.fee_consent import offline_prices as setUpModule
+
 class OperationGateway:
     """Loopback operation service with independent submission, billing, retention and delivery."""
 
@@ -231,6 +233,9 @@ class RefreshGenerationRecoveryTests(unittest.TestCase):
                 setup = ("import runpy,sys;sys.argv=sys.argv[1:];"
                          f"sys.path.insert(0,{str(installed)!r});from heideng_merchant import mature_image;"
                          f"mature_image.ENDPOINT='http://127.0.0.1:{port}/v1';"
+                         "from heideng_merchant import media_catalog;"
+                         "media_catalog.fetch=lambda *a,**kw:dict(success=True,data=dict(quota_display_type='CNY',quota_per_unit=500000,usd_exchange_rate=5));"
+                         f"media_catalog.image_rates=lambda *a,**kw:{__import__('tests.fee_consent',fromlist=['synthetic_rates']).synthetic_rates()!r};"
                          "runpy.run_path(sys.argv[0],run_name='__main__')")
                 cmd = [*cmd[:3],'-c',setup,*cmd[3:]]
             return original_run(cmd, **options)

@@ -42,7 +42,7 @@
       "upstreamCommit": "34a456f46c8bd19dd46321d79a0968bc06f364fe",
       "upstreamPath": "scripts/generate.py",
       "upstreamSha256": "59635f91f97c8382dc05364fafb413fdbcd7e26039103357cb44ececa55e0ced",
-      "sha256": "4cf4d227176274bb5c723dbf16a9192377c6618ef86b1383ec9e11cb690157ff",
+      "sha256": "fa3f31ad97847fdb0695b9a1dbca6ce2eea9c30f43a6c38a51e4bf9a3c743650",
       "adapted": true
     },
     "scripts/image_patch_update.py": {

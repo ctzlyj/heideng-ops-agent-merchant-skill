@@ -8,21 +8,23 @@ from heideng_merchant.fee_consent import confirm_fee
 from heideng_merchant.image_budget import reserve_request, validate_approval
 
 
+from tests.fee_consent import offline_prices as setUpModule
+
 class CategoryFeeTests(unittest.TestCase):
-    def test_selected_batch_has_a_single_credit_ceiling_across_both_models(self):
-        from heideng_merchant.image_models import image_credit_quote, model_scope
+    def test_selected_batch_has_a_single_yuan_ceiling(self):
+        from heideng_merchant.image_models import image_quote, model_scope
         scope = {'task':'catalogue', **model_scope()}
         units = ['front','detail','variant','side','back']
         sizes = dict(zip(units,['1024x1536','2048x1536','2880x2880','1024x1024','1536x1024']))
         scope['imageSizes'] = sizes
-        quote = {'scope':scope, 'units':units, **image_credit_quote(sizes)}
-        self.assertEqual(quote['maxCredits'],18)
+        quote = {'scope':scope, 'units':units, **image_quote(sizes)}
+        self.assertEqual(quote['maxAmount'],'0.38')
         with TemporaryDirectory() as tmp, patch('heideng_merchant.fee_consent._ask_merchant',return_value=True) as ask:
             root = Path(tmp)
             grant = confirm_fee(quote,root,root/'grant.json',max_requests=5)
-            self.assertEqual((grant['billing'],grant['maxCredits']),('credits',18))
-            self.assertNotIn('¥',ask.call_args.args[0])
-            self.assertIn('18 积分',ask.call_args.args[0])
+            self.assertEqual((grant['billing'],grant['maxAmount']),('amount','0.38'))
+            self.assertIn('¥',ask.call_args.args[0])
+            self.assertIn('¥0.38',ask.call_args.args[0])
             with patch.dict(os.environ,{'HEIDENG_MERCHANT_HOME':tmp}):
                 for unit in units:
                     reserve_request(root,grant,scope=scope,units=units,request_id=unit)
@@ -30,11 +32,11 @@ class CategoryFeeTests(unittest.TestCase):
                     reserve_request(root,grant,scope=scope,units=units,request_id='front',
                                     previous_receipt={'status':'SUCCEEDED','sha256':'old'})
                 with self.assertRaises(ValueError):
-                    validate_approval(dict(grant,maxCredits=30),scope=scope,units=units)
+                    validate_approval(dict(grant,maxAmount='0.40'),scope=scope,units=units)
             ask.assert_called_once()
 
     def test_another_chat_reuses_decision_for_same_quote_even_with_a_new_export_name(self):
-        quote = {'scope':{'task':'same-photo-task','shop':'shop-one'}, 'units':['cover']}
+        quote = {'scope':{'imageSize':'1K','task':'same-photo-task','shop':'shop-one'}, 'units':['cover']}
         with TemporaryDirectory() as tmp, patch('heideng_merchant.fee_consent._ask_merchant',return_value=True) as ask:
             root = Path(tmp)
             first = confirm_fee(quote,root,root/'first/approval.json',max_requests=1,quote_path=root/'quote.json')
@@ -49,7 +51,7 @@ class CategoryFeeTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             units = [f'variant-{n}' for n in range(6)]
-            scope = {'shop':'fixture', 'products':['apparel-set'], 'model':'fixture'}
+            scope = {'shop':'fixture', 'products':['apparel-set'], 'model':'gpt-image-2.6','imageSize':'1K'}
             quote = {'scope':scope, 'units':units, 'canSelectUnits': True}
             with patch.dict(os.environ, {'HEIDENG_MERCHANT_HOME':directory}), patch(
                     'heideng_merchant.fee_consent._ask_merchant', return_value=True) as decision:
@@ -71,7 +73,7 @@ class CategoryFeeTests(unittest.TestCase):
                     validate_approval(dict(grant,approvalRef='商家说去吧'),scope=scope,units=grant['units'])
 
     def test_unknown_and_cancel(self):
-        quote = {'scope':{'task':'sample','possibleDuplicateCharge':True}, 'units':['sample']}
+        quote = {'scope':{'task':'sample','imageSize':'1K','possibleDuplicateCharge':True}, 'units':['sample']}
         with TemporaryDirectory() as tmp, patch('heideng_merchant.fee_consent._ask_merchant',return_value=False) as ask:
             root = Path(tmp)
             with self.assertRaisesRegex(ValueError, '未批准'):

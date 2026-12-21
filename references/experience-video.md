@@ -1,9 +1,25 @@
-# 本地拼片、已有视频交接与绑定
+# 视频生成、原片交接与绑定
 
-## 两件事不能混为一谈
+## 先让商家选模型
 
-- **外部 AI 视频生成渠道尚未配置。** 不能调用公司灵境/模型/额度补齐，不能静默改成拼接，也不能说已能商家AI出片。
-- **已有真实成片的本地交接/上传绑定是已迁移的成熟路径。** 不必先配AI服务；需要真实来源、文件/封面、符合原契约的复核记录及正确店铺商品映射。
+在安装目录运行 `python -B scripts/merchant.py video models`。默认按已配置 Key 的可见范围与实时视频档位交集报价。无 Key 或使用 `--public` 时标明仅为公开预览。商家尚未指定型号时，按需求列出匹配选项的完整型号、清晰度、秒数范围、画幅条件与人民币单价。按秒报价和按次报价分开展示。参考视频可能另按实测时长计费，最终以带齐素材后的免费报价为准。指定型号不可用时请商家另选，不自动换型号或移除附件。
+
+## 选定后一次授权
+
+只询价不上传。商家同意用指定文件生成后，告知临时上传至 LTS4AI，先核对本地文件与用途。用本机 UTF-8 JSON 准备 `{"prompt":"镜头平移，保持包装文字不变","seconds":15,"resolution":"768p","ratio":"9:16"}`。下列示例仅说明命令格式，按商家所选型号替换参数。
+
+```text
+python -B scripts/merchant.py video quote --model minimax-h3-15s --payload task.json --image 商品.jpg
+python -B scripts/merchant.py video submit --order <原订单号> --confirm-quote <报价编号> --max-cny <已同意的人民币上限> --execute
+python -B scripts/merchant.py video status --order <原订单号>
+python -B scripts/merchant.py video download --order <原订单号> --output <新文件.mp4> --wait 120
+```
+
+`--image` 表示所选图片，按秒可灵的单张图为首帧。严格区分普通参考 `--reference-image`、`--reference-video`、`--reference-audio` 及首尾帧 `--first-frame`、`--last-frame`。不要把本地路径写进 URL，不上传指定范围外的素材。附件失败时停止，不能退化为纯文本生成。没有附件时仅在明确要求文生视频后报价。
+
+把型号、时长、画幅、清晰度、素材类别和数量、合计 ¥ 金额一并交给商家。商家确认内容与金额后，沿用报价返回的 order、quote_id，执行时送入明确的 --max-cny。报价以原 Key 加密保存在本机，超过 5 小时重新核价。遗漏 --execute 只显示报价。确认前不创建付费单，提交时复核实时档位和总价。同一订单号只发一次。原任务号已知时也可用 `--task vid_…`。预占、已扣和已释放分别报告，未知状态凭原单核账，不推断退款或重新生成。
+
+原片仅从 LTS4AI 的同一任务下载，保留音轨，不覆盖现有文件。生成与交接、京东绑定分开。已有成片和本地拼片不必调用视频模型。外部视频交接仍需原有审核和店铺授权。
 
 ## 事实与参考路径
 

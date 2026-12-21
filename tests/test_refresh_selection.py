@@ -26,6 +26,8 @@ def load(name):
     return module
 
 
+from tests.fee_consent import offline_prices as setUpModule
+
 class RefreshSelectionTests(unittest.TestCase):
     def setUp(self):
         root = tempfile.TemporaryDirectory()
@@ -137,7 +139,7 @@ class RefreshSelectionTests(unittest.TestCase):
         (bulk / 'sources' / source).write_bytes((pilot / 'sources' / source).read_bytes())
         self.gen.main(['generate.py', str(bulk), '--quote-only'])
         quote = self.common.load_json(bulk / 'image-quote.json')
-        self.assertEqual((quote['newImageCount'], quote['estimatedCredits'], quote['designs'][key]['prompt']), (0, 0, exact))
+        self.assertEqual((quote['newImageCount'], quote['estimatedAmount'], quote['designs'][key]['prompt']), (0, '0', exact))
         self.gen.main(['generate.py', str(bulk)])
         self.assertTrue((bulk / 'comparisons/41-compare.png').is_file())
         r = self.common.load_json(bulk / 'internal-generation.json')[key]

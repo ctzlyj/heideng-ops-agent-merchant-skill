@@ -12,6 +12,8 @@ def approved_upload_job(common, run):
 
 def load(name,path):
  spec=importlib.util.spec_from_file_location(name,path);module=importlib.util.module_from_spec(spec);sys.modules[name]=module;spec.loader.exec_module(module);return module
+from tests.fee_consent import offline_prices as setUpModule
+
 class MatureRefreshTests(unittest.TestCase):
  def setUp(self):
   self.paths=list(sys.path);sys.path.insert(0,str(SOURCE/'scripts'));self.names=('_common','no_window','jdo_listing_mvp','source_pricing','component_rounded_pricing','image_patch_update','detail_patch_update');self.saved={x:sys.modules.pop(x,None) for x in self.names}

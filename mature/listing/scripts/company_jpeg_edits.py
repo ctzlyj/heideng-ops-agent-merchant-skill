@@ -150,11 +150,12 @@ def _generate_plan(plan, run, client, approval_file, quote_only):
         raise ValueError("Missing shop identity in the image plan")
     context = {"kind": "commercial-replica", "shop": shop, "product": plan["sourceProduct"]}
     pinned = {s["imageKey"]: s["model"] for s in sources if s["imageKey"] in designs and s.get("model")}
-    models = MODELS
+    models = (MODELS[0],)
     if pinned:
         if pinned.keys() == designs.keys() and len(set(pinned.values())) == 1:
             models = (next(iter(pinned.values())),)
         else:
+            models = tuple(dict.fromkeys([MODELS[0], *pinned.values()]))
             context["modelAssignments"] = pinned
     order = CreativeOrder(run, context, designs, [s["imageKey"] for s in todo],
                           approval_file, reused=reused, models=models)
@@ -172,7 +173,7 @@ def _generate_plan(plan, run, client, approval_file, quote_only):
         (run / "generated").mkdir(exist_ok=True)
         lock = threading.Lock()
 
-        assignments = [(source, pinned.get(source["imageKey"], model_for(i, order.models)))
+        assignments = [(source, pinned.get(source["imageKey"], order.models[0]))
                        for i, source in enumerate(todo)]
         if hasattr(client, 'prepare'):
             for model in {model for _,model in assignments}:

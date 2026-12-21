@@ -217,7 +217,7 @@ def capability_contract(capability, registry):
     return {'status':row.get('migration','verification-required'), 'knownBlockers':row.get('knownBlockers',[])}
 
 def status(package_root=None):
-    from .image_models import MODELS, TIER_CREDITS
+    from .image_models import MODELS, DEFAULT_MODEL
     rows, checked, registry = [], {}, None
     for capability in ROUTES:
         try:
@@ -229,7 +229,7 @@ def status(package_root=None):
             rows.append({'capability': capability, 'matureImplementationReused': False, 'status': 'blocked-source-or-distribution-permission', 'liveMerchantVerified': False})
         except SafetyError as error:
             rows.append({'capability': capability, 'matureImplementationReused': False, 'status': str(error), 'liveMerchantVerified': False})
-    return {'architecture': 'mature-skill-dispatch', 'capabilities': rows, 'image': {'provider': 'lts4ai', 'endpoint': 'https://api.lts4ai.com/v1', 'model': 'gpt-image-2.5', 'models':list(MODELS), 'creditsByQuality':TIER_CREDITS, 'paidLiveVerified': False}, 'videoGeneration': {'status': 'awaiting-external-provider', 'companyFallback': False}, 'merchantLiveActionsExecuted': False, 'additionalVerificationRequested': False}
+    return {'architecture': 'mature-skill-dispatch', 'capabilities': rows, 'image': {'provider': 'lts4ai', 'endpoint': 'https://api.lts4ai.com/v1', 'model': DEFAULT_MODEL, 'models':list(MODELS), 'currency':'CNY', 'pricing':'media images', 'paidLiveVerified': False}, 'videoGeneration': {'status':'merchant-choice-required','configured':True,'companyFallback':False,'currency':'CNY','catalog':'video models','paidLiveVerified':False}, 'merchantLiveActionsExecuted': False, 'additionalVerificationRequested': False}
 
 def collection_environment(state, arguments, environment):
     def option(name):

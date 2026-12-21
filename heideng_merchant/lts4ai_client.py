@@ -32,13 +32,10 @@ from typing import Any, Callable
 
 
 DEFAULT_BASE_URL = "https://api.lts4ai.com/v1"
-DEFAULT_MODEL = "gpt-image-2.5"
+from .image_models import DEFAULT_MODEL
 MODEL_GUIDE = [
-    {"id": DEFAULT_MODEL, "label": "gpt-image-2.5（默认）", "description": "新链路直连模型 ID；LTS4AI 生图渠道经 NextAICore 适配层转发，按张计费。"},
-    {"id": "GPT-image-2", "label": "GPT-image-2（兼容别名）", "description": "站点兼容入口，上游同样映射到 gpt-image-2.5；仅在用户明确要求时使用。"},
-    {"id": "gemini-3.1-pro-imagen-official", "label": "Imagen Pro（官方通道）", "description": "可选官方 Imagen 模型，按张计费。"},
-    {"id": "gemini-3.5-flash-lite-imagen-official", "label": "Imagen Flash Lite（官方通道）", "description": "可选官方 Imagen 模型，按张计费。"},
-    {"id": "gemini-3.6-flash-imagen-official", "label": "Imagen Flash（官方通道）", "description": "可选官方 Imagen 模型，按张计费。"},
+    {"id":DEFAULT_MODEL,"label":"gpt-image-2.6（默认）","description":"Images API，生图和参考图编辑按实时人民币价格核算。"},
+    {"id":"gpt-image-2.5","label":"gpt-image-2.5","description":"仅限明确指定或原任务。"},
 ]
 MIN_CANVAS_PIXELS = 655_360
 MAX_CANVAS_PIXELS = 8_294_400
@@ -380,7 +377,7 @@ class SfImage2Client:
         base_url: str = DEFAULT_BASE_URL,
         model: str = DEFAULT_MODEL,
         timeout: float = 600,
-        retries: int = 2,
+        retries: int = 0,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         trimmed_key = api_key.strip()
@@ -433,6 +430,7 @@ class SfImage2Client:
         body = json.dumps(
             {
                 "model": self.model,
+                "n": 1,
                 "prompt": cleaned_prompt,
                 "size": size,
                 "output_format": "png",
@@ -464,6 +462,7 @@ class SfImage2Client:
             boundary,
             {
                 "model": self.model,
+                "n": "1",
                 "prompt": cleaned_prompt,
                 "size": size,
                 "output_format": "png",
@@ -521,9 +520,12 @@ class SfImage2Client:
                 receipt["client_received"] = "unknown"
             if status.get("settlement") in ("reserved","dispatching","submitted","uncertain","settled","refunded"):
                 receipt["settlement"] = status["settlement"]
-            charge = status.get("charged_quota")
-            if receipt["settlement"] in ("settled", "refunded") and type(charge) is int and charge >= 0:
-                receipt["charged_quota"] = charge
+            from .media_catalog import settled_cny
+            receipt.update(currency='CNY',actualAmount=None)
+            try:
+                receipt['actualAmount']=settled_cny(status)
+            except (ValueError,KeyError,ArithmeticError,RuntimeError,OSError):
+                pass  # An unavailable billing rate cannot block recovery of a paid image.
             for name in ("created_at", "expires_at"):
                 if type(status.get(name)) is int:
                     receipt[name] = status[name]

@@ -1,8 +1,11 @@
-"""Model IDs and per-image LTS4AI credit pricing for merchant generation."""
+"""CNY-only image plans. Keep the exact model and price evidence in each grant."""
 import re
+from decimal import Decimal
+from .media_catalog import fmt, money
 
-MODELS = ('gpt-image-2.6', 'gpt-image-2.5')
-TIER_CREDITS = {'1K':3, '2K':4, '4K':5}
+DEFAULT_MODEL = 'gpt-image-2.6'
+DEFAULT_MODELS = (DEFAULT_MODEL,)
+MODELS = (DEFAULT_MODEL, 'gpt-image-2.5')
 
 
 def _allowed(models):
@@ -14,12 +17,12 @@ def _allowed(models):
     return models
 
 
-def model_for(index, models=MODELS):
+def model_for(index, models=DEFAULT_MODELS):
     models = _allowed(models)
     return models[index % len(models)]
 
 
-def model_scope(models=MODELS):
+def model_scope(models=DEFAULT_MODELS):
     models = _allowed(models)
     return {'models':list(models)} if len(models) > 1 else {'model':models[0]}
 
@@ -32,15 +35,56 @@ def resolution_tier(size):
     if size == 'auto':
         return '1K'
     if not re.fullmatch(r'[1-9][0-9]{1,4}x[1-9][0-9]{1,4}', size):
-        raise ValueError('无法核对生图尺寸和积分档位')
+        raise ValueError('无法核对生图尺寸对应的人民币价格档位')
     w, h = map(int,size.split('x'))
     pixels = w*h
     return '4K' if pixels > 4_700_000 else '2K' if pixels > 2_000_000 else '1K'
 
 
-def image_credit_quote(unit_sizes):
-    tiers = {unit:resolution_tier(size) for unit,size in unit_sizes.items()}
-    costs = {unit:TIER_CREDITS[tier] for unit,tier in tiers.items()}
-    total = sum(costs.values())
-    return {'qualityByUnit':tiers,'creditCostsByUnit':costs, 'estimatedCredits':total,
-            'maxCredits':total, 'actualCredits':None}
+def totals(costs,units,limit):
+    if (not units or type(limit)!=int or limit<len(units) or len(set(units))!=len(units)
+            or not set(units)<=set(costs)):
+        raise ValueError('待生成图位与请求上限不符')
+    amounts=[money(costs[k]) for k in units]
+    total=sum(amounts,Decimal(0))
+    return fmt(total),fmt(total+(limit-len(units))*max(amounts))
+
+
+def rates_for(scope,book):
+    names=_allowed(scope.get('models') or scope.get('model') or DEFAULT_MODEL)
+    if not all(n in book for n in names):
+        raise ValueError('当前账号或公开目录没有所选生图模型，未切换模型')
+    if any(book[n]!=book[names[0]] for n in names):
+        raise ValueError('不同型号价格有差异，须按单一型号分别报价')
+    return book[names[0]]
+
+
+def image_quote(unit_sizes,scope=None,*,book=None):
+    from .media_catalog import image_rates
+    tiers={u:resolution_tier(size) for u,size in unit_sizes.items()}
+    result=dict(currency='CNY',qualityByUnit=tiers,actualAmount=None,
+                priceEvidence='LTS4AI /api/pricing + /api/status',billing='amount')
+    if not tiers:return dict(result,unitAmountsCny={},estimatedAmount='0',maxAmount='0',pricingStatus='no-charge')
+    if book is None:
+        try:book=image_rates(refresh=False)
+        except (ValueError,OSError,KeyError,TypeError,RuntimeError):
+            return dict(result,estimatedAmount=None,maxAmount=None,pricingStatus='requires-live-quote')
+    rates=rates_for(scope or {},book)
+    costs={u:rates[t] for u,t in tiers.items()}
+    total,cap=totals(costs,list(costs),len(costs))
+    return dict(result,unitAmountsCny=costs,estimatedAmount=total,maxAmount=cap,pricingStatus='quoted',
+                unitPriceUpperBound=fmt(max(map(money,costs.values()))))
+
+
+def current_costs(scope,units,key=None,*,refresh=True):
+    from .media_catalog import image_rates
+    sizes=scope.get('imageSizes') or {}
+    values={u:sizes.get(u) or scope.get('imageSize') for u in units}
+    if not all(values.values()):raise ValueError('缺少原始生图尺寸，请从原任务重新核价')
+    return image_quote(values,scope,book=image_rates(key,refresh=refresh))['unitAmountsCny']
+
+
+def estimate_amount(count,size):
+    if not count:return '0'
+    rate=image_quote({'sample':size}).get('estimatedAmount')
+    return fmt(Decimal(rate)*count) if rate is not None else None

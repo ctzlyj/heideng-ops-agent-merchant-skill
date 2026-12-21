@@ -19,6 +19,8 @@ from tests.test_mature_listing import jpeg, module
 from tests.test_mature_refresh import load as load_refresh, SOURCE as REFRESH
 
 
+from tests.fee_consent import offline_prices as setUpModule
+
 class CommercialModelsTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
@@ -49,14 +51,14 @@ class CommercialModelsTests(unittest.TestCase):
 
     def consent(self, directory):
         quote = json.loads((directory/'image-quote.json').read_bytes())
-        self.assertEqual(quote['maxCredits'],6)
-        self.assertEqual(quote['scope']['models'], list(MODELS))
+        self.assertEqual(quote['maxAmount'],'0.12')
+        self.assertEqual(quote['scope']['model'], MODELS[0])
         approval = signed_fixture(dict(quote,billing='requests',maxRequests=2))
         (directory/'fee-approval.json').write_text(json.dumps(approval),encoding='utf-8')
         return approval
 
     def check_two(self, receipt):
-        self.assertCountEqual(self.calls,[('front',MODELS[0]),('back',MODELS[1])])
+        self.assertCountEqual(self.calls,[('front',MODELS[0]),('back',MODELS[0])])
         self.assertEqual({key:row['model'] for key,row in receipt.items()}, dict(self.calls))
 
     @isolated_fees
@@ -72,7 +74,7 @@ class CommercialModelsTests(unittest.TestCase):
         result = pg.generate_tasks(tasks,self.root/'.generation',approval=approval,scope=quote['scope'])
         self.check_two(result['ledger'])
         self.assertEqual(result['submittedCount'],2)
-        self.assertCountEqual(result['modelsSubmitted'],MODELS)
+        self.assertEqual(result['modelsSubmitted'],[MODELS[0]])
         resumed = pg.generate_tasks(tasks,self.root/'.generation',scope=quote['scope'])
         self.assertEqual(resumed['submittedCount'],0)
 
@@ -81,6 +83,7 @@ class CommercialModelsTests(unittest.TestCase):
         scope['model'] = 'gpt-image-2.5'
         pg.atomic_json(legacy/'image-quote.json',dict(quote,scope=scope))
         legacy_quote = pl.generation_quote(legacy,manifest,tasks)
+        scope['imageSizes']=quote['scope']['imageSizes']
         self.assertEqual(legacy_quote['scope'],scope)
         self.calls.clear()
         self.sync = None
@@ -126,7 +129,7 @@ class CommercialModelsTests(unittest.TestCase):
                 pg.generate_tasks([task],self.root/'.generation',scope=quote['scope'],approval=grant)
             call.assert_called_once()
         recovery = pg.inspect_attempts([task],self.root/'.generation',quote['scope'])['replacementQuote']
-        self.assertEqual(recovery['creditCostsByUnit'],{'sample':3})
+        self.assertEqual(recovery['unitAmountsCny'],{'sample':'0.06'})
 
     @isolated_fees
     def test_replica_parallel_with_preserved_dimensions(self):
@@ -142,19 +145,19 @@ class CommercialModelsTests(unittest.TestCase):
         grant = self.root/'fee-approval.json'
         quote = json.loads(quote_file.read_bytes())
         self.assertEqual(quote['scope']['imageSizes'],sizes)
-        self.assertEqual(quote['creditCostsByUnit'],{'front':4,'back':5,'side':3})
-        self.assertEqual(quote['estimatedCredits'],12)
+        self.assertEqual(quote['unitAmountsCny'],{'front':'0.09','back':'0.11','side':'0.06'})
+        self.assertEqual(quote['estimatedAmount'],'0.26')
         with patch('heideng_merchant.fee_consent._ask_merchant',return_value=True):
             confirm_fee(quote,merchant_home(),grant,max_requests=2,selected_units=['front','back'])
         result = company.generate_plan(plan,self.root)
         self.assertEqual(result['deferredUnits'],['side'])
         selected = json.loads(quote_file.read_bytes())
-        self.assertEqual((selected['selectedCredits'],selected['deferredCredits']), (9,3))
+        self.assertEqual((selected['selectedAmountCny'],selected['deferredAmountCny']), ('0.2','0.06'))
         self.check_two(json.loads((self.root/'generation.json').read_bytes()))
         company.generate_plan(plan,self.root,quote_only=True)
         remainder = json.loads(quote_file.read_bytes())
-        self.assertEqual(remainder['creditCostsByUnit'],{'side':3})
-        self.assertEqual(remainder['estimatedCredits'],3)
+        self.assertEqual(remainder['unitAmountsCny'],{'side':'0.06'})
+        self.assertEqual(remainder['estimatedAmount'],'0.06')
         self.sync = None
         with patch('heideng_merchant.fee_consent._ask_merchant',return_value=True):
             confirm_fee(remainder,merchant_home(),grant,max_requests=1,selected_units=['side'])
@@ -164,7 +167,7 @@ class CommercialModelsTests(unittest.TestCase):
         self.assertEqual(self.sizes,sizes)
 
     @isolated_fees
-    def test_refresh_starts_both_models_without_waiting_for_first_image(self):
+    def test_refresh_runs_same_model_in_parallel(self):
         common = load_refresh('_common',REFRESH/'scripts/_common.py')
         gen = load_refresh('merchant_dual_refresh',REFRESH/'scripts/generate.py')
         (self.root/'sources').mkdir()

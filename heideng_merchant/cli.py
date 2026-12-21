@@ -11,6 +11,8 @@ def build_parser():
     parser = argparse.ArgumentParser(description='黑灯商家版：复用成熟业务 Skill')
     parser.add_argument('--state', type=Path, default=None)
     sub = parser.add_subparsers(dest='command', required=True)
+    from . import media
+    media.register(sub)
     api=sub.add_parser('api',help='跨 Agent 本地只读接口，支持能力发现、操作目录与回执摘要')
     api.add_argument('--input',type=Path,help='UTF-8 JSON 请求，省略时返回能力目录')
     fb=sub.add_parser('feedback',help='自愿任务反馈。仅商家本人能在独立确认框同意')
@@ -62,7 +64,7 @@ def build_parser():
     fee.add_argument('--output', type=Path, required=True)
     fee.add_argument('--max-requests', type=int, required=True)
     fee.add_argument('--units', nargs='+', help='从可拆分报价选定本次实际制作的图号')
-    fee.add_argument('--billing', choices=['credits','requests','amount'], default='requests', help='新生图报价自动使用 LTS4AI 积分；旧报价保留原口径')
+    fee.add_argument('--billing', choices=['amount','requests'], default='amount', help='按实时人民币价格核定本次上限')
     fee.add_argument('--currency')
     fee.add_argument('--max-amount')
     fee.add_argument('--unit-price-upper-bound')
@@ -112,6 +114,14 @@ def _dispatch(args):
     try:
         state = args.state or installed_state(Path(__file__).resolve().parents[1])
         require_local(state,parents=True)
+        if args.command in ('media','video'):
+            can_schedule=False
+            if args.action in ('quote','submit'):
+                from .runtime_dependencies import reexec_update_runtime
+                switched=reexec_update_runtime(state)
+                if switched is not None:return switched
+            from . import media
+            return media.handle(state,args)
         if args.command == 'sku-window':
             can_schedule = False
             from .sku_window import handle

@@ -9,7 +9,7 @@ from .safety import SafetyError,atomic_json,read_json,file_sha,is_linked,redact
 from .state import FileLock
 
 ENDPOINT='https://api.lts4ai.com/v1'
-MODEL='gpt-image-2.5'
+MODEL='gpt-image-2.6'
 
 def positive_amount(value):
  try:amount=Decimal(str(value))
@@ -44,7 +44,7 @@ class ImageGeneration:
   except (client.SkillError,TypeError):raise SafetyError('supported-image-size-required') from None
   quote=request.get('quote')
   if not isinstance(quote,dict) or set(quote)!={'unitCost','currency','evidence','observedAt'}:raise SafetyError('current-nonsecret-image-quote-required')
-  if quote['currency']!='LTS4AI-points' or quote['evidence'] not in ('https://api.lts4ai.com/pricing','https://api.lts4ai.com/api/pricing'):raise SafetyError('lts4ai-current-price-evidence-required')
+  if quote['currency']!='CNY' or quote['evidence'] not in ('https://api.lts4ai.com/pricing','https://api.lts4ai.com/api/pricing'):raise SafetyError('lts4ai-current-price-evidence-required')
   observed=quote['observedAt']
   if type(observed) not in (int,float) or not -60<=time.time()-observed<=86400:raise SafetyError('fresh-image-price-quote-required')
   unit=positive_amount(quote['unitCost']);budget=positive_amount(request.get('budget'));total=unit*count
@@ -56,7 +56,7 @@ class ImageGeneration:
    try:refs=client.validate_reference_images([checked_path(p) for p in paths])
    except client.SkillError:raise SafetyError('supported-image-references-required') from None
    images=[{'path':str(ref.path),'sha256':file_sha(ref.path)} for ref in refs]
-  scope={'requestId':request_id,'endpoint':ENDPOINT,'model':MODEL,'prompt':prompt.strip(),'size':size,'count':count,'images':images,'outputDirectory':str(checked_path(request.get('outputDirectory'))),'budget':str(budget),'quote':quote,'estimatedPoints':str(total)}
+  scope={'requestId':request_id,'endpoint':ENDPOINT,'model':MODEL,'prompt':prompt.strip(),'size':size,'count':count,'images':images,'outputDirectory':str(checked_path(request.get('outputDirectory'))),'budget':str(budget),'quote':quote,'currency':'CNY','estimatedAmount':str(total)}
   plan_id=digest({'imageRequestId':request_id});fingerprint=digest(scope)
   with FileLock(self.root/(plan_id+'.lock')):
    if self.path(plan_id).exists():
@@ -87,8 +87,12 @@ class ImageGeneration:
     p=checked_path(image['path'])
     if file_sha(p)!=image['sha256']:raise SafetyError('approved-image-reference-changed')
     refs.append(p)
-   key=os.environ.get('LTS4AI_API_KEY','').strip()
+   key=os.environ.get('HEIDENG_MERCHANT_LTS4AI_API_KEY','').strip()
    if not key:raise SafetyError('merchant-lts4ai-key-required-secure-process-environment-no-internal-fallback')
+   from .image_models import current_costs
+   rates=current_costs({'model':MODEL,'imageSize':scope['size']},['one'],key)
+   if scope['quote']['currency']!='CNY' or positive_amount(scope['quote']['unitCost'])!=positive_amount(rates['one']):
+    raise SafetyError('image-price-changed-requote')
    api=client.SfImage2Client(api_key=key,base_url=ENDPOINT,model=MODEL,retries=0,timeout=1800 if scope['size'].startswith(('2880','3840')) else 600)
    for index in range(scope['count']):
     if approval['expiresAt']<time.time():

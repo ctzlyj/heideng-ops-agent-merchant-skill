@@ -25,13 +25,15 @@ from scripts.merchant import main
 ROOT = Path(fee_consent.__file__).resolve().parents[1]
 
 
+from tests.fee_consent import offline_prices as setUpModule
+
 class FeeWaitTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.state = self.root/'state'
         self.quote = self.root/'quote.json'
         self.output = self.root/'one/approval.json'
-        atomic_json(self.quote, {'scope':{'task':'fixture local','shop':'A & B <shop>'},'units':['cover']})
+        atomic_json(self.quote, {'scope':{'imageSize':'1K','task':'fixture local','shop':'A & B <shop>'},'units':['cover']})
         self.args = ['--state',str(self.state),'confirm-image-fee','--quote',str(self.quote),
                      '--output',str(self.output),'--max-requests','1']
 
@@ -51,7 +53,7 @@ class FeeWaitTests(unittest.TestCase):
             fixture = self.root/'desktop-transport.py'
             fixture.write_text(
                 f"import sys\nsys.path.insert(0,{str(ROOT)!r})\nfrom pathlib import Path\n"
-                "from scripts.workbuddy_fee_mcp import serve\n"
+                "from scripts.workbuddy_fee_mcp import serve\nfrom tests.fee_consent import synthetic_rates\nimport heideng_merchant.media_catalog as catalog\ncatalog.image_rates=synthetic_rates\n"
                 "sys.stdin.reconfigure(encoding='utf-8')\nsys.stdout.reconfigure(encoding='utf-8')\n"
                 f"serve(sys.stdin,sys.stdout,Path({str(self.state)!r}),verify_host=lambda:True)\n",encoding='utf8')
             args = [str(fixture)]
@@ -93,15 +95,15 @@ class FeeWaitTests(unittest.TestCase):
             self.assertEqual(proc.returncode,0)
 
     def test_chat_fee_uses_original_quote_and_only_in_band_merchant_response(self):
-        atomic_json(self.quote, {'scope':{'task':'fixture','shop':'synthetic shop','model':'gpt-image-2.6'},
-                    'units':['cover'],'creditCostsByUnit':{'cover':3}})
+        atomic_json(self.quote, {'scope':{'task':'fixture','shop':'synthetic shop','model':'gpt-image-2.6','imageSize':'1K'},
+                    'units':['cover'],'unitAmountsCny':{'cover':'0.06'}})
         with self.chat() as (send, receive, call):
             self.assertEqual(call(3,approved=True)['error']['code'],-32602)
             self.assertEqual(call(4,state=str(self.root/'elsewhere'))['error']['code'],-32602)
             form = call(5)
             self.assertEqual(form['method'],'elicitation/create')
             self.assertEqual(form['params']['mode'],'form')
-            self.assertIn('3 积分',form['params']['message'])
+            self.assertIn('¥0.06',form['params']['message'])
             self.assertIn('synthetic shop',form['params']['message'])
             self.assertIn('gpt-image-2.6',form['params']['message'])
             fields = form['params']['requestedSchema']['properties']
@@ -118,7 +120,7 @@ class FeeWaitTests(unittest.TestCase):
             response = receive()
             self.assertEqual(response['id'],5)
             grant = json.loads(response['result']['content'][0]['text'])
-            self.assertEqual((grant['status'],grant['remainingCredits']),('approved',3))
+            self.assertEqual((grant['status'],grant['remainingAmountCny']),('approved','0.06'))
             self.assertEqual(read_json(self.output)['approvalRef'],grant['approvalRef'])
             code, status = self.cli(['--state',str(self.state),'image-fee-status','--request-id',pending['requestId']])
             self.assertEqual((code,status['approvalRef']),(0,grant['approvalRef']))

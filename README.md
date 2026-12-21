@@ -1,6 +1,12 @@
-# 黑灯运营智能体 0.5.1 · 通用商家版
+# 黑灯运营智能体 0.5.2 · 通用商家版
 
 黑灯提供京东 POP 业务规则、案例、官方操作目录和可调用的本地 CLI。当前 Agent 负责理解意图与选择工具。目录之外可继续使用已获授权的原生工具、新接口和自定义工作流。无需更换模型，不要求一套固定的执行顺序。
+
+## 图片与视频按人民币计价
+
+生图默认 `gpt-image-2.6`，新任务不再轮换型号。使用 `python -B scripts/merchant.py media images --size 1024x1024 --count 5` 查询当前单价与合计。使用 `python -B scripts/merchant.py video models` 查看当前视频清晰度、可选时长和每次或每秒价格。商家选定后再按完整素材免费核价，明确同意费用才提交。查询原任务和下载原片不重新生成。
+
+[生图预算与实际结算](references/lts4ai-image.md) · [视频选型、核价和回查](references/experience-video.md) · [LTS4AI 接入参考](https://github.com/ctzlyj/lts4ai-api-integration-skill)
 
 ## 选择安装位置
 
@@ -69,7 +75,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 将下面这句话发给当前使用的 Agent。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.1 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留原有设置，反馈由我自行选择。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.2 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留原有设置，反馈由我自行选择。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -95,8 +101,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.1:refs/tags/v0.5.1
-git rev-parse --verify "refs/tags/v0.5.1^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.2:refs/tags/v0.5.2
+git rev-parse --verify "refs/tags/v0.5.2^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。
@@ -139,7 +145,7 @@ Codex 用 `--host codex`，JoyCode 用 `--host joycode`；非标准安装位置�
 
 ## 当前边界
 
-图片使用 LTS4AI 和对应商家获准的 Key，不使用公司凭据/额度。独立文本/视觉API未配置时可走成熟宿主生成文件路径；只读任务不要求生图Key。外部AI视频生成仍未配置，已有真实成片交接/上传绑定是不同的成熟能力。
+图片使用 LTS4AI 和对应商家获准的 Key，不使用公司凭据/额度。独立文本/视觉API未配置时可走成熟宿主生成文件路径；只读任务不要求生图Key。视频由商家从 LTS4AI 实时在售型号中选择，已有真实成片交接/上传绑定是不同的成熟能力。
 
 身份、用户本次授权与预算、平台真实限制、未知写入回查和结果真实性不可因开放执行削弱。用户不交办不开展运营，不自建定时系统；同范围已有明确批准不加第二套确认。
 

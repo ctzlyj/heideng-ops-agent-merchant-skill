@@ -74,6 +74,8 @@ def sanitized_env(home):
     return env
 
 
+from tests.fee_consent import offline_prices as setUpModule
+
 class MatureListingTests(unittest.TestCase):
     def test_full_edit_requires_second_confirmation_for_missing_target_template_identity(self):
         cli = module('jdo_listing_mvp')
@@ -303,12 +305,12 @@ class MatureListingTests(unittest.TestCase):
             def edit(self, **kw):
                 self.calls += 1
                 if self.fail: raise TimeoutError("private provider output must not enter receipt")
-                if kw["model"] != "gpt-image-2.5": raise AssertionError("alternate provider")
+                if kw["model"] != "gpt-image-2.6": raise AssertionError("alternate provider")
                 return jpeg()
         with tempfile.TemporaryDirectory() as t:
             root = Path(t); src = root / "photo.jpg"; src.write_bytes(jpeg())
             tasks = [{"id": "main", "prompt": "x", "photos": [str(src)], "size": "1024x1024", "role": "main"}]
-            scope = {"task": "fixture", "shop": "42"}
+            scope = {"task": "fixture", "shop": "42","model":"gpt-image-2.6","imageSize":"1K"}
             approved = dict(approval=signed_fixture({"scope":scope,"units":["main"],"maxRequests":1,"approvalRef":"reply-1","billing":"requests"}),scope=scope)
             client = LocalClient()
             with self.assertRaises(ValueError):

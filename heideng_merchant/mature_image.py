@@ -4,11 +4,11 @@ import io, os, tempfile
 from pathlib import Path
 from PIL import Image
 from . import lts4ai_client
-from .image_models import MODELS
+from .image_models import MODELS, DEFAULT_MODEL
 from .safety import SafetyError
 
 ENDPOINT = 'https://api.lts4ai.com/v1'
-MODEL = 'gpt-image-2.5'
+MODEL = DEFAULT_MODEL
 
 class ImageDeliveryError(SafetyError):
     """Machine-readable image outcome, without a provider message, key, prompt or URL."""

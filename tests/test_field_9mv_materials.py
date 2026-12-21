@@ -6,6 +6,8 @@ from unittest.mock import Mock,patch
 from contextlib import redirect_stdout
 import tests.test_mature_materials as helpers
 
+from tests.fee_consent import offline_prices as setUpModule
+
 class SellingPointsTests(unittest.TestCase):
     setUp=helpers.MatureMaterialsTests.setUp
     tearDown=helpers.MatureMaterialsTests.tearDown
@@ -109,7 +111,7 @@ class RepairScopeTests(unittest.TestCase):
             finally:client.close()
         self.assertEqual(stats.get('attempts',{}).get(a.MODELS[0]),1);self.assertEqual(stats['failures'][a.MODELS[0]],1)
 
-    def test_approved_material_slots_share_two_models_without_duplicate_dispatch(self):
+    def test_approved_material_slots_keep_authorized_model_without_duplicate_dispatch(self):
         import io
         from threading import Barrier
         from PIL import Image
@@ -131,13 +133,14 @@ class RepairScopeTests(unittest.TestCase):
                 def fee(approval=None):
                     return a.material_image_approval(prepared, [(prepared,out)], out, {}, {'shopId':'123'}, approval)
                 offer = fee()['feeQuote']
-                self.assertEqual(offer['creditCostsByUnit'],{'11/scene1':3, '11/scene2':3})
-                self.assertEqual((offer['estimatedCredits'],offer['maxCredits']), (6,6))
-                self.assertEqual(offer['scope']['models'],list(a.MODELS))
+                self.assertEqual(offer['unitAmountsCny'],{'11/scene1':'0.06', '11/scene2':'0.06'})
+                self.assertEqual((offer['estimatedAmount'],offer['maxAmount']), ('0.12','0.12'))
+                self.assertEqual(offer['scope']['model'],a.MODELS[0])
                 if legacy:
-                    del offer['scope']['models']
+                    del offer['scope']['model']
                     del offer['scope']['imageSize']
                     a._save_state(out/'.state/image-fee-quote.json',offer)
+                    offer=fee()['feeQuote']
                 approval = out/'approved.json'
                 a._save_state(approval, signed_fixture(dict(offer,billing='requests',maxRequests=2)))
                 both = Barrier(2)
@@ -150,7 +153,7 @@ class RepairScopeTests(unittest.TestCase):
                     result = a.generate_batch(prepared,root/'refs',out,fee_context=fee(approval))
                 self.assertEqual(result.failed_spus, 0)
                 receipts = [json.loads(p.read_bytes()) for p in (out/'.state/image-requests').glob('*.json')]
-                expected = ['gpt-image-2.5']*2 if legacy else list(a.MODELS)
+                expected = ['gpt-image-2.5']*2 if legacy else [a.MODELS[0]]*2
                 self.assertCountEqual(dispatched, expected)
                 self.assertCountEqual([r['model'] for r in receipts], expected)
                 self.assertEqual({r['status'] for r in receipts},{'received'})
@@ -177,7 +180,7 @@ class RepairScopeTests(unittest.TestCase):
                 return pop_repair.request_repair_image(a,model,kind,kind,Path(tmp)/'ref.jpg',None,Path(tmp)/(kind+'.png'),5)
             with ThreadPoolExecutor(2) as pool:
                 self.assertEqual(list(pool.map(run,['scene1','selling'])), [b'fixture']*2)
-            self.assertCountEqual(dispatched.values(),a.MODELS)
+            self.assertCountEqual(dispatched.values(),[a.MODELS[0]]*2)
             for kind, selected in dispatched.items():
                 self.assertEqual(run(kind), b'fixture')
                 item = json.loads((Path(tmp)/(kind+'.request.json')).read_bytes())

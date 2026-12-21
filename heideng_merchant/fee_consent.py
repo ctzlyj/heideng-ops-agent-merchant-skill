@@ -1,5 +1,7 @@
 """Issue and check local merchant decisions for paid image work."""
 import os
+from decimal import Decimal
+from .media_catalog import money,fmt
 import hashlib
 import json
 import re
@@ -33,10 +35,14 @@ def budget_balance(approval, state):
         attempts = read_json(path)['attempts']
         remaining = max(0, approval['maxRequests'] - len(attempts))
         result = {'reservedRequests':len(attempts), 'remainingRequests':remaining}
-        if approval.get('billing') == 'credits':
-            credits = sum(row['credits'] for row in attempts.values())
-            result.update(reservedCredits=credits, remainingCredits=max(0,approval['maxCredits']-credits))
-        result['budgetStatus'] = 'exhausted' if not remaining or result.get('remainingCredits') == 0 else 'available'
+        result['budgetStatus']='available' if remaining else 'exhausted'
+        if approval.get('billing')=='amount':
+            result.update(currency='CNY',maxAmount=approval['maxAmount'],actualAmount=None)
+        if approval.get('unitAmountsCny'):
+            held=sum((money(row['reservedAmountCny']) for row in attempts.values()),Decimal(0))
+            left=max(Decimal(0),money(approval['maxAmount'])-held)
+            result.update(currency='CNY',reservedAmountCny=fmt(held),remainingAmountCny=fmt(left),actualAmount=None)
+            if not left:result['budgetStatus']='exhausted'
         return result
 
 
@@ -87,8 +93,11 @@ def charge_attempt(approval, *, directory, fingerprint, intent, unit=None, retry
                     or proof != {'unit':unit, 'intent':previous['intent']}):
                 raise ValueError('原请求未被受理的回执仍待核对')
             entry['retryOf'] = retry_of
-        if approval.get('billing') == 'credits':
-            entry.update(unit=unit, credits=approval['creditCostsByUnit'][unit])
+        if approval.get('unitAmountsCny'):
+            if unit is None and len(approval['unitAmountsCny'])==1:
+                unit=next(iter(approval['unitAmountsCny']))
+            if unit not in approval['unitAmountsCny']:raise ValueError('缺少已批准的图位单价')
+            entry.update(unit=unit,reservedAmountCny=approval['unitAmountsCny'][unit])
         if attempts.get(fingerprint) == entry:
             return
         if fingerprint in attempts:
@@ -96,8 +105,10 @@ def charge_attempt(approval, *, directory, fingerprint, intent, unit=None, retry
             raise ExistingImageIntent('原生图请求已预占，请先查原回执')
         if len(attempts) >= approval['maxRequests']:
             raise ValueError('已达到商家批准的计费请求上限')
-        if 'credits' in entry and sum(v['credits'] for v in attempts.values()) + entry['credits'] > approval['maxCredits']:
-            raise ValueError('已达到商家批准的积分上限')
+        if 'reservedAmountCny' in entry:
+            held=sum((money(v['reservedAmountCny']) for v in attempts.values()),Decimal(0))
+            if held+money(entry['reservedAmountCny'])>money(approval['maxAmount']):
+                raise ValueError('已达到商家批准的人民币上限')
         attempts[fingerprint] = entry
         atomic_json(path, record)
 
@@ -179,7 +190,8 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
                 quote_path=None, quote_digest=None, mode='native', new_request=False, wait_seconds=300,
                 present_chat=None):
     from .image_budget import validate_terms
-    from .image_models import TIER_CREDITS
+    from .image_models import current_costs,totals
+    from .media_catalog import key_for
     from . import fee_wait
 
     if mode not in ('chat', 'desktop', 'native'):
@@ -210,20 +222,27 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
         raise ValueError(f'当前待做 {len(pending)} 张，超过请求上限 {max_requests}；请先明确优先图位或安排复用，再确认费用')
     approval = dict(scope=scope, units=units, maxRequests=max_requests, billing=billing,
                     approvalRef='fee-' + uuid.uuid4().hex)
-    if 'creditCostsByUnit' in quote or billing == 'credits':
-        costs = quote.get('creditCostsByUnit')
-        if (not isinstance(costs,dict) or billing not in ('credits','requests') or
-                any(type(costs.get(k)) is not int or costs[k] not in TIER_CREDITS.values() for k in pending)):
-            raise ValueError('请使用原任务的逐图积分报价')
-        if type(max_requests) is not int or max_requests < 1:
-            raise ValueError('请指定获准的计费请求数')
-        billing = 'credits'
-        units = list(pending)
-        costs = {k:costs[k] for k in units}
-        approval.update(billing=billing, units=units, creditCostsByUnit=costs,
-                        maxCredits=sum(costs.values())+(max_requests-len(costs))*max(costs.values()))
-    if price:
-        approval.update({key: price.get(key) for key in ('currency','maxAmount','unitPriceUpperBound','priceEvidence')})
+    if (not isinstance(scope,dict) or billing not in ('amount','requests')
+            or any('credit' in k.lower() for k in quote)):
+        raise ValueError('旧报价不能用于新的生图，请用原任务重新核对人民币报价')
+    if scope.get('imageSizes') or scope.get('imageSize'):
+        costs=current_costs(scope,pending,key_for(state))
+        units=list(pending)
+        total,cap=totals(costs,units,max_requests)
+        bound=fmt(max(money(n) for n in costs.values()))
+        if price:
+            if price.get('currency') not in (None,'CNY'):
+                raise ValueError('仅接受人民币预算')
+            if price.get('maxAmount') is not None and money(price['maxAmount'])<money(cap):
+                raise ValueError('本次报价超过指定的人民币预算')
+            if price.get('unitPriceUpperBound') is not None and money(price['unitPriceUpperBound'])<money(bound):
+                raise ValueError('单价超过指定上限')
+        approval.update(billing='amount',currency='CNY',units=units,unitAmountsCny=costs,
+                        estimatedAmount=total,maxAmount=cap,unitPriceUpperBound=bound,
+                        priceEvidence='LTS4AI /api/pricing + /api/status')
+    elif price and price.get('currency')=='CNY':
+        approval['billing']='amount'
+        approval.update({key:price.get(key) for key in ('currency','maxAmount','unitPriceUpperBound','priceEvidence')})
     validate_terms(approval, scope=scope, units=units or [])
     output = Path(output)
     if any(output.resolve().is_relative_to((Path(state)/folder).resolve())
@@ -254,12 +273,16 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
         lines.append(f'其余 {len(deferred)} 张暂缓。若交付需整套图片，须补齐或复用后才能发布。')
     if scope.get('possibleDuplicateCharge'):
         lines.append('原请求结果仍未知，可能已经扣费。本次将另发请求，可能再次计费。')
-    if billing == 'credits':
-        lines.append(f"按画质计费：1K 每张 3 积分、2K 每张 4 积分、4K 每张 5 积分。本次预计 {sum(costs.values())} 积分，含返工最多 {approval['maxCredits']} 积分。实际扣减及可用余额以 LTS4AI 为准。")
-    elif billing == 'amount':
-        lines.append(f"最高费用 {approval['maxAmount']} {approval['currency']}，每次最高 {approval['unitPriceUpperBound']}。")
+    if 'unitAmountsCny' in approval:
+        from collections import Counter
+        from .image_models import resolution_tier
+        by_tier=Counter((resolution_tier((scope.get('imageSizes') or {}).get(u) or scope.get('imageSize')),costs[u]) for u in units)
+        lines.append('人民币单价  '+'，'.join(f'{tier} ¥{cost}/张 × {count}' for (tier,cost),count in sorted(by_tier.items())))
+        lines.append(f"本次预计 ¥{total}，含返工最高 ¥{cap}。开始处理后按次计费，失败或超时也可能扣费。实扣以账单为准。")
+    elif approval['billing'] == 'amount':
+        lines.append(f"最高费用 ¥{approval['maxAmount']}，每次最高 ¥{approval['unitPriceUpperBound']}。")
     else:
-        lines.append('金额未知；仅按上述请求次数封顶。')
+        raise ValueError('请先从原任务取得人民币报价')
     # A new host/chat can use a different delivery filename for the same quote.
     # Serialize the decision by original quote and terms, independent of that filename.
     terms = {k:v for k,v in approval.items() if k != 'approvalRef'}
@@ -294,8 +317,8 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
                     or prior.get('approvalRef') != previous):
                 raise ValueError('原费用决定与本次报价不一致，请核对原任务')
             balance = budget_balance(prior,state)
-            credits_needed = sum(prior['creditCostsByUnit'][u] for u in pending) if prior['billing']=='credits' else 0
-            if balance['remainingRequests'] >= len(pending) and balance.get('remainingCredits',0) >= credits_needed:
+            required=sum((money(prior['unitAmountsCny'][u]) for u in pending),Decimal(0)) if prior.get('unitAmountsCny') else Decimal(0)
+            if balance['remainingRequests']>=len(pending) and Decimal(balance.get('remainingAmountCny','0'))>=required:
                 if existing != prior:
                     atomic_json(output, prior)
                 if not pointer:

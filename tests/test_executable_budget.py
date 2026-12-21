@@ -13,6 +13,8 @@ from heideng_merchant.fee_consent import confirm_fee
 from tests.test_mature_listing import ROOT, jpeg, module
 
 
+from tests.fee_consent import offline_prices as setUpModule
+
 class ExecutableBudgetTests(unittest.TestCase):
     def test_replica_subset_calls_the_selected_model_and_preserves_free_reuse(self):
         replica = module('company_jpeg_edits')
@@ -87,6 +89,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 sys.path.insert(0,sys.argv[1])
+from tests.fee_consent import synthetic_rates
+import heideng_merchant.media_catalog as catalog
+catalog.image_rates=synthetic_rates
 from tests.test_mature_listing import module
 pl = module('photo_listing')
 pg = module('photo_generation')

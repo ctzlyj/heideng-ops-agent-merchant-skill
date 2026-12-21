@@ -19,8 +19,8 @@ def validate_external_endpoint(url):
 def media_status():
  # Product-owner selection is public metadata, not a credential or spend approval.
  return {
-  'image':{'status':'adapter-ready','provider':'lts4ai','endpoint':'https://api.lts4ai.com/v1','model':'gpt-image-2.5','documentedExamplePath':'/v1/chat/completions','documentation':'https://api.lts4ai.com/pricing','reference':'references/lts4ai-image.md','generationEnabled':True,'adapterAvailable':True,'requiresMerchantKey':True,'requiresExactBudgetApproval':True,'imageProtocolVerified':False,'liveVerified':False,'paidCalls':0,'reason':'LTS4AI / gpt-image-2.5已接入现成生图与参考图编辑客户端；需要商家自己的Key及本次预算批准，真实网关调用未实测'},
-  'video':{'status':'awaiting-provider','generationEnabled':False,'paidCalls':0,'reason':'视频生成服务尚未选择；不读取旧Key，不调用内部或默认付费模型'}
+  'image':{'status':'adapter-ready','provider':'lts4ai','endpoint':'https://api.lts4ai.com/v1','model':'gpt-image-2.6','documentedExamplePath':'/v1/images/generations','documentation':'https://api.lts4ai.com/pricing','reference':'references/lts4ai-image.md','generationEnabled':True,'adapterAvailable':True,'requiresMerchantKey':True,'requiresExactBudgetApproval':True,'imageProtocolVerified':False,'liveVerified':False,'paidCalls':0,'reason':'LTS4AI / gpt-image-2.6已接入现成生图与参考图编辑客户端；需要商家自己的Key及本次预算批准，真实网关调用未实测'},
+  'video':{'status':'merchant-choice-required','generationEnabled':True,'provider':'lts4ai','defaultModel':None,'currency':'CNY','paidCalls':0,'catalog':'video models'}
  }
 
 class MediaConfiguration:
@@ -48,9 +48,9 @@ class MediaConfiguration:
   from .image_generation import ImageGeneration
   return ImageGeneration(self.path.parent).status(plan_id)
  def generation_request(self,kind,payload):
-  if kind!='image':raise SafetyError('video-generation-provider-not-selected')
+  if kind!='image':raise SafetyError('use-merchant-video-quote-and-explicit-model')
   if not isinstance(payload,dict) or set(payload)!={'planId'}:raise SafetyError('approved-image-plan-required')
   contract=read_json(self.path,{}).get('image')
-  if contract and (contract.get('provider')!='lts4ai' or contract.get('model')!='gpt-image-2.5' or contract.get('endpoint')!='https://api.lts4ai.com/v1'):raise SafetyError('selected-image-provider-mismatch')
+  if contract and (contract.get('provider')!='lts4ai' or contract.get('model')!='gpt-image-2.6' or contract.get('endpoint')!='https://api.lts4ai.com/v1'):raise SafetyError('selected-image-provider-mismatch')
   from .image_generation import ImageGeneration
   return ImageGeneration(self.path.parent).execute(payload['planId'])

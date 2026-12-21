@@ -73,7 +73,7 @@
 
 分别交代已生成素材、平台校验、原 `productId` / `applyId`、审核状态和线上 SKU 回读。平台受理后报“草稿已提交”。同一申请回查到 `draftComputeStatus=2` 且违规数明确为 0 时，才报“线上已生效”。审核或合规结果缺失时保留待核状态。发给商家的商品链接使用实际打开且已核对规格的 `https://item.jd.com/<skuId>.html`，SPU 和 `productId` 留作后台索引。源视频另按[视频交接](experience-video.md)处理。
 
-来源 jingmai-hot-product-mover-skill 1.2.6 / 3ee08af；[销售属性](../mature/listing/references/structured-sale-attributes.md)、[SKU图绑定](../mature/listing/references/sku-image-group-binding.md)、[复刻经验](../mature/listing/references/jd-hot-replica-mode.md)。原历史店铺/固定日期案例只是已知条件，不能当本店数据。当前外部视频生成未配置，但不妨碍不需要AI视频的商品准备或已批准上新。
+来源 jingmai-hot-product-mover-skill 1.2.6 / 3ee08af；[销售属性](../mature/listing/references/structured-sale-attributes.md)、[SKU图绑定](../mature/listing/references/sku-image-group-binding.md)、[复刻经验](../mature/listing/references/jd-hot-replica-mode.md)。原历史店铺/固定日期案例只是已知条件，不能当本店数据。视频按商家选择的 LTS4AI 型号核价，不影响不需要AI视频的商品准备或已批准上新。
 
 ## 报价前核验能否按原规格上架
 
