@@ -133,6 +133,9 @@ class RefreshGenerationRecoveryTests(unittest.TestCase):
         with BytesIO() as stream:
             Image.new('RGB',(16,20),'blue').save(stream,format='PNG')
             self.image = stream.getvalue()
+        with BytesIO() as stream:
+            Image.new('RGB',(1024,1024),'blue').save(stream,format='PNG')
+            self.delivered = stream.getvalue()
         self.calls = []
 
     def prepare(self, names, maximum):
@@ -218,7 +221,7 @@ class RefreshGenerationRecoveryTests(unittest.TestCase):
     def install_source(self):
         skills = self.run.parent/'skills'
         repo = Path(__file__).resolve().parents[1]
-        subprocess.run([sys.executable,str(repo/'install.py'),'--offline','--no-auto-update',
+        subprocess.run([sys.executable,str(repo/'install.py'),'--offline','--no-auto-update','--no-feedback',
                         '--skills-dir',str(skills),'--state',str(self.state)], check=True,capture_output=True)
         return skills/'heideng-ops-agent-merchant'
 
@@ -386,7 +389,7 @@ class RefreshGenerationRecoveryTests(unittest.TestCase):
             lock = threading.Lock()
             overlap = threading.Event()
 
-            png = self.image
+            png = self.delivered
             class Provider(BaseHTTPRequestHandler):
                 def log_message(self, *_):
                     pass
@@ -430,7 +433,7 @@ class RefreshGenerationRecoveryTests(unittest.TestCase):
         self.prepare(keys,len(keys))
         job = self.common.load_json(self.run/'job.json')
         self.common.save_json(self.run/'job.json',{**job,'concurrency':2,'concurrentImageRequests':2})
-        permits, png, calls = threading.Semaphore(0), self.image, []
+        permits, png, calls = threading.Semaphore(0), self.delivered, []
         class HeldImages(BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
@@ -703,7 +706,7 @@ class RefreshGenerationRecoveryTests(unittest.TestCase):
         self.prepare(keys,61)
         job = self.common.load_json(self.run/'job.json')
         self.common.save_json(self.run/'job.json',{**job,'concurrency':4})
-        calls, lock, png = Counter(), threading.Lock(), self.image
+        calls, lock, png = Counter(), threading.Lock(), self.delivered
         class LocalImages(BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass

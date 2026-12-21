@@ -34,14 +34,12 @@ class ImageGeneration:
   if plan['scope']['endpoint']!=ENDPOINT or plan['scope']['model']!=MODEL:raise SafetyError('selected-image-provider-mismatch')
   return plan
  def plan(self,request):
-  allowed={'requestId','prompt','size','count','images','outputDirectory','budget','quote'}
+  allowed={'requestId','prompt','size','count','images','outputDirectory','budget','quote','ratio','quality'}
   if not isinstance(request,dict) or set(request)-allowed or redact(request)!=request:raise SafetyError('nonsecret-fixed-provider-image-request-required')
-  request_id=request.get('requestId');prompt=request.get('prompt');count=request.get('count',1);size=request.get('size','1024x1024')
+  request_id=request.get('requestId');prompt=request.get('prompt');count=request.get('count',1);size=request.get('size',request.get('quality','1024x1024'))
   if not isinstance(request_id,str) or not re.fullmatch('[A-Za-z0-9_-]{1,64}',request_id):raise SafetyError('stable-image-request-id-required')
   if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>32000:raise SafetyError('image-prompt-required')
   if type(count)!=int or not 1<=count<=10:raise SafetyError('image-count-must-be-1-to-10')
-  try:client.validate_resolution(size)
-  except (client.SkillError,TypeError):raise SafetyError('supported-image-size-required') from None
   quote=request.get('quote')
   if not isinstance(quote,dict) or set(quote)!={'unitCost','currency','evidence','observedAt'}:raise SafetyError('current-nonsecret-image-quote-required')
   if quote['currency']!='CNY' or quote['evidence'] not in ('https://api.lts4ai.com/pricing','https://api.lts4ai.com/api/pricing'):raise SafetyError('lts4ai-current-price-evidence-required')
@@ -56,6 +54,9 @@ class ImageGeneration:
    try:refs=client.validate_reference_images([checked_path(p) for p in paths])
    except client.SkillError:raise SafetyError('supported-image-references-required') from None
    images=[{'path':str(ref.path),'sha256':file_sha(ref.path)} for ref in refs]
+  try:
+   size=client.request_size(size,MODEL,ratio=request.get('ratio'),reference=Path(images[0]['path']) if images else None)
+  except (client.SkillError,TypeError):raise SafetyError('supported-image-size-required') from None
   scope={'requestId':request_id,'endpoint':ENDPOINT,'model':MODEL,'prompt':prompt.strip(),'size':size,'count':count,'images':images,'outputDirectory':str(checked_path(request.get('outputDirectory'))),'budget':str(budget),'quote':quote,'currency':'CNY','estimatedAmount':str(total)}
   plan_id=digest({'imageRequestId':request_id});fingerprint=digest(scope)
   with FileLock(self.root/(plan_id+'.lock')):
@@ -93,7 +94,8 @@ class ImageGeneration:
    rates=current_costs({'model':MODEL,'imageSize':scope['size']},['one'],key)
    if scope['quote']['currency']!='CNY' or positive_amount(scope['quote']['unitCost'])!=positive_amount(rates['one']):
     raise SafetyError('image-price-changed-requote')
-   api=client.SfImage2Client(api_key=key,base_url=ENDPOINT,model=MODEL,retries=0,timeout=1800 if scope['size'].startswith(('2880','3840')) else 600)
+   from .image_models import resolution_tier
+   api=client.SfImage2Client(api_key=key,base_url=ENDPOINT,model=MODEL,retries=0,timeout=1800 if resolution_tier(scope['size'])=='4K' else 600)
    for index in range(scope['count']):
     if approval['expiresAt']<time.time():
      plan.update(status='approval-expired',reason='unsubmitted-images-not-generated');atomic_json(path,plan);return plan
@@ -102,6 +104,10 @@ class ImageGeneration:
      stem=plan_id[:12]+'-'+str(index+1)
      image=api.edit(scope['prompt'],client.validate_reference_images(refs),scope['size'],output,stem) if refs else api.generate(scope['prompt'],scope['size'],output,stem)
      plan['outputs'].append({'path':str(image.path),'sha256':file_sha(image.path),'mimeType':image.mime_type,'bytes':image.size,'dimensions':client.read_image_dimensions(image.path)})
+    except client.ImageValidationFailure as exc:
+     plan.update(status='unknown',reason=str(exc),localValidation=exc.validation,
+                 originalPath=getattr(exc,'original',None),retryAllowed=False)
+     atomic_json(path,plan);return plan
     except Exception:
      plan.update(status='unknown',reason='image-attempt-unresolved-do-not-resubmit-query-original-or-account-billing');atomic_json(path,plan);return plan
     atomic_json(path,plan)

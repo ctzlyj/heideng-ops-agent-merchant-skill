@@ -20,6 +20,7 @@ def quoted_scope(directory, context, sizes, models=DEFAULT_MODELS):
     values = tuple(models)
     if not values or len(values) != len(set(values)) or not set(values).issubset(MODELS):
         raise ValueError('图像模型超出已配置的 LTS4AI 范围')
+    from .image_models import canvas_sizes
     legacy = {**context, 'model':'gpt-image-2.5'}
     if directory is not None and (values==DEFAULT_MODELS or 'gpt-image-2.5' in values):
         path = Path(directory) / 'image-quote.json'
@@ -29,8 +30,9 @@ def quoted_scope(directory, context, sizes, models=DEFAULT_MODELS):
                 not row.get('size') or row['size'] == sizes.get(key)
                 for key, row in old.get('designs', {}).items()
             ):
-                return dict(legacy,imageSizes=sizes), ('gpt-image-2.5',)
-    return {**context, **model_scope(values), 'imageSizes': sizes}, values
+                return dict(legacy,imageSizes=canvas_sizes(sizes,legacy)), ('gpt-image-2.5',)
+    frozen={**context,**model_scope(values)}
+    return dict(frozen,imageSizes=canvas_sizes(sizes,frozen)),values
 
 
 class CreativeOrder:
@@ -45,6 +47,9 @@ class CreativeOrder:
         context = {**context, 'sourceSetSha256': digest}
         sizes = {key:row.get('size') or '1024x1024' for key,row in designs.items()}
         self.scope, self.models = quoted_scope(self.directory, context, sizes, models)
+        sizes=self.scope['imageSizes']
+        for key,row in designs.items():
+            if row.get('size'):row['size']=sizes[key]
         self.quote = {
             'scope': self.scope, 'units': self.units, 'pendingUnits': sorted(pending), 'canSelectUnits': True,
             'newImageCount': len(pending), 'suggestedMaxRequests': len(pending),

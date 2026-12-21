@@ -237,7 +237,12 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
                 raise ValueError('本次报价超过指定的人民币预算')
             if price.get('unitPriceUpperBound') is not None and money(price['unitPriceUpperBound'])<money(bound):
                 raise ValueError('单价超过指定上限')
-        approval.update(billing='amount',currency='CNY',units=units,unitAmountsCny=costs,
+        from .image_models import canvas_sizes
+        covered=canvas_sizes({u:(scope.get('imageSizes') or {}).get(u) or scope.get('imageSize') for u in units},scope)
+        reported=quote.get('sizeByUnit')
+        if reported is not None and any(reported.get(u)!=covered[u] for u in units):
+            raise ValueError('实际画布已变化，请先重新核对报价')
+        approval.update(billing='amount',currency='CNY',units=units,unitAmountsCny=costs,canvasByUnit=covered,
                         estimatedAmount=total,maxAmount=cap,unitPriceUpperBound=bound,
                         priceEvidence='LTS4AI /api/pricing + /api/status')
     elif price and price.get('currency')=='CNY':
@@ -276,7 +281,9 @@ def confirm_fee(quote, state, output, *, max_requests, billing='requests', price
     if 'unitAmountsCny' in approval:
         from collections import Counter
         from .image_models import resolution_tier
-        by_tier=Counter((resolution_tier((scope.get('imageSizes') or {}).get(u) or scope.get('imageSize')),costs[u]) for u in units)
+        sizes=approval['canvasByUnit']
+        by_tier=Counter((resolution_tier(sizes[u]),costs[u]) for u in units)
+        lines.append('实际画布  '+'，'.join(f'{size} × {n} 张' for size,n in sorted(Counter(sizes.values()).items())))
         lines.append('人民币单价  '+'，'.join(f'{tier} ¥{cost}/张 × {count}' for (tier,cost),count in sorted(by_tier.items())))
         lines.append(f"本次预计 ¥{total}，含返工最高 ¥{cap}。开始处理后按次计费，失败或超时也可能扣费。实扣以账单为准。")
     elif approval['billing'] == 'amount':

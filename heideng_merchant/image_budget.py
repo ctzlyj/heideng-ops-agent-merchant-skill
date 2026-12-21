@@ -81,6 +81,18 @@ def reserve_request(directory, approval, *, scope, units, request_id, previous_r
     validate_approval(approval, scope=scope, units=units)
     if request_id not in approval['units']:
         raise ValueError('该图不在商家批准范围内')
+    if 'canvasByUnit' in approval:
+        from .image_models import canvas_sizes
+        approved_size=(scope.get('imageSizes') or {}).get(request_id) or scope.get('imageSize')
+        if canvas_sizes({request_id:approved_size},scope)[request_id]!=approval['canvasByUnit'].get(request_id):
+            raise ValueError('图位画布与原批准不一致，请重新核价')
+    if operation is not None:
+        from .image_models import canvas_sizes,DEFAULT_MODEL
+        size=(scope.get('imageSizes') or {}).get(request_id) or scope.get('imageSize')
+        model=(scope.get('modelAssignments') or {}).get(request_id,scope.get('model') or DEFAULT_MODEL)
+        if (not size or operation.get('size')!=canvas_sizes({request_id:size},scope)[request_id]
+                or operation.get('model')!=model):
+            raise ValueError('原单预占的模型或像素与批准范围不一致')
     if 'unitAmountsCny' in approval:
         from .image_models import current_costs
         from .media_catalog import key_for

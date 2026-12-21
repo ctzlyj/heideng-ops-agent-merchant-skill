@@ -67,7 +67,9 @@ class CompanyPhotoClient:
     if delay>0:time.sleep(delay)
     self.next[model]=time.monotonic()+self.period
    try:return image_bytes(self.clients[model].edit(prompt=prompt,images=refs,size=size))
-   except (Exception,SystemExit) as e:raise GenerationUnknown(type(e).__name__) from None
+   except (Exception,SystemExit) as e:
+    if getattr(e,'diagnostics',{}).get('localValidation'):raise
+    raise GenerationUnknown(type(e).__name__) from None
 
 def key_from_environment():
  try:
@@ -82,7 +84,10 @@ def fingerprint(task):
  if 'referenceImages' in task:raise ValueError('Competitor images cannot be product generation references')
  if not re.fullmatch(r'[A-Za-z0-9_-]{1,50}',task.get('id','')):raise ValueError('Invalid task id')
  if not task.get('prompt') or not task.get('photos'):raise ValueError('Missing prompt or real photos')
- if task.get('size') not in ('1024x1024','1024x1536','1536x1024'):raise ValueError('Unsupported photo size')
+ from heideng_merchant.lts4ai_client import validate_resolution,SkillError
+ try:validate_resolution(task.get('size'),task.get('model') or MODELS[0])
+ except SkillError:raise ValueError('Unsupported photo size') from None
+ if task.get('size')=='auto':raise ValueError('Photo size must be concrete')
  if any(not Path(p).is_file() for p in task['photos']):raise ValueError('Missing real photo')
  content={'prompt':task['prompt'],'photos':[sha(p) for p in task['photos']],'size':task['size'],'role':task.get('role')}
  return hashlib.sha256(json.dumps(content,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
@@ -95,7 +100,12 @@ def generation_scope(manifest, tasks, directory=None):
             'outputs': [{'id': t['id'], 'role': t['role'], 'sku': t.get('skuKey'), 'sources': t['sourceSha256'],
                          'action': 'reuse' if t.get('reusePhoto') else 'generate'} for t in tasks]}
     from heideng_merchant.creative_images import quoted_scope
-    sizes = {t['id']: t.get('size') or '1024x1024' for t in tasks if not t.get('reusePhoto')}
+    from heideng_merchant.lts4ai_client import request_size
+    for t in tasks:
+        if not t.get('reusePhoto'):
+            t['size']=request_size(t.get('size') or t.get('quality') or '1024x1024', t.get('model') or MODELS[0],
+                                   ratio=t.get('ratio'),reference=(t.get('photos') or [None])[0])
+    sizes = {t['id']: t['size'] for t in tasks if not t.get('reusePhoto')}
     return quoted_scope(directory, context, sizes)[0]
 
 
@@ -224,6 +234,8 @@ def generate_tasks(tasks, out, *, client=None, redo=None, approval=None, scope=N
             if replacements and name not in replacements:
                 continue
             current = fingerprint(task)
+            if name in ((scope or {}).get('imageSizes') or {}) and task['size']!=scope['imageSizes'][name]:
+                raise ValueError('图片像素与原报价不符')
             old = ledger.get(name) or {}
             status = old.get('status')
             if units is not None and name not in units and status != 'SUCCEEDED':
@@ -311,6 +323,8 @@ def generate_tasks(tasks, out, *, client=None, redo=None, approval=None, scope=N
                 outcome = dict(record, status='REJECTED', attempts=[{'model':model, 'status':'REJECTED', 'httpStatus':error.status}])
             except Exception as error:
                 outcome = dict(record, status='UNKNOWN', error=type(error).__name__)
+                if getattr(error,'diagnostics',{}).get('localValidation'):
+                    outcome.update(error.diagnostics,message=str(error),safeRetry=False)
             with lock:
                 ledger[name] = dict(outcome, seconds=round(time.monotonic()-started, 2))
                 atomic_json(ledger_path, ledger)

@@ -409,7 +409,7 @@ def finish(state,t,elapsed,ok):
 
 def watch(state,args,call):
     t=None
-    if '--help' in getattr(args,'arguments',[]):return call()
+    if '--help' in getattr(args,'arguments',[]) or (args.command=='media' and getattr(args,'action',None)=='image-size'):return call()
     try:
         if args.command in ('run','ops','desk','status','task-context','image-design','media','video','confirm-image-fee','image-fee-status','sku-window','compare-evidence','sample-context') and _eligible(state):
             initialize(state)

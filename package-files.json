@@ -3,6 +3,7 @@
   "files": [
     "heideng_merchant/__init__.py",
     "heideng_merchant/cli.py",
+    "heideng_merchant/image_presets.py",
     "heideng_merchant/media.py",
     "heideng_merchant/media_catalog.py",
     "heideng_merchant/video_wire.py",

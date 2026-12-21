@@ -128,7 +128,7 @@ class WorkBuddyExpertTests(unittest.TestCase):
             # Exercise the real installer and CLI while simulating external dependency services.
             if Path(cmd[3]).name == 'install.py':
                 self.assertNotIn('HEIDENG_MERCHANT_LTS4AI_API_KEY',env)
-                cmd = cmd + ['--offline']
+                cmd = cmd + ['--offline','--no-feedback']
                 installs.append(cmd)
             proc = subprocess.run(cmd,env=env,capture_output=True,text=True,encoding='utf-8',timeout=90)
             self.assertEqual(proc.returncode,0,proc.stdout[-1000:])
@@ -138,6 +138,20 @@ class WorkBuddyExpertTests(unittest.TestCase):
                 self.assertEqual(runtime.invoke(['sample-context'],key=self.key,home=self.root,skill=skill,
                     lookup=lambda _:usage(),active=active,run=offline),0)
         self.assertEqual(len(installs),1)
+        from heideng_merchant.image_presets import bundled
+        import time
+        cache=self.root/'.heideng-wb-beta/image-presets'
+        cache.mkdir(exist_ok=True)
+        (cache/'verified.json').write_text(json.dumps(bundled()))
+        (cache/'checked.json').write_text(json.dumps(dict(at=time.time(),digest=bundled()['digest'])))
+        def check_size(cmd,*,env):
+            result=offline(cmd,env=env)
+            data=json.loads(result.stdout)
+            self.assertEqual(data['size'],'2304x4096')
+            self.assertFalse(data['generation_sent'])
+            return result
+        self.assertEqual(runtime.invoke(['media','image-size','--tier','4K','--ratio','9:16'],
+            key=self.key,home=self.root,skill=skill,lookup=lambda _:usage(),active=active,run=check_size),0)
         # Use the packaged MCP dispatcher and the installed core in a real child
         # process. A pending grant must reach the host intact with no remote read.
         mcp = entry(skill/'scripts/expert_mcp.py')

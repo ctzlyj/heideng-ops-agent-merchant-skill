@@ -87,5 +87,7 @@ if __name__ == '__main__':
     parser.add_argument('--integration-only', action='store_true', help='仅验证 WorkBuddy 凭据表单和本地原任务；不能提交完整店铺运营专家')
     parser.add_argument('--output',type=Path,required=True)
     args = parser.parse_args()
+    from heideng_merchant.image_presets import sync_build
+    sync_build()
     print(json.dumps(build(args.output,args.invite_digests,args.publisher_email,
                            integration_only=args.integration_only),ensure_ascii=False))

@@ -80,7 +80,7 @@ class ImageDeliveryReceipts(unittest.TestCase):
 
     def test_parallel_success_receipts_remain_attached_to_their_own_image(self):
         image = BytesIO()
-        Image.new('RGB',(4,4),'blue').save(image,format='PNG')
+        Image.new('RGB',(1024,1024),'blue').save(image,format='PNG')
         for key in ('one','two'):
             self.responses[key] = 200,{'Content-Type':'image/png','X-Request-Id':'fixture-'+key},image.getvalue()
         barrier = threading.Barrier(2)

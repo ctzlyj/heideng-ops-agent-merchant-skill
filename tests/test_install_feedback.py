@@ -13,6 +13,7 @@ class InstallFeedback(unittest.TestCase):
             ctx.enter_context(patch.object(install,'target_directory',return_value=target))
             ctx.enter_context(patch('heideng_merchant.runtime_dependencies.prepare_runtime',return_value={'status':'prepared'}))
             ctx.enter_context(patch('heideng_merchant.runtime_dependencies.prepare_cutout_weights',return_value={'status':'prepared'}))
+            ctx.enter_context(patch('heideng_merchant.image_presets.sync',return_value={'skill_version':'fixture'}))
             spawn=ctx.enter_context(patch.object(feedback,'launch'))
             count=ctx.enter_context(patch.object(feedback,'report_install',return_value='counted'))
             def run(*extra):

@@ -55,7 +55,7 @@
       "upstreamCommit": "5ff3ccdb659206cd1f825a80ffd95c158fc16cbd",
       "upstreamPath": "scripts/photo_listing.py",
       "upstreamSha256": "33d2be0aa15c1700ebcda23f3f59a57373afdce4f95de058fe5538ecd59dcbbe",
-      "sha256": "c1788333d2035315c7d1e1f9853545ea809306555c956a7e1c9452f448ca881e",
+      "sha256": "11c5382b625a3a83be026db72a7511184c801c7c2f23d8db8e34db4e726187cb",
       "adapted": true
     },
     "scripts/photo_contract.py": {
@@ -65,12 +65,12 @@
     },
     "scripts/photo_generation.py": {
       "upstreamSha256": "892e17c68cd038e2c0d3bdb0d84e31da983e2e4a5c9f69698cc14ab6c1a2ce50",
-      "sha256": "24491f7abcf1ab6e54bf23f709d9ad32f0e98a5baede0f85e381979cedb2875f",
+      "sha256": "97953b95a7d7ba2f17b3389ecda51e5a5c4a1a8d21918dac8f4a5480b4adad6c",
       "adapted": true
     },
     "scripts/company_jpeg_edits.py": {
       "upstreamSha256": "4e044efd666bea87b45976aa6fe39614eaacec4ef34a3c59a06f7d9f22f07b93",
-      "sha256": "29fdd62a58a72a7c6ab464fd1d32ea4df0e202df2741526007cac3053a0c208d",
+      "sha256": "0b7829cf483e0b2c9794afcd970bb959352d89bbdb98e0690e9976530f730de5",
       "adapted": true
     },
     "scripts/image_patch_update.py": {
@@ -107,7 +107,7 @@
     },
     "scripts/matrix_listing.py": {
       "upstreamSha256": "5f61e01259471244a4465fbf4be6f79bee573892c41a5d248cc3164d37917840",
-      "sha256": "d802eba02e78c05c4cc45651c5f630e93696447c0d42de427638eb6cc5ae5919",
+      "sha256": "4852fdbac4d4cecc648aae8fd749602b0a31d537f55bc7b23039a73fd36fec79",
       "adapted": true
     },
     "scripts/set_product_brand.py": {

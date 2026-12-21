@@ -33,6 +33,7 @@ from typing import Any, Callable
 
 DEFAULT_BASE_URL = "https://api.lts4ai.com/v1"
 from .image_models import DEFAULT_MODEL
+from . import image_presets
 MODEL_GUIDE = [
     {"id":DEFAULT_MODEL,"label":"gpt-image-2.6（默认）","description":"Images API，生图和参考图编辑按实时人民币价格核算。"},
     {"id":"gpt-image-2.5","label":"gpt-image-2.5","description":"仅限明确指定或原任务。"},
@@ -53,33 +54,13 @@ SUPPORTED_MIME_TYPES = {
     ".webp": "image/webp",
 }
 
-FIXED_RATIOS = {
-    "1:1": 1.0,
-    "16:9": 16 / 9,
-    "21:9": 21 / 9,
-    "4:3": 4 / 3,
-    "3:2": 3 / 2,
-    "5:4": 5 / 4,
-    "2:1": 2.0,
-    "3:4": 3 / 4,
-    "2:3": 2 / 3,
-    "4:5": 4 / 5,
-    "9:16": 9 / 16,
-}
-
-FOUR_K_SIZES = {
-    "1:1": "2880x2880",
-    "16:9": "3840x2160",
-    "21:9": "3840x1648",
-    "4:3": "3264x2448",
-    "3:2": "3504x2336",
-    "5:4": "3200x2560",
-    "2:1": "3840x1920",
-    "3:4": "2448x3264",
-    "2:3": "2336x3504",
-    "4:5": "2560x3200",
-    "9:16": "2160x3840",
-}
+# Only the ordinary 2.6 release accepts the verified exceptions to custom canvas limits.
+def _fixed(width, height, presets):
+    if width<=0 or height<=0:raise SkillError('Invalid reference dimensions.')
+    for name in presets:
+        a,b=map(int,name.split(':'))
+        if width*b==height*a:return name
+    return None
 
 
 class SkillError(RuntimeError):
@@ -90,7 +71,10 @@ class ImageValidationFailure(SkillError):
     """Local check with a fixed code and numeric evidence; never copy response text."""
 
     def __init__(self, code, **facts):
-        super().__init__(code)
+        message=code
+        if code=='image_dimensions_mismatch':
+            message=f"原图尺寸不符，目标 {facts['expectedSize']}，实测 {facts['observedSize']}。禁止放大或自动重发。"
+        super().__init__(message)
         self.validation = {'code':code, **facts}
 
 
@@ -154,17 +138,19 @@ _OPERATION_ERRORS = {
 _MAX_RETAINED_RESPONSE = 128 << 20
 
 
-def validate_image_operation(operation_id: str, size: str):
+def validate_image_operation(operation_id: str, size: str, model=DEFAULT_MODEL, *, recovery=False):
     if not isinstance(operation_id, str) or not re.fullmatch(
             r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', operation_id):
         raise SkillError("Image recovery requires the original lowercase operation UUID.")
-    validate_resolution(size)
+    if not recovery or not image_presets.recovery_size(size,model):validate_resolution(size,model)
     if size == "auto":
         raise SkillError("A tracked image needs a concrete size for delivery verification.")
 
 
-def verify_operation_image(raw: bytes, size: str):
+def verify_operation_image(raw: bytes, size: str, model=DEFAULT_MODEL):
     from PIL import Image
+    if not image_presets.recovery_size(size,model):validate_resolution(size,model)
+    if size=='auto':raise SkillError('A concrete size is required for acceptance.')
     dimensions = tuple(map(int, size.split("x")))
     try:
         with Image.open(io.BytesIO(raw)) as image:
@@ -181,51 +167,51 @@ def verify_operation_image(raw: bytes, size: str):
         raise ImageValidationFailure("image_decode_failed") from exc
 
 
-def resolve_size(
-    ratio: str,
-    quality: str,
-    first_image: Path | None = None,
-    explicit_resolution: str | None = None,
-) -> str:
-    """Map the site's ratio and quality controls to the provider size field."""
+def resolve_size(ratio: str, quality: str, first_image: Path | None = None,
+                 explicit_resolution: str | None = None, model: str = DEFAULT_MODEL) -> str:
+    """Resolve once, before any approval, reservation or request."""
     if explicit_resolution is not None:
-        validate_resolution(explicit_resolution)
+        validate_resolution(explicit_resolution,model)
         return explicit_resolution
-
-    normalized_quality = quality.upper()
-    if normalized_quality not in {"1K", "2K", "4K"}:
-        raise SkillError("Quality must be one of 1K, 2K, or 4K.")
-
-    normalized_ratio = ratio
-    if normalized_ratio == "Adaptive" and first_image is not None:
-        dimensions = read_image_dimensions(first_image)
-        if dimensions is not None:
-            normalized_ratio = nearest_ratio(*dimensions)
-    if normalized_ratio != "Adaptive" and normalized_ratio not in FIXED_RATIOS:
-        raise SkillError(f"Unsupported aspect ratio: {ratio}")
-
-    if normalized_quality == "4K":
-        return "3840x2160" if normalized_ratio == "Adaptive" else FOUR_K_SIZES[normalized_ratio]
-    if normalized_ratio in {"Adaptive", "1:1"}:
-        return "1024x1024"
-    if normalized_ratio in {"16:9", "4:3", "3:2"}:
-        return "1536x1024"
-    if normalized_ratio in {"9:16", "3:4", "2:3", "4:5"}:
-        return "1024x1536"
-    return "auto"
+    quality=quality.upper()
+    if quality not in ('1K','2K','4K'):raise SkillError('Quality must be 1K, 2K or 4K.')
+    options=image_presets.rules()['presets'] if quality=='4K' and model==image_presets.MODEL else image_presets.bundled()['presets']
+    if ratio=='Adaptive':
+        if first_image is None:raise SkillError('跟随参考图需要原图，不能猜测比例。')
+        try:dimensions=read_image_dimensions(Path(first_image))
+        except OSError:dimensions=None
+        if not dimensions:raise SkillError('无法核实参考图尺寸，请提供原图或明确像素。')
+        ratio=_fixed(*dimensions,options)
+        if not ratio:
+            return calculate_custom_canvas(*map(str,dimensions),quality,model)['size']
+    if ratio not in options:raise SkillError('不支持的固定画幅，请指定像素或提供准确的自定义宽高。')
+    if quality=='4K':
+        if model==image_presets.MODEL:return options[ratio]
+        return calculate_custom_canvas(*ratio.split(':'),quality,model)['size']
+    if ratio=='1:1':return '1024x1024'
+    if ratio in ('16:9','4:3','3:2'):return '1536x1024'
+    if ratio in ('9:16','3:4','2:3','4:5'):return '1024x1536'
+    return 'auto'
 
 
-def validate_resolution(resolution: str) -> None:
-    if resolution == "auto":
+def validate_resolution(resolution: str, model: str = DEFAULT_MODEL) -> None:
+    if resolution=='auto':return
+    if not isinstance(resolution,str) or not re.fullmatch(r'[1-9][0-9]{0,3}x[1-9][0-9]{0,3}',resolution):
+        raise SkillError('Resolution must look like 1024x1024 or be auto.')
+    width,height=map(int,resolution.split('x'))
+    if (width%16==height%16==0 and max(width,height)<=MAX_CANVAS_SIDE
+        and MIN_CANVAS_PIXELS<=width*height<=MAX_CANVAS_PIXELS and max(width,height)<=min(width,height)*3):
         return
-    if not re.fullmatch(r"[1-9][0-9]{0,3}x[1-9][0-9]{0,3}", resolution):
-        raise SkillError("Resolution must look like 1024x1024 or be auto.")
-    width, height = map(int, resolution.split("x"))
-    if (width % 16 or height % 16 or max(width, height) > MAX_CANVAS_SIDE
-            or not MIN_CANVAS_PIXELS <= width * height <= MAX_CANVAS_PIXELS
-            or width > height * 3 or height > width * 3):
-        raise SkillError("Unsupported resolution: use multiples of 16, sides <=3840, "
-                         "655360-8294400 pixels and an aspect ratio between 1:3 and 3:1.")
+    if model==image_presets.MODEL and resolution in image_presets.rules()['presets'].values():return
+    raise SkillError('尺寸超限或未按 16 像素对齐。只有普通 gpt-image-2.6 的官方 4K 预设可突破自定义画布上限。')
+
+
+def request_size(size,model=DEFAULT_MODEL,*,ratio=None,reference=None):
+    """A literal pixel size is never silently replaced by a tier or a reference."""
+    if isinstance(size,str) and size.upper() in ('1K','2K','4K'):
+        return resolve_size(ratio or '1:1',size,reference,model=model)
+    validate_resolution(size,model)
+    return size
 
 
 def _centimeter_integer(value: str) -> int:
@@ -239,13 +225,21 @@ def _centimeter_integer(value: str) -> int:
     return integer
 
 
-def calculate_custom_canvas(width_cm: str, height_cm: str, quality: str) -> dict[str, Any]:
+def calculate_custom_canvas(width_cm: str, height_cm: str, quality: str, model=DEFAULT_MODEL) -> dict[str, Any]:
     width_integer = _centimeter_integer(width_cm)
     height_integer = _centimeter_integer(height_cm)
     divisor = math.gcd(width_integer, height_integer)
     numerator, denominator = width_integer // divisor, height_integer // divisor
     if numerator > denominator * 3 or denominator > numerator * 3:
         raise SkillError("Canvas aspect ratio must be between 1:3 and 3:1; it will not be approximated.")
+    if quality.upper()=='4K' and model==image_presets.MODEL:
+        presets=image_presets.rules()['presets']
+        fixed=_fixed(numerator,denominator,presets)
+        if fixed:
+            size=presets[fixed]
+            width,height=map(int,size.split('x'))
+            return dict(widthCm=width_cm,heightCm=height_cm,width=width,height=height,
+                        size=size,ratio=f'{numerator}:{denominator}')
     unit_width, unit_height = numerator * 16, denominator * 16
     unit_pixels = unit_width * unit_height
     minimum = math.isqrt((MIN_CANVAS_PIXELS - 1) // unit_pixels) + 1
@@ -262,16 +256,17 @@ def calculate_custom_canvas(width_cm: str, height_cm: str, quality: str) -> dict
 
 
 def resolve_cli_canvas(arguments: argparse.Namespace, first_image: Path | None = None) -> tuple[str, dict[str, Any] | None]:
+    model=getattr(arguments,'model',None) or DEFAULT_MODEL
     if arguments.width_cm is not None or arguments.height_cm is not None:
         if arguments.width_cm is None or arguments.height_cm is None:
             raise SkillError("Provide both --width-cm and --height-cm.")
         if arguments.ratio is not None or arguments.resolution is not None:
             raise SkillError("Centimeter dimensions cannot be combined with --ratio or --resolution.")
-        canvas = calculate_custom_canvas(arguments.width_cm, arguments.height_cm, arguments.quality)
+        canvas = calculate_custom_canvas(arguments.width_cm, arguments.height_cm, arguments.quality,model)
         return canvas["size"], canvas
     if arguments.ratio is not None and arguments.resolution is not None:
         raise SkillError("Choose --ratio or --resolution, not both.")
-    return resolve_size(arguments.ratio or "1:1", arguments.quality, first_image, arguments.resolution), None
+    return resolve_size(arguments.ratio or "1:1", arguments.quality, first_image, arguments.resolution,model), None
 
 
 def build_canvas_prompt(prompt: str, canvas: dict[str, Any] | None) -> str:
@@ -288,7 +283,10 @@ def nearest_ratio(width: int, height: int) -> str:
     if width <= 0 or height <= 0:
         raise SkillError("Image dimensions must be positive.")
     value = width / height
-    return min(FIXED_RATIOS, key=lambda item: abs(FIXED_RATIOS[item] - value))
+    def delta(item):
+        a,b=map(int,item.split(':'))
+        return abs(a/b-value)
+    return min(image_presets.bundled()['presets'],key=delta)
 
 
 def validate_reference_images(paths: list[Path]) -> list[ReferenceImage]:
@@ -316,7 +314,13 @@ def validate_reference_images(paths: list[Path]) -> list[ReferenceImage]:
 
 
 def read_image_dimensions(path: Path) -> tuple[int, int] | None:
-    data = path.read_bytes()[:65536]
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            w,h=im.size
+            return (h,w) if im.getexif().get(274) in (5,6,7,8) else (w,h)
+    except (ImportError, OSError, ValueError, SyntaxError):pass
+    with path.open('rb') as stream:data=stream.read(65536)
     suffix = path.suffix.lower()
     if suffix == ".png" and len(data) >= 24 and data.startswith(b"\x89PNG\r\n\x1a\n"):
         return struct.unpack(">II", data[16:24])
@@ -426,6 +430,7 @@ class SfImage2Client:
         stem: str = "generated",
         *, operation_id: str | None = None,
     ) -> OutputImage:
+        size=request_size(size,self.model)
         cleaned_prompt = _require_prompt(prompt)
         body = json.dumps(
             {
@@ -454,6 +459,7 @@ class SfImage2Client:
         stem: str = "edited",
         *, operation_id: str | None = None,
     ) -> OutputImage:
+        size=request_size(size,self.model)
         cleaned_prompt = _require_prompt(prompt)
         if not images:
             raise SkillError("At least one reference image is required for editing.")
@@ -486,12 +492,12 @@ class SfImage2Client:
             if operation_id is not None:
                 raise ImageValidationFailure("no_usable_image_payload") from None
             raise
-        return self._save_payload(payload, Path(output_dir), stem, expected_size=size if operation_id else None)
+        return self._save_payload(payload, Path(output_dir), stem, expected_size=None if size=="auto" else size)
 
     def _image_headers(self, content_type, operation_id, size):
         headers = {"Content-Type": content_type}
         if operation_id is not None:
-            validate_image_operation(operation_id, size)
+            validate_image_operation(operation_id, size, self.model)
             if self.model not in ("gpt-image-2.5", "gpt-image-2.6"):
                 raise SkillError("This model does not support tracked image operations.")
             headers["X-LTS4AI-Operation-ID"] = operation_id
@@ -499,7 +505,7 @@ class SfImage2Client:
 
     def recover_operation(self, operation_id, *, size):
         """Read the original operation and, when available, verify the exact retained Images response."""
-        validate_image_operation(operation_id, size)
+        validate_image_operation(operation_id, size, self.model,recovery=True)
         url = f"{self.api_root}/images/operations/{operation_id}"
         receipt = {"operation_id": operation_id, "acceptance": "unknown", "settlement": "unknown",
                    "recovery": "unknown"}
@@ -563,7 +569,7 @@ class SfImage2Client:
                 image_bytes = base64.b64decode(images[0]["b64_json"], validate=True)
             except ValueError:
                 raise ImageValidationFailure("invalid_image_base64") from None
-            verify_operation_image(image_bytes, size)
+            self._accept(image_bytes,size)
             return receipt, image_bytes
         except TransportFailure as exc:
             http_status = exc.receipt.get("httpStatus")
@@ -583,6 +589,8 @@ class SfImage2Client:
                            reason="result_integrity_failed" if "sha256" in receipt else "invalid_operation_status")
             receipt["localValidation"] = (exc.validation if isinstance(exc, ImageValidationFailure) else
                                           {"code":"invalid_status_json"})
+            if getattr(exc,'original',None):
+                receipt.update(originalPath=exc.original,message=str(exc),retryAllowed=False)
         return receipt, None
 
     def list_models(self) -> list[str]:
@@ -711,6 +719,28 @@ class SfImage2Client:
         retry_after = retry_after_seconds(headers.get('Retry-After'))
         return TransportFailure(category, disposition, receipt, safe_retry=safe_retry, retry_after=retry_after)
 
+    def _accept(self,raw,size,output_dir=None):
+        try:
+            verify_operation_image(raw,size,self.model)
+        except ImageValidationFailure as error:
+            if error.validation.get('code')=='image_dimensions_mismatch':
+                from .state import installed_state
+                from .safety import is_linked
+                root=getattr(self,'retain_dir',None) or output_dir or installed_state(Path(__file__).resolve().parents[1])
+                folder=Path(root).absolute()/'unverified-images'
+                try:
+                    if any(is_linked(p) for p in (folder,*folder.parents)):raise OSError('unsafe retention directory')
+                    folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+                    original=folder/(uuid.uuid4().hex+extension_for_mime(detect_image_mime(raw) or 'image/png'))
+                    with original.open('xb') as stream:stream.write(raw)
+                    error.original=str(original)
+                    error.args=(str(error)+' 原件已单独保存至 '+error.original,)
+                except OSError:
+                    error.args=(str(error)+' 原件保存失败，请保留原单并检查本机存储。',)
+                self._local.receipt=dict(self.last_receipt(),localValidation=error.validation,
+                                         originalPath=getattr(error,'original',None),retryAllowed=False)
+            raise
+
     def _save_payload(self, payload: ImagePayload, output_dir: Path, stem: str, *, expected_size=None) -> OutputImage:
         if payload.url is not None:
             data, content_type = download_remote_image(payload.url, self.timeout)
@@ -723,7 +753,7 @@ class SfImage2Client:
                 raise ImageValidationFailure("image_decode_failed")
             raise SkillError("Provider response was not a valid image.")
         if expected_size is not None:
-            verify_operation_image(payload.data, expected_size)
+            self._accept(payload.data,expected_size,output_dir)
             self._operation_timing('decodedAfterMs')
         extension = extension_for_mime(mime_type)
         output_dir.mkdir(parents=True, exist_ok=True)

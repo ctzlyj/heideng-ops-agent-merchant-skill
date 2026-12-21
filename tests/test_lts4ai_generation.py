@@ -4,7 +4,10 @@ from unittest.mock import patch
 from heideng_merchant.providers import MediaConfiguration
 from heideng_merchant.safety import SafetyError
 
-PNG=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
+from PIL import Image
+buffer=io.BytesIO()
+Image.new('RGB',(1024,1024),'white').save(buffer,format='PNG')
+PNG=buffer.getvalue()
 class Response:
  def __init__(self,data):self.data=data;self.status=200;self.headers={'Content-Type':'application/json'}
  def __enter__(self):return self

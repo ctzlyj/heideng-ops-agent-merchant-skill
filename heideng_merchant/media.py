@@ -14,9 +14,20 @@ def register(sub):
     modes=media.add_subparsers(dest='action',required=True)
     im=modes.add_parser('images')
     im.add_argument('--model',choices=MODELS,default=DEFAULT_MODEL)
-    im.add_argument('--size',default='1024x1024')
+    spec=im.add_mutually_exclusive_group()
+    spec.add_argument('--size',help='指定像素或 4K')
+    spec.add_argument('--tier',choices=('1K','2K','4K'))
+    im.add_argument('--ratio',help='固定画幅，或 Adaptive 跟随参考图')
+    im.add_argument('--reference',type=Path,help='仅读取本地参考图宽高，不上传')
     im.add_argument('--count',type=int,default=1)
     im.add_argument('--public',action='store_true')
+    preview=modes.add_parser('image-size',help='核对画布，不使用 Key，不请求生成')
+    preview.add_argument('--model',choices=MODELS,default=DEFAULT_MODEL)
+    preview.add_argument('--tier',choices=('1K','2K','4K'),default='4K')
+    preview.add_argument('--ratio',default='1:1')
+    preview.add_argument('--reference',type=Path)
+    preview.add_argument('--size',help='客户指定像素优先')
+    preview.add_argument('--sync',action='store_true',help='立即核验官方尺寸数据')
     video=sub.add_parser('video',help='视频选型、带素材核价、确认生成及原单查询')
     actions=video.add_subparsers(dest='action',required=True)
     actions.add_parser('models',help='仅列实时在售档位').add_argument('--public',action='store_true')
@@ -184,7 +195,25 @@ def _existing(state,key,args):
 
 def handle(state,args):
     try:
-        if args.action in ('models','images'):
+        if args.action=='image-size':
+            from . import image_presets
+            from .lts4ai_client import request_size,SkillError
+            from .image_models import resolution_tier
+            entry=image_presets.sync(state,force=True) if args.sync else image_presets.rules(state)
+            try:
+                with image_presets.using(entry):
+                    size=request_size(args.size or args.tier,args.model,ratio=args.ratio,reference=args.reference)
+            except SkillError as exc:raise SafetyError(str(exc)) from None
+            actual_ratio=args.ratio
+            if size!='auto':
+                from math import gcd
+                w,h=map(int,size.split('x'))
+                unit=gcd(w,h)
+                actual_ratio=next((r for r,p in entry['presets'].items() if p==size),f'{w//unit}:{h//unit}')
+            result=dict(schema_version=1,skill_version=entry['skill_version'],model=args.model,
+                        tier=resolution_tier(size),ratio=actual_ratio,size=size,
+                        request_sent=False,generation_sent=False)
+        elif args.action in ('models','images'):
             key=None if args.public else prices.key_for(state)
             result=dict(currency='CNY',access='key-verified' if key else 'public-preview',generation_sent=False)
             if args.action=='models':
@@ -192,9 +221,14 @@ def handle(state,args):
                               nextAction='请商家选择完整型号和规格，带原始素材核价后再确认总额。')
             else:
                 if not 1<=args.count<=100000:raise ValueError('数量超出范围')
+                from .lts4ai_client import request_size,SkillError
+                try:
+                    args.size=request_size(args.size or getattr(args,'tier',None) or '1024x1024',args.model,
+                          ratio=getattr(args,'ratio',None),reference=getattr(args,'reference',None))
+                except SkillError as exc:raise ValueError(str(exc)) from None
                 book=prices.image_rates(key)
                 quote=image_quote({'sample':args.size},{'model':args.model},book=book)
-                result.update(defaultModel=DEFAULT_MODEL,model=args.model,prices=book,size=args.size,count=args.count,
+                result.update(defaultModel=DEFAULT_MODEL,model=args.model,prices=book,size=args.size,count=args.count,tier=quote['qualityByUnit']['sample'],
                               estimatedAmount=prices.fmt(prices.money(quote['estimatedAmount'])*args.count),
                               actualAmount=None,unit='张',billing='submitted_attempt')
         else:

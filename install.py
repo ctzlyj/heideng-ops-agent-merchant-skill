@@ -26,7 +26,7 @@ from heideng_merchant.hosts import HOSTS, SIGNED_HOSTS, normalize, target_direct
 def write_summary(result, state):
     """Small receipt for source-install handoffs. Detailed capability status stays at its usual entry."""
     keys = ('skill','status','version','previousVersion','previousVersionAvailable','target','stateRoot',
-            'sourceCommit','sourceManifestSha256','verifiedFileCount','statusArgv','warnings','feedbackConsent','taskFeedback','cleanup','installCount')
+            'sourceCommit','sourceManifestSha256','verifiedFileCount','statusArgv','warnings','feedbackConsent','taskFeedback','cleanup','installCount','imageRulesVersion')
     summary = {key:result[key] for key in keys if key in result}
     for component in ('officialCli','runtimeDependencies','cutoutPreparation','automaticUpdates','chatFeeConfirmation'):
         if component in result:
@@ -123,6 +123,9 @@ def main(argv=None):
    if (result.get('status')=='installed' and not result.get('previousVersion')
        and not (args.offline or args.rollback or args.home or args.no_install_count or args.no_feedback)):
     result['installCount']=feedback.report_install(state)
+  if not args.rollback and not args.offline and not args.home:
+   from heideng_merchant.image_presets import sync
+   result['imageRulesVersion']=sync(state,force=True)['skill_version']
   if not args.rollback and result.get('status') in ('installed','unchanged'):
    from heideng_merchant.update_cleanup import collect
    result['cleanup']=collect(state)

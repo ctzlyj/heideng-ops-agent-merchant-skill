@@ -10,7 +10,7 @@ class ImageBoundaryTests(unittest.TestCase):
     def wire(self, response_code=200, error_message="synthetic upstream failure", model='gpt-image-2.6'):
         requests = []
         payload = io.BytesIO()
-        Image.new('RGB', (32, 32), 'red').save(payload, 'PNG')
+        Image.new('RGB', (1024, 1024), 'red').save(payload, 'PNG')
         response = json.dumps({'data':[{'b64_json':base64.b64encode(payload.getvalue()).decode()}]}).encode()
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args): pass
@@ -43,7 +43,7 @@ class ImageBoundaryTests(unittest.TestCase):
         self.assertEqual(set(body), {'model','prompt','size','output_format','n'})
         with Image.open(io.BytesIO(output)) as image:
             self.assertEqual(image.format, 'JPEG')
-            self.assertEqual(image.size, (32, 32))
+            self.assertEqual(image.size, (1024, 1024))
 
     def test_reference_edit_uses_existing_multipart_contract(self):
         client, requests = self.wire()

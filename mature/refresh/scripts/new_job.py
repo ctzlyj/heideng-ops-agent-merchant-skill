@@ -33,6 +33,8 @@ def parse_args(argv):
     parser.add_argument("--scope", help="main / detail / both")
     parser.add_argument("--main-positions", default="", help="comma separated, e.g. 1")
     parser.add_argument("--detail-size", default="")
+    parser.add_argument("--image-size", default="1024x1024", help="主图具体像素或 4K")
+    parser.add_argument("--image-ratio", help="固定画幅或 Adaptive 按原图比例")
     register_selection(parser)
     parser.add_argument("--publication-scope", choices=["planned"], help="已明确交办按计划上线时记录发布范围")
     parser.add_argument("--sku-id", action="append", default=[], help="可重复，批次实际影响的 SKU")
@@ -67,7 +69,7 @@ def main(argv):
         ],
         "imagePromptsFile": str(Path(args.image_prompts_file).resolve()) if args.image_prompts_file else "",
         "imageBase": common.DEFAULT_IMAGE_BASE,
-        "size": "1024x1024",
+        "size": args.image_size, "imageRatio": args.image_ratio,
         "maxPosition": args.max_position,
         "concurrency": args.concurrency,
         "concurrentImageRequests": args.concurrency,

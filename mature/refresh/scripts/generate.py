@@ -556,9 +556,16 @@ def generate(run, args):
                 ledger[key] = {'status':'not-submitted','attempts':0,'category':'source-unverified','safeRetry':False}
             if not source_hash:
                 continue
+        from heideng_merchant.lts4ai_client import request_size
+        wanted=task.get("size") or paths["size"]
+        ratio=task.get("ratio") or job.get("imageRatio")
+        if key in source_gaps:
+            canvas=prior.get("size") or wanted
+        else:
+            canvas=request_size(wanted,ratio=ratio,reference=source_path(task,paths['sources']))
         designs[key] = {"prompt": prompt, "sourceSha256": source_hash,
                         "productId": task["productId"], "role": task.get("scope"), "url": task.get("currentUrl"),
-                        "size":task.get("size") or paths["size"]}
+                        "size":canvas}
         if key in retries and any(ledger[key].get(k) != designs[key][k] for k in ('prompt','size','sourceSha256','productId')):
             raise ValueError('技术重试的商品、原图、尺寸或设计与原请求不同')
         task["prompt"] = prompt
@@ -605,7 +612,7 @@ def generate(run, args):
                 size = designs[key]['size']
                 if size == 'auto':
                     raise ValueError('使用操作号的图位需要明确原批准尺寸，才能完整核验找回的图片')
-                validate_resolution(size)
+                validate_resolution(size,order.models[0])
     paths["order"] = order
     if not order.remaining_attempts():
         print(json.dumps(generation_status(run, chosen), ensure_ascii=False))

@@ -33,6 +33,10 @@ class ImageDeliveryError(SafetyError):
         self.safe_retry = bool(safe_retry and disposition == 'not-submitted')
         self.diagnostics = dict(diagnostics or {})
         message = self.labels.get(category,self.labels['unknown'])
+        validation=self.diagnostics.get('localValidation',{})
+        if validation.get('code')=='image_dimensions_mismatch':
+            message=f"原图尺寸不符，目标 {validation['expectedSize']}，实测 {validation['observedSize']}。禁止放大或自动重发。"
+            message+=(' 原件已单独保存至 '+self.diagnostics['originalPath'] if self.diagnostics.get('originalPath') else ' 原件保存失败，请检查本机存储。')
         if http_status is not None:
             message += f' (HTTP {http_status})'
         if disposition == 'unknown':
@@ -59,6 +63,8 @@ class MerchantImageClient:
         if model not in MODELS:
             raise SafetyError('merchant-image-model-not-configured')
         self.client = lts4ai_client.SfImage2Client(key or merchant_key(), base_url=ENDPOINT, model=model, retries=0)
+        from .state import installed_state
+        self.client.retain_dir=installed_state(Path(__file__).resolve().parents[1])
 
     def last_receipt(self):
         read = getattr(self.client, 'last_receipt', None)
@@ -84,9 +90,9 @@ class MerchantImageClient:
         try:
             references = lts4ai_client.validate_reference_images([Path(x) for x in images]) if images else []
             lts4ai_client._require_prompt(prompt)
-            lts4ai_client.validate_resolution(size)
+            size=lts4ai_client.request_size(size,self.model)
             if operation_id is not None:
-                lts4ai_client.validate_image_operation(operation_id, size)
+                lts4ai_client.validate_image_operation(operation_id, size,self.model)
         except (lts4ai_client.SkillError, OSError, ValueError):
             raise ImageDeliveryError('local-before-send','not-submitted') from None
         with tempfile.TemporaryDirectory(prefix='merchant-image-result-') as directory:
@@ -116,6 +122,7 @@ class MerchantImageClient:
                 diagnostics = {k:info[k] for k in ('operationTimingMs',) if k in info}
                 if isinstance(error, lts4ai_client.ImageValidationFailure):
                     diagnostics['localValidation'] = error.validation
+                    if getattr(error,'original',None):diagnostics.update(originalPath=error.original,retryAllowed=False)
                 raise ImageDeliveryError('invalid-result',http_status=info.get('httpStatus'),
                                          request_id=info.get('requestId'),
                                          diagnostics=diagnostics) from None

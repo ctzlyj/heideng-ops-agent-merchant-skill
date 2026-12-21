@@ -522,7 +522,10 @@ def generate_variant(args, run):
         digest = hashlib.sha256((run / "source-main" / item["file"]).read_bytes()).hexdigest()
         if digest != item.get("sha256"):
             raise MatrixError("源图与原商品快照不符，请重新核验")
-        designs[stem] = {"prompt": host_prompt(variant.get("prompts"), stem), "sourceSha256": digest,
+        from heideng_merchant.lts4ai_client import request_size
+        canvas=request_size(variant.get('size') or variant.get('quality') or '1024x1024',
+                            ratio=variant.get('ratio'),reference=run / "source-main" / item["file"])
+        designs[stem] = {"prompt": host_prompt(variant.get("prompts"), stem), "sourceSha256": digest,"size":canvas,
                          "url": item["url"]}
         if args.redo and (out / (stem + ".jpg")).is_file():
             replaced[stem] = hashlib.sha256((out / (stem + ".jpg")).read_bytes()).hexdigest()
@@ -561,9 +564,13 @@ def generate_variant(args, run):
             save_json_atomic(ledger_path, ledger)
         began = time.monotonic()
         try:
-            raw, _ = client.edit(model=model, prompt=prompt, source=run / "source-main" / item["file"])
+            opts={} if designs[stem]['size']=='1024x1024' else {'size':designs[stem]['size']}
+            raw, _ = client.edit(model=model, prompt=prompt, source=run / "source-main" / item["file"],**opts)
         except company.SafeGenerationError as exc:
             return stem, {"status":"UNKNOWN", "error":f"{model}:{exc.status}:{exc.category}", "model":model, "attempts":1}
+        except Exception as exc:
+            if not getattr(exc,'diagnostics',{}).get('localValidation'):raise
+            return stem, dict(status='UNKNOWN',error=str(exc),model=model,attempts=1,safeRetry=False,**exc.diagnostics)
         (out / f"{stem}.jpg").write_bytes(raw)
         return stem, {"status": "ok", "model": model, "bytes": len(raw),
                       **designs[stem], "promptSha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),

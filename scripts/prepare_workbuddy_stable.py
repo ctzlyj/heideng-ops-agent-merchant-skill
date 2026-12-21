@@ -26,6 +26,9 @@ def prepare(key_file,notes):
         raise ValueError('Keep the signing key outside Git')
     if git('status','--porcelain'):
         raise ValueError('Use a clean release checkout')
+    from heideng_merchant.image_presets import bundled,sync,installed_state
+    if sync(installed_state(ROOT),force=True)!=bundled():
+        raise ValueError('先运行 build_release.py 同步官方画布，重新验收后再签名')
     source=git('rev-parse','HEAD').strip().decode('ascii')
     version=(ROOT/'VERSION').read_text().strip()
     name=PUBLIC_TRUST['repository']

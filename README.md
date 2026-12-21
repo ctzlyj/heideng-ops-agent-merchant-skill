@@ -1,4 +1,4 @@
-# 黑灯运营智能体 0.5.3 · 通用商家版
+# 黑灯运营智能体 0.5.4 · 通用商家版
 
 黑灯提供京东 POP 业务规则、案例、官方操作目录和可调用的本地 CLI。当前 Agent 负责理解意图与选择工具。目录之外可继续使用已获授权的原生工具、新接口和自定义工作流。无需更换模型，不要求一套固定的执行顺序。
 
@@ -20,6 +20,10 @@
 | 其他支持 Agent Skills 的工具 | universal | `~/.agents/skills`，也可指定 `--skills-dir` |
 
 先核对当前宿主实际加载的目录。若宿主已发现共享安装，请复用，不要在多个搜索目录重复注册同一技能。新安装各自管理本地状态，保留已有店铺授权的归属。无法自动发现技能的 Agent 可直接读取 SKILL.md 或调用[本地 JSON 接口](references/agent-api.md)。只读发现不需要生图密钥。真实业务需要相应的店铺授权及运行环境。
+
+## 生图画布
+
+0.5.4 的普通 gpt-image-2.6 使用官方 4K 预设。`media image-size --tier 4K --ratio 1:1` 可以免 Key 核对像素。参考图跟随原比例，错尺寸原件保留待核，不自动补单。见[尺寸、报价与找回](references/lts4ai-image.md)。
 
 ## 任务反馈与自动清理
 
@@ -77,7 +81,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 将下面这句话发给当前使用的 Agent。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.3 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，报告分类反馈状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.4 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，报告分类反馈状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -103,8 +107,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.3:refs/tags/v0.5.3
-git rev-parse --verify "refs/tags/v0.5.3^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.4:refs/tags/v0.5.4
+git rev-parse --verify "refs/tags/v0.5.4^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。

@@ -264,8 +264,10 @@ def prepare_creative_plan(manifest, root, reference, design, *, preview=False, o
         prompt = spec.get('prompt')
         if not reuse and (not isinstance(prompt, str) or not prompt.strip()):
             raise ValueError(f'请宿主为 {key} 设计完整提示词')
+        from heideng_merchant.lts4ai_client import request_size
+        target=spec.get('size') or spec.get('quality') or (dp.MODULE_SIZE if role=='detail' else '1024x1024')
         task = {'id': key, 'role': role, 'photos': list(map(str, paths)),
-                'size': dp.MODULE_SIZE if role == 'detail' else '1024x1024',
+                'size': request_size(target,ratio=spec.get('ratio'),reference=paths[0]),
                 'previewOnly': preview, 'promptSource': 'host', 'sourceSha256': [sha(p) for p in paths]}
         if 'comparisonPhoto' in spec:
             provided = spec['comparisonPhoto']

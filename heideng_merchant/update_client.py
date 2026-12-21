@@ -266,6 +266,9 @@ def apply(state, *, source=None):
         capture_previous_version(state, Path(s["target"]))
         atomic_json(area(state) / "installed-release.json", release)
         s = settings(state); s.update(status="installed", hostRefreshRequired=True, candidate=None); save_settings(state, s)
+        if source is None:
+            from .image_presets import sync
+            sync(state,force=True)
         from .feedback import initialize
         from .update_cleanup import collect
         return result | {"currentHostTaskChanged": False, "nextTaskRefreshRequired": True,

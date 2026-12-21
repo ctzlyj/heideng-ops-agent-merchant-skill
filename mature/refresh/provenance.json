@@ -42,7 +42,7 @@
       "upstreamCommit": "34a456f46c8bd19dd46321d79a0968bc06f364fe",
       "upstreamPath": "scripts/generate.py",
       "upstreamSha256": "59635f91f97c8382dc05364fafb413fdbcd7e26039103357cb44ececa55e0ced",
-      "sha256": "fa3f31ad97847fdb0695b9a1dbca6ce2eea9c30f43a6c38a51e4bf9a3c743650",
+      "sha256": "716ebb37ab450a8024f07a593d5221ba1b23f522d9726abd4282ba5b5c5197a6",
       "adapted": true
     },
     "scripts/image_patch_update.py": {
@@ -61,7 +61,7 @@
       "upstreamCommit": "f63df8d7b8e0c8dbeb8a62b23e02723c770e1ffc",
       "upstreamPath": "scripts/new_job.py",
       "upstreamSha256": "eb430e9fdc6d82ade1fca79f3a49d5ee7b320ec18112c015f4bf124d2cc569e6",
-      "sha256": "f492a48f9bcbd7d4bee34718dc6cd6911714a9839df675f8f91cfdc575f283b9",
+      "sha256": "2cb92c9a7685fe6ec41e0eb1e727c5e425e16e2a0fcbf5af9beffe87c24ab391",
       "adapted": true
     },
     "scripts/no_window.py": {

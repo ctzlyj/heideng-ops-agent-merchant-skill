@@ -131,6 +131,10 @@ def _dispatch(args):
                     feedback.delegated()
                     return switched
             from . import media
+            if args.action=='images':
+                from . import image_presets
+                with image_presets.using(image_presets.rules(state)):
+                    return media.handle(state,args)
             return media.handle(state,args)
         if args.command == 'sku-window':
             can_schedule = False

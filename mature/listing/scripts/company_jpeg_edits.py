@@ -62,6 +62,7 @@ class CompanyClient:
                     raise ValueError('Unexpected image format or dimensions')
             return result, {'provider': 'lts4ai', 'model': model}
         except (Exception, SystemExit) as exc:
+            if getattr(exc,'diagnostics',{}).get('localValidation'):raise
             raise SafeGenerationError(type(exc).__name__) from None
 
 
@@ -133,6 +134,10 @@ def _generate_plan(plan, run, client, approval_file, quote_only):
         prompt = host_prompt({key: source.get("prompt")}, key)
         if source.get("model") is not None and source["model"] not in MODELS:
             raise ValueError("Unsupported merchant image model")
+        from heideng_merchant.lts4ai_client import request_size
+        source['size']=request_size(source.get('size') or source.get('quality') or '1024x1024',
+                                    source.get('model') or MODELS[0],ratio=source.get('ratio'),
+                                    reference=source['reference'])
         designs[key] = {"prompt": prompt, "sourceSha256": source["sha"], "role": source.get("role"),
                         "source": source["source"], "size": source.get("size") or "1024x1024"}
         record = ledger.get(key)
@@ -194,6 +199,8 @@ def _generate_plan(plan, run, client, approval_file, quote_only):
                           "bytes": len(raw), **meta}
             except Exception as exc:
                 record = {"status": "unknown", "category": type(exc).__name__}
+                if getattr(exc,'diagnostics',{}).get('localValidation'):
+                    record.update(exc.diagnostics,message=str(exc),safeRetry=False)
             with lock:
                 ledger[key].update(record)
                 save(ledger_path, ledger)
@@ -213,25 +220,23 @@ def _generate_plan(plan, run, client, approval_file, quote_only):
 
 def remake_sources(plan, draft):
     from heideng_merchant.safety import safe_join
-    from heideng_merchant.lts4ai_client import calculate_custom_canvas, nearest_ratio, read_image_dimensions, resolve_size
+    from heideng_merchant.lts4ai_client import calculate_custom_canvas,request_size,resolve_size
     entries = plan["images"] + plan.get("deannotate", [])
     result = []
     for row in entries:
         path = safe_join(draft, row["source"])
-        size = row.get('size')
-        if not size:
-            # Historical plans without an explicit quality used the 1K pixel canvases.
-            quality = str(row.get('quality') or '1K').upper()
-            ratio = '1:1'
-            if row.get('role') == 'detail':
-                dimensions = read_image_dimensions(path)
-                if dimensions:
-                    ratio = nearest_ratio(*dimensions)
-            if quality == '2K':
-                width, height = ratio.split(':')
-                size = calculate_custom_canvas(width,height,quality)['size']
-            else:
-                size = resolve_size(ratio, quality, path)
+        model=row.get('model') or MODELS[0]
+        quality=str(row.get('quality') or '1K').upper()
+        ratio=row.get('ratio') or ('Adaptive' if row.get('role')=='detail' else '1:1')
+        if row.get('size'):
+            size=request_size(row['size'],model,ratio=ratio,reference=path)
+        elif quality=='2K':
+            from heideng_merchant.lts4ai_client import read_image_dimensions
+            dims=read_image_dimensions(path) if ratio=='Adaptive' else ratio.split(':')
+            if not dims:raise ValueError('无法读取参考图比例')
+            size=calculate_custom_canvas(*map(str,dims),quality,model)['size']
+        else:
+            size=resolve_size(ratio,quality,path,model=model)
         result.append({**row, "source": str(path), "sha": hashlib.sha256(path.read_bytes()).hexdigest(),
                        "size": size})
     return result
