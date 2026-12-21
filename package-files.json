@@ -15,6 +15,7 @@
     "heideng_merchant/feedback.py",
     "heideng_merchant/existing_shop_browser.py",
     "heideng_merchant/defect_report.py",
+    "heideng_merchant/auto_diagnosis.py",
     "heideng_merchant/update_cleanup.py",
     "heideng_merchant/feedback_protocol.py",
     "scripts/feedback_worker.py",

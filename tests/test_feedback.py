@@ -16,6 +16,7 @@ class FeedbackTests(unittest.TestCase):
         atomic_json(self.state/'updates/settings.json',{'host':'workbuddy','target':str(fb.ROOT)})
         self.args=SimpleNamespace(command='run',capability='materials',arguments=['audit-pop-coverage','private-shop'])
         self.spawn=patch.object(fb,'launch',return_value=True).start()
+        patch('heideng_merchant.defect_report.submit',return_value='accepted').start()
         self.addCleanup(patch.stopall)
 
     def opt(self,value=True):

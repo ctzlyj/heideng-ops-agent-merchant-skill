@@ -59,10 +59,13 @@ def submit(row):
         raw=report_bytes(validate_report(row))
         connection.request('POST',PATH,raw,{'Content-Type':'application/json','User-Agent':'HeidengReport/3'})
         response=connection.getresponse()
+        if response.status in (408,425,429):return 'unconfirmed'
         if response.status not in (200,201):
             return 'rejected' if 400<=response.status<500 else 'unconfirmed'
+        try:ack=json.loads(response.read(256))
+        except (ValueError,UnicodeError):return 'unconfirmed'
         if (response.getheader('Content-Type','').startswith('application/json')
-                and json.loads(response.read(256))==dict(schema=3,ok=True,reference=row['reference'])):
+                and ack==dict(schema=3,ok=True,reference=row['reference'])):
             return 'accepted' if response.status==201 else 'duplicate'
         return 'unconfirmed'
     finally:connection.close()
@@ -89,9 +92,16 @@ def report(state,area,detail,*,send=False):
 
 def command(args,state):
     try:
-        result=report(state,args.area,read_input(args.report_input),send=args.send)
+        detail=read_input(args.report_input)
+        if args.action=='diagnose':
+            from .auto_diagnosis import diagnose
+            result=diagnose(state,args.area,detail,args.case_ref,args.preview)
+        else:
+            if type(detail) is dict and ('origin' in detail or 'related' in detail):
+                raise InvalidReport('report','automatic-metadata')
+            result=report(state,args.area,detail,send=args.send)
     except InvalidReport as error:
-        result=dict(status='invalid',field=error.field,reason=error.reason,sent=False)
+        result=dict(status='invalid',field=error.field,reason=error.reason,sent=False,nextAction='仅修改提示字段，保留技术含义并去除敏感内容后再提交报告，不重做业务')
     except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
         result=dict(status='invalid-or-unavailable',sent=False)
     print(json.dumps(result,ensure_ascii=False))

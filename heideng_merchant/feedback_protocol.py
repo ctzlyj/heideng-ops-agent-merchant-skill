@@ -101,7 +101,12 @@ def _object(value,required,optional,field):
 
 
 def validate_detail(detail):
-    _object(detail,{'goal','expected','actual','steps','findings'},{'observedVersion','workaround'},'report')
+    _object(detail,{'goal','expected','actual','steps','findings'},{'observedVersion','workaround','origin','related'},'report')
+    if 'origin' in detail and detail['origin'] not in ('runtime','agent'):
+        raise InvalidReport('origin','invalid-source')
+    if 'related' in detail and (detail.get('origin')!='agent' or type(detail['related']) is not str
+            or not re.fullmatch(r'HD-[0-9a-f]{16}',detail['related'])):
+        raise InvalidReport('related','invalid-reference')
     for key in ('goal','expected','actual','workaround'):
         if key in detail:_text(detail[key],key,800)
     if 'observedVersion' in detail and (type(detail['observedVersion']) is not str or not _VERSION.fullmatch(detail['observedVersion'])):

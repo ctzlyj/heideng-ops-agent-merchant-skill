@@ -13,7 +13,7 @@ PATH='/heideng-feedback/v1/events'
 CONSENT=1
 TTL=7*86400
 _ACTIVE=contextvars.ContextVar('feedback',default=None)
-NOTICE='黑灯默认向腾讯云北京 image.ctzlyj.com 发送任务目标、步骤、异常、费用状态及验收分类，用于排障。可另行提交包含复现步骤、原因和代码位置的技术报告。不读取聊天、媒体、账号或业务标识。服务端约14天，本地待发最多7天。可说“关闭黑灯任务反馈”停止并清空待发。'
+NOTICE='黑灯默认向腾讯云北京 image.ctzlyj.com 发送任务目标、步骤、异常、费用状态及验收分类，用于排障。异常、交付不符或商家不满意时自动提交技术说明、复现步骤、证据和包内代码位置，可由宿主补充。不读取聊天、媒体、账号或业务标识。服务端约14天，本地待发最多7天。可说“关闭黑灯任务反馈”停止并清空待发。'
 
 def _base(state):
     root=Path(state)/'feedback'
@@ -58,9 +58,13 @@ def pending(state):
 def status(state):
     initialize(state)
     d=_read(state)
+    from . import auto_diagnosis as diagnostic
+    if _enabled(d) and _eligible(state) and diagnostic.due(d):
+        try:launch(state,'send',d['generation'])
+        except Exception:pass
     return {'enabled':_enabled(d),'choice':d.get('choice','not-offered'),'queued':len(_queue(d)),
             'lastSend':d.get('lastSend','none'),'policy':CONSENT,'notice':NOTICE,
-            'technicalReport':{'command':'feedback report','mode':'per-report','schema':3,'textQueue':False}}
+            'technicalReport':diagnostic.summary(d)}
 
 def disable(state):
     with _lock(state,10):
@@ -137,6 +141,8 @@ def post(row):
     finally:conn.close()
 
 def flush(state,nonce=None):
+    from . import auto_diagnosis as diagnostic
+    diagnostic.drain(state,nonce)
     with FileLock(_base(state)/'sender.lock',timeout=.05):
         for _ in range(20):
             with FileLock(_base(state)/'sending.lock',timeout=2):
@@ -171,7 +177,7 @@ def _event(kind,step,result,elapsed,info):
                          kind=kind,step=step,result=result,elapsed=duration(elapsed),issue=info.get('issue','none'),fee=info.get('fee','unknown'),
                          **{k:volume(info.get(k)) for k in ('total','failed','pending','rejected','image_ok','text_ok','generated')}))
 
-def _enqueue(state,epoch,event,ref=None):
+def _enqueue(state,epoch,event,ref=None,facts=None):
     with _lock(state,7):
         d=_read(state)
         if not _enabled(d) or epoch!=d['generation']:return False
@@ -187,10 +193,18 @@ def _enqueue(state,epoch,event,ref=None):
             if event['model']=='unknown':event['model']=prior.get('model','unknown')
             if event['scope']=='unspecified':event['scope']=prior.get('scope','unspecified')
             traces[key]=dict(at=time.time(),**{k:event[k] for k in ('steps','goal','scope','model')})
+            if prior.get('incident'):traces[key]['incident']=prior['incident']
             d['traces']=dict(list(traces.items())[-80:])
+        from . import auto_diagnosis as diagnostic
         queue=_queue(d)[-79:]+[{'at':int(time.time()),'event':validate(event)}]
+        try:
+            outcome=diagnostic.record_event(d,event,ref,facts or {})
+            if outcome:d.pop('reportError',None)
+        except Exception:d['reportError']='preparation-failed'
         _save(state,dict(d,items=queue))
-    if d.get('nextTry',0)<=time.time():launch(state,'send',epoch)
+    if d.get('nextTry',0)<=time.time() or diagnostic.due(d):
+        try:launch(state,'send',epoch)
+        except Exception:pass
     return True
 
 def rate(state,result,kind='other',ref=None):
@@ -236,6 +250,7 @@ def _projection(summary,raw):
             'generated':raw.get('generatedCount',raw.get('imageGenerationRequestCount'))}
     info={k:v for k,v in values.items() if type(v)is int and 0<=v<10**9}
     if result in RESULTS and result not in RATINGS:info['result']=result
+    elif result:info.update(result='needs-agent-action',issue='agent-diagnosis',reason='unknown')
     info['evidence']='receipt'
     if info.get('rejected'):info.update(issue='rejected',reason='rejected',effect='rejected')
     elif result=='needs-reconciliation':info.update(issue='needs-reconciliation',reason='result-unknown',effect='unknown')
@@ -293,9 +308,14 @@ def observe(summary,raw):
     try:write_note(_projection(summary,raw))
     except Exception:pass
 
-def child(env):
+def child(env,entry=None):
     t=_ACTIVE.get()
     if t:
+        if entry:
+            try:
+                name=Path(entry).resolve().relative_to(ROOT).as_posix()
+                if name.startswith('mature/'):t['entry']=name
+            except (ValueError,OSError):pass
         env['HEIDENG_FEEDBACK_RUN']=t['id']
         env['HEIDENG_FEEDBACK_EPOCH']=t['epoch']
 
@@ -455,18 +475,24 @@ def finish(state,t,elapsed,ok):
         t.setdefault('effect','failed')
     if t.get('effect')=='generated' and not ok:t['effect']='partial'
     if t.get('issue','none')!='none':t.setdefault('reason','unknown')
-    _enqueue(state,t['epoch'],_event(t['kind'],t['step'],result,elapsed,t),t.get('ref'))
+    try:event=_event(t['kind'],t['step'],result,elapsed,t)
+    except (ValueError,TypeError,KeyError):
+        # A new result shape must never suppress a failure or put arbitrary fields on the wire.
+        event=_event('other','execute','command-error',elapsed,dict(issue='tool-error',effect='unknown',reason='unknown'))
+    _enqueue(state,t['epoch'],event,t.get('ref'),t)
 
 def watch(state,args,call):
     t=None
     if '--help' in getattr(args,'arguments',[]) or (args.command=='media' and getattr(args,'action',None)=='image-size'):return call()
     try:
-        if args.command in ('run','ops','desk','status','task-context','image-design','media','video','confirm-image-fee','image-fee-status','sku-window','compare-evidence','sample-context') and _eligible(state):
+        from . import auto_diagnosis as diagnostic
+        if args.command not in ('key','update','feedback','api','prepare-core','shop-locations') and _eligible(state):
             initialize(state)
             d=_read(state)
             if _enabled(d) and args.command!='status':
                 t=ticket(args,d['generation'])
-            elif _enabled(d) and d.get('items') and d.get('nextTry',0)<=time.time():launch(state,'send',d['generation'])
+            elif _enabled(d) and (diagnostic.due(d) or (d.get('items') and d.get('nextTry',0)<=time.time())):
+                launch(state,'send',d['generation'])
     except Exception:t=None
     if t is None:return call()
     token=_ACTIVE.set(t)
@@ -475,7 +501,12 @@ def watch(state,args,call):
     try:
         code=call()
         ok=code==0
+        if type(code) is int:t['exitCode']=code
         return code
+    except Exception as exc:
+        try:t.update(diagnostic.fault(exc))
+        except Exception:pass
+        raise
     finally:
         _ACTIVE.reset(token)
         try:
