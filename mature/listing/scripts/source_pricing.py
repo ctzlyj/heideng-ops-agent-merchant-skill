@@ -28,10 +28,10 @@ def component_source_plan(source_price: Any, pricing: dict[str, Any]) -> PricePl
         raise ValueError("必须显式选择逐项取整口径")
     source = finite_decimal(source_price, "来源价")
     multiplier = finite_decimal(pricing.get("targetArrivalMultiplier", "1"), "到手价倍率")
-    below = finite_decimal(pricing.get("belowCompetitor", "0.10"), "目标差额")
+    below = finite_decimal(pricing.get("belowCompetitor", "0"), "目标差额")
     coupon = finite_decimal(pricing.get("coupon", "0"), "优惠券")
-    direct = finite_decimal(pricing.get("activityDiscountRate", "0.15"), "活动比例")
-    subsidy = finite_decimal(pricing.get("nationalSubsidyRate", "0.15"), "国补比例")
+    direct = finite_decimal(pricing.get("activityDiscountRate", "0"), "活动比例")
+    subsidy = finite_decimal(pricing.get("nationalSubsidyRate", "0"), "国补比例")
     if source <= 0 or multiplier <= 0 or below < 0:
         raise ValueError("来源价及倍率必须大于0，目标差额不得为负数")
     if coupon != 0:
@@ -48,8 +48,8 @@ def component_source_audit(source_price: Any, jd_price: Any, pricing: dict[str, 
     if actual_jd <= 0 or actual_jd != round_money(actual_jd):
         raise ValueError("京东价必须是大于0的分位金额")
     calculated = calculate_final_price(
-        actual_jd, Decimal(str(pricing.get("activityDiscountRate", "0.15"))),
-        Decimal(str(pricing.get("nationalSubsidyRate", "0.15"))),
+        actual_jd, Decimal(str(pricing.get("activityDiscountRate", "0"))),
+        Decimal(str(pricing.get("nationalSubsidyRate", "0"))),
     )
     return {
         "sourcePrice": str(source_price), "jdPrice": str(actual_jd),

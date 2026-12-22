@@ -2,7 +2,7 @@
 name: heideng-ops-agent-merchant
 description: 京东 POP 商家运营。核店、订单与售后、商品信息分、主图与规格图、上新搬家、图文视频、采集比价、经营诊断。黑灯任务的后续消息涉及新问题、交付不符或商家不满意时也使用本技能，主动排查并按反馈设置提交技术报告。
 metadata:
-  version: 0.5.9
+  version: 0.5.10
 ---
 
 # 黑灯运营智能体

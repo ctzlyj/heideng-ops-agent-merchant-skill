@@ -301,9 +301,10 @@ def _third(reads, index, leaf):
 
 def _brand_rows(reads, third, query_type, name=None, wanted_id=None, *, probe_only=False):
     public_fields = ("brandName", "brandZhName", "brandEnName", "authStatus")
-    items, ids = [], set()
+    items, by_id = [], {}
     total = pages = None
     prefix = 0
+    seen_rows = 0
     page = 1
     while page <= 1000:
         params = {"categoryId":third, "queryType":query_type, "page":page, "pageSize":PAGE_SIZE}
@@ -335,6 +336,7 @@ def _brand_rows(reads, third, query_type, name=None, wanted_id=None, *, probe_on
                 if pages is not None and pages != count:
                     raise EvidenceError("品牌分页的总页数发生变化。")
                 pages = count
+        page_ids = set()
         for row in rows:
             bid = -1 if str(row.get("brandId")) == "-1" else _number(row.get("brandId"))
             if any(k in row and row[k] is not None and not isinstance(row[k], str)
@@ -342,19 +344,32 @@ def _brand_rows(reads, third, query_type, name=None, wanted_id=None, *, probe_on
                 raise EvidenceError("品牌名称的回执格式不完整。")
             if name and not _names(row):
                 raise EvidenceError("品牌行缺少可核验的名称。")
-            if bid in ids or (query_type == 1 and "authStatus" in row and str(row["authStatus"]) != "2"):
+            if bid in page_ids or (query_type == 1 and "authStatus" in row and str(row["authStatus"]) != "2"):
                 raise EvidenceError("品牌分页出现重复编号或授权状态冲突。")
-            ids.add(bid)
-            items.append({"brandId":bid, **{k:row[k] for k in public_fields if k in row}})
+            page_ids.add(bid)
+            record = {"brandId":bid, **{k:row[k] for k in public_fields if k in row}}
+            if bid in by_id:
+                existing = by_id[bid]
+                same_identity = (
+                    query_type == 2
+                    and _names(existing) == _names(record)
+                    and str(existing.get("authStatus") or "") == str(record.get("authStatus") or "")
+                )
+                if not same_identity:
+                    raise EvidenceError("品牌分页出现重复编号或授权状态冲突。")
+            else:
+                by_id[bid] = record
+                items.append(record)
+            seen_rows += 1
         if extra:
             prefix = 1
-        observed = len(ids)-prefix
+        observed = seen_rows - prefix
         if (observed > total or pages is not None and (page > max(1,pages) or (not pages and total)
                 or (page < pages) != (observed < total))
                 or any(part[key] is not (observed < total) for part in (reply, meta)
                                     for key in ("hasMore", "hasNext", "hasNextPage") if key in part)):
             raise EvidenceError("品牌回执行数与官方总数不符。")
-        if observed == total or (probe_only and rows) or wanted_id is not None and wanted_id in ids:
+        if observed == total or (probe_only and rows) or wanted_id is not None and wanted_id in by_id:
             return items
         if not rows:
             raise EvidenceError("品牌分页提前结束。")

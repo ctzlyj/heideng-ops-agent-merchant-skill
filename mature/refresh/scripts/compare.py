@@ -99,6 +99,27 @@ def build_detail_compare(run, product, comparisons, font, font_note):
     return out
 
 
+def validate_plan_product(product):
+    missing = []
+    if not isinstance(product, dict):
+        return ["product(object)"]
+    if product.get("productId") in (None, ""):
+        missing.append("productId")
+    positions = product.get("positions")
+    if not isinstance(positions, list):
+        missing.append("positions(list)")
+    else:
+        for idx, position in enumerate(positions, 1):
+            if not isinstance(position, dict):
+                missing.append(f"positions[{idx}](object)")
+                continue
+            if not position.get("key"):
+                missing.append(f"positions[{idx}].key")
+            if not position.get("sourceKey") and not position.get("url"):
+                missing.append(f"positions[{idx}].sourceKey|url")
+    return missing
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("run_dir", type=Path)
@@ -128,7 +149,14 @@ def main(argv):
     for product in common.plan_products(plan, args.product_ids):
         if args.sample and len(overview_rows) >= args.sample:
             break
+        missing_fields = validate_plan_product(product)
+        if missing_fields:
+            pid_label = product.get("productId", "unknown") if isinstance(product, dict) else "unknown"
+            raise SystemExit(
+                f"plan-batch.json 商品 {pid_label} 缺少必需字段：{', '.join(missing_fields)}"
+            )
         pid = int(product["productId"])
+        title = str(product.get("title") or "")
         rows = []
         for position in product["positions"]:
             key = position["key"]
@@ -150,9 +178,11 @@ def main(argv):
                 before_image = before_img.convert("RGB")
             with Image.open(after_path) as after_img:
                 after_image = after_img.convert("RGB")
+            group = str(position.get("group") or "default")
+            slot_pos = position.get("position") if position.get("position") is not None else "pos1"
             rows.append(
                 (
-                    slot_label(position["group"], position["position"]) + " · " + stage,
+                    slot_label(group, slot_pos) + " · " + stage,
                     before_image,
                     after_image,
                 )
@@ -174,7 +204,7 @@ def main(argv):
         draw = ImageDraw.Draw(canvas)
         draw.text(
             (MARGIN, 14),
-            "%d %s（主图换新 左前右后）" % (pid, product["title"][:36]),
+            "%d %s（主图换新 左前右后）" % (pid, title[:36]),
             fill="black",
             font=font,
         )
@@ -216,7 +246,7 @@ def main(argv):
             after_thumb = after_image.copy()
             after_thumb.thumbnail((THUMB, THUMB))
             thumbs.append((before_thumb, after_thumb))
-        overview_rows.append((pid, product["title"], thumbs, rows[0][0]))
+        overview_rows.append((pid, title, thumbs, rows[0][0]))
 
     if (args.sample and overview_rows) or 1 < len(overview_rows) <= 60:
         label_w = 430

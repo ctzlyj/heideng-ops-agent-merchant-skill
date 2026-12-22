@@ -44,7 +44,18 @@ def video_is_ready(status: int) -> bool:
     return status in {2, 4}
 
 
-def validate_store_config(config: dict[str, Any], profile: str | None = None) -> None:
+def freight_required_by_reference(reference: dict[str, Any] | None) -> bool:
+    if not isinstance(reference, dict):
+        return False
+    return any(
+        item.get("componentCode") == "WareTransport" and bool(item.get("required"))
+        for item in (reference.get("componentCatalog") or [])
+    )
+
+
+def validate_store_config(
+    config: dict[str, Any], profile: str | None = None, *, require_freight: bool = True,
+) -> None:
     store = config.get("store") or {}
     business = config.get("business") or {}
     if int(store.get("venderId") or 0) <= 0:
@@ -58,19 +69,27 @@ def validate_store_config(config: dict[str, Any], profile: str | None = None) ->
         raise ValueError(
             f"命令 Profile 与店铺配置不一致：{profile} != {configured_profile}"
         )
-    if int(business.get("freightTemplateId") or 0) <= 0:
-        raise ValueError("店铺配置缺少有效的 business.freightTemplateId")
-    if not str(business.get("freightTemplateLabel") or "").strip():
-        raise ValueError("店铺配置缺少有效的 business.freightTemplateLabel")
+    if require_freight:
+        if int(business.get("freightTemplateId") or 0) <= 0:
+            raise ValueError("店铺配置缺少有效的 business.freightTemplateId")
+        if not str(business.get("freightTemplateLabel") or "").strip():
+            raise ValueError("店铺配置缺少有效的 business.freightTemplateLabel")
 
 
-def effective_rules(rules: dict[str, Any], store_config: dict[str, Any]) -> dict[str, Any]:
-    validate_store_config(store_config)
+def effective_rules(
+    rules: dict[str, Any], store_config: dict[str, Any], reference: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    require_freight = freight_required_by_reference(reference) if reference is not None else True
+    validate_store_config(store_config, require_freight=require_freight)
     merged = deepcopy(rules)
     defaults = merged.setdefault("productDefaults", {})
-    business = store_config["business"]
-    defaults["freightTemplateId"] = int(business["freightTemplateId"])
-    defaults["freightTemplateLabel"] = str(business["freightTemplateLabel"])
+    business = store_config.get("business") or {}
+    if int(business.get("freightTemplateId") or 0) > 0:
+        defaults["freightTemplateId"] = int(business["freightTemplateId"])
+        defaults["freightTemplateLabel"] = str(business.get("freightTemplateLabel") or "")
+    elif not require_freight:
+        defaults.pop("freightTemplateId", None)
+        defaults.pop("freightTemplateLabel", None)
     return merged
 
 
@@ -174,8 +193,8 @@ def existing_folder(source_sku: str, output_root: Path) -> Path | None:
     return matches[0] if matches else None
 
 
-def verify_store_identity(store_config: dict[str, Any], profile: str) -> dict[str, Any]:
-    validate_store_config(store_config, profile)
+def verify_store_identity(store_config: dict[str, Any], profile: str, *, require_freight: bool = False) -> dict[str, Any]:
+    validate_store_config(store_config, profile, require_freight=require_freight)
     expected = store_config["store"]
     active_profile = jingmai.configure_jdo_profile(profile)
     data = jingmai.get(
@@ -671,12 +690,15 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
             publish_guard(previous)  # Reuse the mature guard before state can be overwritten.
         state = save_state(state_path, "RECEIVED", sourceUrl=args.url, sourceSku=source_sku)
         store_config = mover.read_json(args.store_config)
-        rules = effective_rules(mover.read_json(args.rules), store_config)
         if not args.reference.is_file():
             raise PipelineError(
                 f"缺少店铺类目参考文件：{args.reference}；请先运行 jdo_listing_mvp.py refresh-reference"
             )
-        store = verify_store_identity(store_config, args.profile)
+        reference = mover.read_json(args.reference)
+        rules = effective_rules(mover.read_json(args.rules), store_config, reference=reference)
+        store = verify_store_identity(
+            store_config, args.profile, require_freight=freight_required_by_reference(reference),
+        )
         state = save_state(state_path, "STORE_VERIFIED", store=store)
 
         folder, listing = local_draft(args.url, args.output, rules, args.reference)
@@ -689,8 +711,12 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         listing["product"]["includeSizeSaleAttribute"] = len(source.get("saleProperties") or {}) >= 2
         listing["product"]["itemNumber"] = source["sourceSpu"]
         listing["product"]["mainImageMode"] = rules["productDefaults"]["mainImageMode"]
-        listing["product"]["freightTemplateId"] = rules["productDefaults"]["freightTemplateId"]
-        listing["product"]["freightTemplateLabel"] = rules["productDefaults"]["freightTemplateLabel"]
+        if "freightTemplateId" in rules["productDefaults"]:
+            listing["product"]["freightTemplateId"] = rules["productDefaults"]["freightTemplateId"]
+            listing["product"]["freightTemplateLabel"] = rules["productDefaults"].get("freightTemplateLabel", "")
+        else:
+            listing["product"].pop("freightTemplateId", None)
+            listing["product"].pop("freightTemplateLabel", None)
         video_handoff = mover.video_handoff(folder, listing)
         prefix = str(listing["product"]["vendorSkuPrefix"])
         if state.get("productId"):
@@ -945,6 +971,7 @@ def main() -> int:
     batch.add_argument("--video-transcode-attempts", type=int, default=18)
     batch.add_argument("--video-review-attempts", type=int, default=12)
     batch.add_argument("--video-interval", type=int, default=10)
+    batch.add_argument("--fail-fast", action="store_true")
     args = parser.parse_args()
     try:
         if args.command == "run":
@@ -974,12 +1001,14 @@ def main() -> int:
                         ))
                 except Exception as exc:
                     results.append({"ok": False, "url": url, "error": str(exc)})
-                    break
+                    if getattr(args, "fail_fast", False):
+                        break
             result = {
                 "ok": all(item.get("ok") for item in results) and len(results) == len(urls),
                 "requested": len(urls),
                 "completed": sum(bool(item.get("ok")) and not item.get("skipped") for item in results),
                 "skipped": sum(bool(item.get("skipped")) for item in results),
+                "failed": sum(not item.get("ok") for item in results),
                 "results": results,
             }
             if not result["ok"]:

@@ -277,7 +277,31 @@ def parse_response(text: str, *, method=None, url=None) -> dict[str, Any]:
     if not isinstance(payload, dict) or ("success" in payload and type(payload["success"]) is not bool):
         raise JdoError("jdo-cli 回执格式异常，结果待核。")
     if header and not header[1].startswith("2"):
-        raise JdoError("接口传输状态异常，操作结果待回查。")
+        status_code = int(header[1])
+        raw_errors = payload.get("errorList") or []
+        if isinstance(raw_errors, dict):
+            raw_errors = [raw_errors]
+        err_dicts = [item for item in raw_errors if isinstance(item, dict)] if isinstance(raw_errors, list) else []
+        detail_parts = [
+            f"{item.get('code', item.get('errorCode', 'UNKNOWN'))} {item.get('message', item.get('msg', ''))}".strip()
+            for item in err_dicts
+        ]
+        if not detail_parts and payload.get("success") is False:
+            fallback_msg = " ".join(
+                str(payload[k]).strip() for k in ("code", "message", "msg") if payload.get(k) not in (None, "")
+            ).strip()
+            if fallback_msg:
+                detail_parts.append(fallback_msg)
+        if detail_parts:
+            error = JdoError(f"HTTP {status_code} 接口返回业务错误：{'; '.join(detail_parts)}（非2xx状态，操作结果待回查）")
+        else:
+            error = JdoError(f"HTTP {status_code} 接口传输状态异常，操作结果待回查。")
+        error.http_status = status_code
+        codes = [str(item.get("code", item.get("errorCode", ""))) for item in err_dicts]
+        error.platform_codes = sorted(set(codes)) if codes and all(re.fullmatch(r"[0-9]{6,14}", c) for c in codes) else []
+        error.platform_call = (method, url)
+        error.no_partial_results = False
+        raise error
     if payload.get("success") is False:
         errors = payload.get("errorList") or []
         if isinstance(errors,dict):
@@ -931,9 +955,9 @@ def validate_manifest(path: Path, manifest: dict[str, Any], reference: dict[str,
         elif pricing:
             try:
                 multiplier = Decimal(str(pricing.get("targetArrivalMultiplier") or "1"))
-                below = Decimal(str(pricing.get("belowCompetitor", "0.10")))
-                national_rate = Decimal(str(pricing.get("nationalSubsidyRate", "0.15")))
-                activity_rate = Decimal(str(pricing.get("activityDiscountRate", "0.15")))
+                below = Decimal(str(pricing.get("belowCompetitor", "0")))
+                national_rate = Decimal(str(pricing.get("nationalSubsidyRate", "0")))
+                activity_rate = Decimal(str(pricing.get("activityDiscountRate", "0")))
                 coupon = Decimal(str(pricing.get("coupon", "0")))
                 source_price = Decimal(str(sku["sourcePrice"]))
                 actual_jd_price = Decimal(str(sku["jdPrice"]))

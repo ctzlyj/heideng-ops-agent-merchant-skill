@@ -131,9 +131,52 @@ def patch_body(pid, state, changes):
     return body, expected
 
 
-def gallery_readback(expected, actual):
+def _touched_slots(record):
+    """Return {gid: {1-based positions}} actually targeted by this PATCH receipt."""
+    raw = record.get('touchedSlots')
+    if isinstance(raw, dict) and raw:
+        parsed = {}
+        for gid, positions in raw.items():
+            if isinstance(positions, (list, tuple, set)):
+                vals = {int(p) for p in positions if int(p) >= 1}
+                if vals:
+                    parsed[str(gid)] = vals
+        if parsed:
+            return parsed
+    directory = Path(record.get('directory') or '')
+    pid = (record.get('summary') or {}).get('productId')
+    for candidate in (directory / 'request.json', directory / f'patch_{pid}.json'):
+        if candidate.is_file():
+            try:
+                body = read_json(candidate)
+                parsed = {}
+                for op in (body or {}).get('patchOperationList') or []:
+                    items = json.loads(op.get('value') or '{}').get('value') or []
+                    for item in items:
+                        props = {p['key']: p['value'] for p in item.get('properties') or []}
+                        gid = str(props.get('colorId') or '')
+                        pos = int(props.get('orderSort') or 0)
+                        if gid and pos >= 1:
+                            parsed.setdefault(gid, set()).add(pos)
+                if parsed:
+                    return parsed
+            except (AttributeError, KeyError, TypeError, ValueError, OSError):
+                pass
+    before_groups = (record.get('before') or {}).get('groups') or {}
+    expected_groups = (record.get('expected') or {}).get('groups') or {}
+    diff = {}
+    for gid, urls in expected_groups.items():
+        prev = before_groups.get(gid) or []
+        for idx, url in enumerate(urls, 1):
+            if idx > len(prev) or prev[idx - 1] != url:
+                diff.setdefault(str(gid), set()).add(idx)
+    return diff or None
+
+
+def gallery_readback(expected, actual, *, touched_slots=None):
     """Compare the persisted slot/SKU contract and explain exactly what differed."""
     differences = {}
+    untouched_drift = []
 
     def note(field, identity):
         entry = differences.setdefault(field, {'count': 0, 'examples': []})
@@ -143,14 +186,37 @@ def gallery_readback(expected, actual):
 
     if expected['categoryId'] != actual['categoryId']:
         note('categoryId', 'product')
-    for gid in sorted(expected['groups'].keys() | actual['groups'].keys()):
-        if gid not in expected['groups'] or gid not in actual['groups']:
-            note('galleryGroup', gid)
-            continue
-        old, new = expected['groups'][gid], actual['groups'][gid]
-        for pos in range(max(len(old), len(new))):
-            if pos >= len(old) or pos >= len(new) or old[pos] != new[pos]:
-                note('gallerySlot', f'{gid}/{pos + 1}')
+    if touched_slots:
+        for gid in sorted(touched_slots):
+            if gid not in expected['groups'] or gid not in actual['groups']:
+                note('galleryGroup', gid)
+                continue
+            old, new = expected['groups'][gid], actual['groups'][gid]
+            for pos_1 in sorted(touched_slots[gid]):
+                pos = pos_1 - 1
+                if pos >= len(old) or pos >= len(new) or old[pos] != new[pos]:
+                    note('gallerySlot', f'{gid}/{pos_1}')
+        for gid in sorted(expected['groups'].keys() | actual['groups'].keys()):
+            touched = touched_slots.get(gid) or set()
+            if gid not in expected['groups'] or gid not in actual['groups']:
+                if not touched:
+                    untouched_drift.append(f'group:{gid}')
+                continue
+            old, new = expected['groups'][gid], actual['groups'][gid]
+            for pos in range(max(len(old), len(new))):
+                if (pos + 1) in touched:
+                    continue
+                if pos >= len(old) or pos >= len(new) or old[pos] != new[pos]:
+                    untouched_drift.append(f'{gid}/{pos + 1}')
+    else:
+        for gid in sorted(expected['groups'].keys() | actual['groups'].keys()):
+            if gid not in expected['groups'] or gid not in actual['groups']:
+                note('galleryGroup', gid)
+                continue
+            old, new = expected['groups'][gid], actual['groups'][gid]
+            for pos in range(max(len(old), len(new))):
+                if pos >= len(old) or pos >= len(new) or old[pos] != new[pos]:
+                    note('gallerySlot', f'{gid}/{pos + 1}')
 
     omitted = set()
     for sid in sorted(expected['skus'].keys() | actual['skus'].keys()):
@@ -189,16 +255,23 @@ def gallery_readback(expected, actual):
         for sid in sorted(omitted):
             if not before_owners.get(sid) or before_owners[sid] != after_owners.get(sid):
                 note('saleAttrs.mappingId/owner-unverified', sid)
-    return {
+    result = {
         'fieldDifferences': differences,
         'mappingIdOmittedSkuCount': len(omitted),
         'problems': [f"{field} 差异 {entry['count']} 处（{', '.join(entry['examples'])}）"
                      for field, entry in differences.items()],
     }
+    if untouched_drift:
+        result['untouchedGalleryDrift'] = {
+            'count': len(untouched_drift),
+            'examples': untouched_drift[:10],
+        }
+    return result
 
 
-def checked_result(record, state, *, recovered=False):
-    evidence = gallery_readback(record['expected'], state)
+def checked_result(record, state, *, recovered=False, touched_only=False):
+    touched = _touched_slots(record) if touched_only else None
+    evidence = gallery_readback(record['expected'], state, touched_slots=touched)
     matches = not evidence['problems']
     return {**record['summary'], 'ok': matches,
             'status': 'verified-in-edit-detail' if matches else 'awaiting-readback',
@@ -254,7 +327,7 @@ def prior_result(root, current, state, request, reconcile):
         return None
     if not reconcile and current['status'] == 'verified' and not same:
         return None
-    result = checked_result(current, state, recovered=True)
+    result = checked_result(current, state, recovered=True, touched_only=True)
     if result['ok']:
         atomic_json(root / 'current.json', {**current, 'status': 'verified'})
         atomic_json(Path(current['directory']) / 'readback.json', result)
@@ -265,6 +338,16 @@ def prior_result(root, current, state, request, reconcile):
     return result
 
 
+def reconcile_gallery(cli, read_detail, identity, pid):
+    """Read-only reconciliation for an existing gallery PATCH receipt by touched slots."""
+    root = location(cli, identity, pid)
+    with product_image_lock(root, identity, pid):
+        live = snapshot(read_detail(pid), pid)
+        current = read_json(root / 'current.json')
+        verify_receipt_store(current, identity)
+        return prior_result(root, current, live, None, True)
+
+
 def submit(cli, read_detail, root, pid, state, changes, summary, request, identity, body_dir=None):
     body, expected = patch_body(pid, state, changes)
     directory = root / 'attempts' / uuid4().hex
@@ -273,8 +356,9 @@ def submit(cli, read_detail, root, pid, state, changes, summary, request, identi
     if body_dir is not None:
         atomic_json(Path(body_dir) / f'patch_{pid}.json', body)
     summary = {'productId': pid, 'changedSlots': sum(len(slots) for slots in changes.values()), **summary}
-    record = {'status': 'submitting', 'request': request, 'summary': summary, 'before': state, 'expected': expected, 'shopIdentity': identity,
-              'directory': str(directory)}
+    touched = {str(gid): sorted(int(pos) for pos in positions) for gid, positions in changes.items()}
+    record = {'status': 'submitting', 'request': request, 'summary': summary, 'before': state, 'expected': expected,
+              'touchedSlots': touched, 'shopIdentity': identity, 'directory': str(directory)}
     atomic_json(directory / 'intent.json', record)
     atomic_json(root / 'current.json', record)
     try:

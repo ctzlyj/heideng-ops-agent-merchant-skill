@@ -21,25 +21,25 @@
       "upstreamCommit": "be1875306b8c838ae6a26c46001a8f2e6175d2f7",
       "upstreamPath": "scripts/jdo_listing_mvp.py",
       "upstreamSha256": "5cbd66bee9d16cb555f054620eb984c836c5eba3b0b0219a70003329a7d7f20b",
-      "sha256": "d476d900df6f3ac5af6c8eb59583280902ad25f4819f5311df6bb2ff783b9241",
+      "sha256": "3e587de69e499462e67aa82b97208c38a00a61a5d26b11a2dd519810d62bf577",
       "adapted": true
     },
     "scripts/jd_product_mover.py": {
       "upstreamSha256": "31f462335937282c47234fbbddc5baa12713f0668a63b38c09eafd60da3c5318",
-      "sha256": "b5be991a10b95bbafa37d9f47c633b4c23dc8fcf567fcb355548caefb64d7c36",
+      "sha256": "441762e1d1237f2d5cfbd102dee4f1626f2afc19b9f70556bc1dc136cb55b0e0",
       "adapted": true
     },
     "scripts/jd_product_pipeline.py": {
       "upstreamCommit": "0640ec9bacbfc7525eca636b554d4dfe9481cbd2",
       "upstreamPath": "scripts/jd_product_pipeline.py",
       "upstreamSha256": "62ad11a262b4454af7304defdd617c5d94b28e90bd83c7c55bde24844b8a3daf",
-      "sha256": "7bce0ea4394431b3748f5c3f019635ca2feb7ebee540cd27530aa5df7298dc79",
+      "sha256": "5b9789ff4ac5feaf0b8c3c508138b9243b9030e07abe0cba9079da5d27660341",
       "adapted": true
     },
     "scripts/source_pricing.py": {
       "upstreamSha256": "b03d788269773434ecae7f5d425a96699342dc74418751cd982bfdcc3de83c84",
-      "sha256": "b03d788269773434ecae7f5d425a96699342dc74418751cd982bfdcc3de83c84",
-      "adapted": false
+      "sha256": "dad639bf1288e31c8194d236bd7deeafd006fa35d4b16673329482b7bdaa4734",
+      "adapted": true
     },
     "scripts/component_rounded_pricing.py": {
       "upstreamSha256": "63d7ab7f79392d9914d04936e0292acdba24ff4df2c9a5205945a9b44d837d8e",
@@ -251,8 +251,8 @@
     "scripts/listing_eligibility.py": {
       "upstreamCommit": "7d3cdb95abccae15d8b278bea5587e53d6abc9ab",
       "upstreamPath": "scripts/listing_eligibility.py",
-      "upstreamSha256": "68a7a324ab4bf3f2636fd804f6b63d1e7cae7a688b6b989811df5cfa20c5e1d7",
-      "sha256": "68a7a324ab4bf3f2636fd804f6b63d1e7cae7a688b6b989811df5cfa20c5e1d7",
+      "upstreamSha256": "f109288df8ab4767679ced73e2e1cd02099afae8bb4d977ddc4d5a31cc73b475",
+      "sha256": "f109288df8ab4767679ced73e2e1cd02099afae8bb4d977ddc4d5a31cc73b475",
       "adapted": false
     },
     "scripts/listing_eligibility_entry.py": {

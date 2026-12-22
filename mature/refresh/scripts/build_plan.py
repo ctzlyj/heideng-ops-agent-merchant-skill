@@ -40,6 +40,7 @@ def main(argv):
     print("identity:", identity["venderId"], identity["shopName"], flush=True)
 
     snapshots = {}
+    failed_reads = []
     workers = int(job.get("fetchConcurrency") or 6)
 
     if use_cache:
@@ -59,22 +60,47 @@ def main(argv):
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {pool.submit(fetch, pid): pid for pid in pids}
             for index, future in enumerate(as_completed(futures), 1):
-                pid, detail = future.result()
-                snapshots[pid] = detail
+                req_pid = futures[future]
+                try:
+                    pid, detail = future.result()
+                    snapshots[pid] = detail
+                except Exception as exc:  # noqa: BLE001
+                    failed_reads.append({
+                        "productId": int(req_pid),
+                        "stage": "apply_detail",
+                        "status": "pending-recheck",
+                        "errorType": type(exc).__name__,
+                        "httpStatus": getattr(exc, "http_status", None),
+                        "platformCodes": list(getattr(exc, "platform_codes", ()) or ()),
+                        "safeToRetry": True,
+                        "error": str(exc)[:300],
+                    })
                 if index % 25 == 0 or index == len(pids):
-                    print("snapshots %d/%d" % (index, len(pids)), flush=True)
+                    print("snapshots %d/%d (ok=%d pending=%d)" % (
+                        index, len(pids), len(snapshots), len(failed_reads)), flush=True)
 
+    if failed_reads:
+        failed_reads.sort(key=lambda item: pids.index(item["productId"]) if item["productId"] in pids else 0)
+        common.save_json(run / "plan-read-failures.json", {"failedReads": failed_reads})
+        if not snapshots:
+            summary = "; ".join(f"{item['productId']}: {item['error']}" for item in failed_reads[:5])
+            raise SystemExit(f"所有商品编辑态读取均失败，已保留待回查记录（{len(failed_reads)} 项）：{summary}")
+
+    succeeded_order = [pid for pid in pids if pid in snapshots]
     plan = common.build_plan(
         snapshots,
         None,
         int(job.get("maxPosition") or common.DEFAULT_MAX_POSITION),
         job.get("imageBase"),
-        order=pids,
+        order=succeeded_order,
         scopes=scopes,
         detail_prompt_template=job.get("detailPromptTemplate"),
         detail_size=job.get("detailSize"),
         positions=job.get("mainPositions"),
     )
+    if failed_reads:
+        plan["partial"] = True
+        plan["failedReads"] = failed_reads
     if plan.get("positionFilter") == [1] and "main" in scopes:
         refresh_selection.record_group_coverage(plan, {pid:common.main_groups(detail) for pid,detail in snapshots.items()},
                                                 common.clean_url)
@@ -130,6 +156,10 @@ def main(argv):
                   % (product["productId"], product["rectImages"]))
         if not product["title"]:
             print("  WARN empty title for", product["productId"])
+    if failed_reads:
+        print("pending-recheck reads: %d (partial plan saved; see plan-read-failures.json)" % len(failed_reads))
+        for item in failed_reads:
+            print("  PENDING productId=%d stage=%s error=%s" % (item["productId"], item["stage"], item["error"]))
 
 
 if __name__ == "__main__":

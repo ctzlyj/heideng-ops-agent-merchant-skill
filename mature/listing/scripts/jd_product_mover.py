@@ -210,7 +210,7 @@ def normalize_dimension_alias(value: str) -> str:
 
 
 def safe_sale_alias(value: str) -> str:
-    result = value.strip()
+    result = re.sub(r"\s*[/／]\s*", "+", value.strip()).strip()
     if not result:
         raise MoverError("销售属性别名为空")
     return result
@@ -550,23 +550,27 @@ def collect_source(url: str, client: HttpClient, max_workers: int = 8) -> dict[s
         except SourceAccessDenied:
             raise
         except MoverError:
-            video = fetch_video_info_with_browser(
-                f"https://item.m.jd.com/product/{input_sku}.html",
-                video_id,
-            )
+            try:
+                video = fetch_video_info_with_browser(
+                    f"https://item.m.jd.com/product/{input_sku}.html",
+                    video_id,
+                )
+            except MoverError:
+                video = None
     else:
         # 2026-09-30: some source videos are PC-page-only (no mobile
-        # mainVideoId). Probe the rendered PC page before reporting no video;
-        # 10201583840642 was initially mis-collected as video-less this way.
+        # mainVideoId). Probe the rendered PC page when optional browser
+        # integration is available; degrade gracefully when not bundled.
         try:
             from browser_source_read import BrowserReadError, read_jd_pc_video
         except ImportError:
-            raise MoverError("Missing optional browser_source_read dependency under <package>/mature/listing/scripts; external browser-source integration is not bundled") from None
-        try:
-            video = {"resolutionMethod": "browser-pc-video-element",
-                     **read_jd_pc_video(f"https://item.jd.com/{input_sku}.html")}
-        except (BrowserReadError, MoverError, OSError):
             video = None
+        else:
+            try:
+                video = {"resolutionMethod": "browser-pc-video-element",
+                         **read_jd_pc_video(f"https://item.jd.com/{input_sku}.html")}
+            except (BrowserReadError, MoverError, OSError):
+                video = None
     return {
         "schemaVersion": "jd-mover/v1",
         "collectedAt": now_iso(),
@@ -745,8 +749,9 @@ def build_listing(
     subject = infer_subject(source_title, rules) if sku_rules.get("subject") else {"valueId": "", "label": ""}
     mounting = (sku_rules.get("mounting") or {}).get("default") or {"valueId": "", "label": ""}
     sale_names = list(source.get("saleProperties", {}).values())
-    if len(sale_names) > 2:
-        raise MoverError("当前发布模型最多表达两个销售维度，不能合并或丢弃源属性")
+    if len(sale_names) > 4:
+        raise MoverError("当前发布模型最多表达四个销售维度，不能合并或丢弃源属性")
+    multi_dim = len(sale_names) >= 3
     has_style_dimension = len(sale_names) >= 2 and sale_names[0] not in {"尺寸", "规格"}
     fallback_style = infer_style_alias(source_title)
     component_catalog = reference.get("componentCatalog") or []
@@ -755,13 +760,33 @@ def build_listing(
         if item.get("path") == "root/SKUS/VenderCategoryValue"
         and str(item.get("componentCode") or "").startswith("sale-prop-")
     ]
-    style_sale_component = next(
-        (item for item in sale_components if str(item.get("title") or "") in {"颜色", "款式", "规格"}),
-        sale_components[0] if sale_components else None,
+    mapped_sale_components: list[dict[str, Any]] = []
+    if multi_dim:
+        if len(sale_components) < len(sale_names):
+            raise MoverError(
+                f"目标类目模板仅有 {len(sale_components)} 个销售属性组件，无法承接源商品 {len(sale_names)} 个销售维度"
+            )
+        remaining = list(sale_components)
+        for dim_name in sale_names:
+            matched = next(
+                (item for item in remaining if str(item.get("title") or "").strip() == dim_name.strip()),
+                None,
+            )
+            if matched is None:
+                matched = remaining[0]
+            remaining.remove(matched)
+            mapped_sale_components.append(matched)
+    style_sale_component = (
+        mapped_sale_components[0] if multi_dim else next(
+            (item for item in sale_components if str(item.get("title") or "") in {"颜色", "款式", "规格"}),
+            sale_components[0] if sale_components else None,
+        )
     )
-    size_sale_component = next(
-        (item for item in sale_components if str(item.get("title") or "") in {"尺寸", "尺码"}),
-        sale_components[1] if len(sale_components) > 1 else None,
+    size_sale_component = (
+        mapped_sale_components[1] if multi_dim else next(
+            (item for item in sale_components if str(item.get("title") or "") in {"尺寸", "尺码"}),
+            sale_components[1] if len(sale_components) > 1 else None,
+        )
     )
     sale_attribute_defaults = rules.get("saleAttributes") or {}
     required_sku_attributes = [
@@ -774,16 +799,27 @@ def build_listing(
     for variant in source["variants"]:
         attributes = variant.get("sourceAttributes") or {}
         values = list(attributes.values())
-        if has_style_dimension:
+        if multi_dim:
+            dim_aliases = [
+                safe_sale_alias(str(attributes.get(dim_name) or (values[idx] if idx < len(values) else "")))
+                for idx, dim_name in enumerate(sale_names)
+            ]
+            style = dim_aliases[0]
+            vendor_style = style
+            size_source = dim_aliases[1]
+            size = dim_aliases[1]
+        elif has_style_dimension:
             style = values[0]
             vendor_style = style
             size_source = " ".join(values[1:])
             size = normalize_dimension_alias(size_source)
+            dim_aliases = []
         elif len(sale_names) == 1 and values:
             vendor_style, size = variant_style_and_size(
                 values[0], fallback_style, allow_single_spec=len(sale_names) == 1,
             )
             style = values[0].strip()
+            dim_aliases = []
         else:
             style = fallback_style
             vendor_style = style
@@ -792,14 +828,17 @@ def build_listing(
                 values[-1] if values else "",
             )
             size = normalize_dimension_alias(size_source)
+            dim_aliases = []
         prepared.append({
             **variant,
             "style": safe_sale_alias(style),
             "vendorStyle": safe_sale_alias(vendor_style),
             "size": safe_sale_alias(size),
-            "sourceDimensionAlias": size_source if has_style_dimension else size,
+            "sourceDimensionAlias": size_source if (has_style_dimension or multi_dim) else size,
+            "dimAliases": dim_aliases,
         })
-    disambiguate_colliding_sizes(prepared)
+    if not multi_dim:
+        disambiguate_colliding_sizes(prepared)
     style_names = list(dict.fromkeys(item["style"] for item in prepared))
     size_names = ordered_size_aliases([item["size"] for item in prepared])
     vendor_style_names = list(dict.fromkeys(item["vendorStyle"] for item in prepared))
@@ -813,6 +852,11 @@ def build_listing(
         ])
         for order, size in enumerate(sizes, start=1):
             vendor_size_orders[(vendor_style, size)] = order
+    dim_orders: list[dict[str, int]] = []
+    if multi_dim:
+        for dim_idx in range(len(sale_names)):
+            unique_vals = list(dict.fromkeys(item["dimAliases"][dim_idx] for item in prepared))
+            dim_orders.append({val: order for order, val in enumerate(unique_vals, start=1)})
 
     defaults = rules["productDefaults"]
     category_attributes = [*rules["categoryAttributes"]]
@@ -856,6 +900,7 @@ def build_listing(
             "mainImageMode": defaults["mainImageMode"],
             "styleImageMode": (source.get("styleImageMode") or {}).get("mode", "shared"),
             "includeSizeSaleAttribute": len(sale_names) >= 2,
+            **({"saleDimensionCodes": [c["componentCode"] for c in mapped_sale_components]} if multi_dim else {}),
             "detailHtml": "",
             "defaultMediaCategoryId": reference["media"]["defaultCategoryId"],
             "vendorSkuPrefix": prefix,
@@ -882,7 +927,7 @@ def build_listing(
         style_order = style_orders[item["style"]]
         size_order = size_orders[item["size"]]
         sku_key = f"{product_key}-SKU-{index:03d}"
-        listing["skus"].append({
+        sku_entry: dict[str, Any] = {
             "skuKey": sku_key,
             "productKey": product_key,
             **({"vendorSku": str(item["vendorSku"])} if item.get("vendorSku") is not None else {}),
@@ -906,7 +951,21 @@ def build_listing(
             "sourceSku": item["sourceSku"],
             "sourcePrice": float(Decimal(item["sourcePrice"])),
             "skuAttributes": [dict(attribute) for attribute in resolved_sku_attributes],
-        })
+        }
+        if multi_dim:
+            sku_entry["saleValues"] = [
+                {
+                    "componentCode": comp["componentCode"],
+                    "name": str(comp.get("title") or dim_name),
+                    "alias": item["dimAliases"][dim_idx],
+                    "mappingId": stable_mapping_id(product_key, f"dim{dim_idx + 1}", item["dimAliases"][dim_idx])
+                    if dim_idx > 0 else stable_mapping_id(product_key, "style", item["style"]),
+                    "dim": dim_idx + 1,
+                    "order": dim_orders[dim_idx][item["dimAliases"][dim_idx]],
+                }
+                for dim_idx, (dim_name, comp) in enumerate(zip(sale_names, mapped_sale_components))
+            ]
+        listing["skus"].append(sku_entry)
         listing["images"].append({
             "imageKey": f"SKU-MAIN-{index:03d}",
             "productKey": product_key,

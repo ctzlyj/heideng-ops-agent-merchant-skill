@@ -7,7 +7,7 @@ from .sku_image_edit import gallery_write_directory as location, product_image_l
 from .pop_gallery import (
     PUBLIC_GROUP, snapshot, gallery_owners, pilot_group, patch_body,
     gallery_readback, checked_result, require_available_draft, check_old_body,
-    verify_receipt_store, prior_result, submit, frozen_patch,
+    verify_receipt_store, prior_result, reconcile_gallery, submit, frozen_patch,
 )
 
 

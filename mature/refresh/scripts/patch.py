@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import no_window  # noqa: F401  (hide jdo-cli console windows)
 import _common as common
-from refresh_runtime import frozen_patch, file_sha, refresh_selection
+from refresh_runtime import frozen_patch, reconcile_gallery, file_sha, refresh_selection
 verify_frozen = refresh_selection.verify_frozen
 
 LOCK = threading.RLock()
@@ -31,6 +31,8 @@ def main(argv):
     from refresh_runtime import publication
     if len(argv) < 2:
         return _main(argv)
+    if "--reconcile" in argv[2:]:
+        return _reconcile([arg for arg in argv if arg != "--reconcile"])
     run = Path(argv[1]).resolve()
     publish_plan, pilot, sample_key, rest = publication.options(argv[2:])
     if pilot is not None or sample_key is not None:
@@ -41,6 +43,34 @@ def main(argv):
     job, plan = common.load_job(run), common.load_json(run/'plan-batch.json') or {}
     with publication.writing(run,job,plan,pids,common.clean_url,expected=expected,publish_plan=publish_plan):
         return _main(cleaned)
+
+
+def _reconcile(argv):
+    run = Path(argv[1]).resolve()
+    job = common.load_job(run)
+    plan = common.load_json(run / "plan-batch.json") or {}
+    _, product_ids = refresh_selection.expected_sku_argument(argv[2:])
+    pids = [int(pid) for pid in product_ids] if product_ids else [
+        int(item["productId"]) for item in (plan.get("products") or [])
+    ]
+    if not pids:
+        raise SystemExit("no productIds to reconcile")
+    cli = common.connect(job)
+    identity = common.verify_identity(cli, job, run)
+    results = {}
+    ok = 0
+    for pid in pids:
+        try:
+            rec = reconcile_gallery(cli, lambda product_id: common.apply_detail(cli, product_id), identity, pid)
+        except Exception as exc:  # noqa: BLE001
+            rec = {"productId": pid, "ok": False, "error": str(exc)[:300]}
+        results[str(pid)] = rec
+        if rec.get("ok"):
+            ok += 1
+        print(f"reconcile {pid} ok={rec.get('ok')} status={rec.get('status') or rec.get('error', '')}", flush=True)
+    common.save_json(run / "reconcile-results.json", results)
+    if ok < len(pids):
+        raise SystemExit(1)
 
 
 def _main(argv):
