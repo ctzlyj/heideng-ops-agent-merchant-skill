@@ -45,6 +45,62 @@ class GalleryEvidenceTests(unittest.TestCase):
         self.selected = [{"group": "blue", "key": "asset", "url": "shared", "position": 1}]
         self.product = {"productId": 41, "title": "海蓝杯", "positions": self.selected, "selectedSlots": self.selected}
 
+    def test_missing_receipt_stops_this_verification_without_polling_or_replay(self):
+        verify = load("refresh_receipt_verify", SOURCE / "scripts/verify.py")
+        runner = load("refresh_receipt_runner", SOURCE / "scripts/run_all.py")
+        plan = {"products": [self.product], "positionFilter": [1]}
+        self.common.save_json(self.run / "plan-batch.json", plan)
+        self.common.save_json(self.run / "products/41/before-apply.json", self.original)
+        with patch.object(self.common, "load_job", return_value=self.shop), \
+             patch.object(self.common, "connect", return_value=self.cli), \
+             patch.object(self.common, "verify_identity"), \
+             patch.object(verify.refresh_selection, "verify_frozen"), \
+             patch.object(verify.refresh_selection, "listed_products", return_value={41: 0}), \
+             patch.object(self.common, "apply_detail", return_value=self.live), \
+             self.assertRaises(SystemExit) as stop:
+            verify.main(["verify.py", str(self.run)])
+        report = self.common.load_json(self.run / "final-verification.json")["41"]
+        self.assertFalse(report["ok"])
+        self.assertEqual(stop.exception.code, 4)
+        self.assertEqual(report["missingUploadKeys"], ["asset"])
+        args = ["run_all.py", str(self.run), "--steps", "verify", "--retries", "3"]
+        with patch.object(runner, "run_step", return_value=(4, 1, "")) as step, \
+             patch.object(runner.time, "sleep") as wait:
+            self.assertEqual(runner.main(args), 4)
+            wait.assert_not_called()
+            step.assert_called_once()
+        # An older receipt must not suppress polling when the current failure is transient.
+        with patch.object(runner, "run_step", side_effect=[(1, 1, ""), (0, 1, "")]), \
+             patch.object(runner.time, "sleep") as wait:
+            self.assertEqual(runner.main(args), 0)
+            wait.assert_called_once()
+
+    def test_refresh_key_resolves_only_the_current_merchant_namespace(self):
+        with patch.dict(os.environ, {"HEIDENG_MERCHANT_HOME": str(self.run)}, clear=True), \
+             patch("heideng_merchant.merchant_key_store.read_key", return_value=" fixture-value ") as lookup:
+            self.assertEqual(self.common.resolve_api_key(), "fixture-value")
+            lookup.assert_called_once_with(self.run)
+            os.environ["HEIDENG_MERCHANT_LTS4AI_API_KEY"] = " override "
+            self.assertEqual(self.common.resolve_api_key(), "override")
+            lookup.assert_called_once()
+
+    def test_local_status_distinguishes_size_changes_without_exposing_paths(self):
+        gen = load("refresh_receipt_generate", SOURCE / "scripts/generate.py")
+        data = {}
+        for key, size in (("wide", "1536x1024"), ("big", "2048x2048"), ("small", "512x512")):
+            data[key] = {"status": "unknown", "safeRetry": False, "originalPath": "private-file",
+                         "localValidation": {"code": "image_dimensions_mismatch", "expectedSize": "1024x1024",
+                                             "observedSize": size, "extra": "private-notes"}}
+        data["wide"] = {"status": "unknown", "operationRecovery": data["wide"]}
+        self.common.save_json(self.run / "internal-generation.json", data)
+        status = gen.generation_status(self.run, list(data))
+        self.assertEqual(status["counts"], {"unknown": 3})
+        self.assertEqual(status["dimensionMismatchCounts"],
+                         {"different-aspect": 1, "same-aspect-larger": 1, "same-aspect-smaller": 1})
+        self.assertEqual(status["receiptExamples"][0]["observedSize"], "1536x1024")
+        self.assertNotIn("private-", json.dumps(status))
+        self.assertEqual(self.common.load_json(self.run / "internal-generation.json"), data)
+
     def publish(self, baseline, slots, mapping, directory):
         return gallery.frozen_patch(self.cli, lambda pid: deepcopy(self.live), self.shop, 41,
                                     baseline, mapping, [1], 9, self.run / directory, str, slots)

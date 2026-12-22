@@ -138,6 +138,12 @@ run materials -- reviewed-material-batch --parent-dir <冻结父目录> --profil
 - 新提示词形成独立修订素材组/响应记录，旧 received 字节、上传和绑定请求不覆盖。旧绑定 pending/unknown 先按原请求全量回读，不能缩小请求体或改提示词掩盖未知结果；已明确驳回的旧回执可作为同槽位来源证明继续新修订。当前 pending/approved 不生成；明确的模型拒绝是已知失败，旧请求不原样重提，新设计可用剩余预算；不把普通网络异常猜成已知拒绝。
 - `imagePromptRevisions` 是输入版本信息，不等于本次已调用/已扣费。具体实际文本与修订留在原任务素材组的 `*-prompt.json`，结合模型 attempts、原绑定回执和平台审核状态判断结果。默认范本当前保留是为了稳定复用，不是禁止以后改进它。
 
+## 多图质检一次登记
+
+取联合任务返回的 `visualReview.queueFiles`，或单组的 `visualReview.queueFile`。逐项查看每个请求指定的原图、实际生成输入和候选图，分别核实结构、原有标记、文字、道具、图位适用性。白底图和有来源证明的透明图可同轮检查，白底图未通过时派生透明图仍不可上传。
+
+把同店结论数组保存到原任务根目录，联合任务用 `visualReview.parentDirectory`。每项包含原 `requestFile`、`requestFingerprint`、`reviewedBy`、逐图 `reason`，以及 `checks` 中的五项布尔结论 `productStructure`、`originalMarks`、`approvedTextOnly`、`noUnapprovedProps`、`slotSuitability`。不得批量套用同一结论。执行 `run materials -- visual-quality --batch-review-file <结论数组文件>`，核对 accepted 和 rejected 数量，再按原任务授权续办。该命令只登记本地质检，不上传、不扣费。中断后先核对原回执，相同结论不会重复归档。
+
 ## 本地透明图和商品完整性
 
 1. 先区分白底原图和场景原图。普通白底图沿用快速入口，仅移除从四边连续可达的近白背景。浅色主体、断框、玻璃、镂空件和复杂场景必须复看边缘、内部和配件。透明图缺失或驳回才处理。不得把场景抠图扩大到主图、场景图、卖点图或已通过的图位。

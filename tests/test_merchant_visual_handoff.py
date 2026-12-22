@@ -34,6 +34,42 @@ class MerchantVisualHandoff(unittest.TestCase):
         self.addCleanup(self.materials.tearDown)
         self.agent = self.materials.agent()
 
+    def test_batch_review_preflights_the_current_task_and_individual_verdicts(self):
+        import pop_visual_quality as q
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            rows = []
+            for n in range(50):
+                task = root / ('group%d' % (n // 5))
+                task.mkdir(exist_ok=True)
+                ref, candidate = task / 'ref.png', task / ('candidate%d.png' % n)
+                for image in (ref, candidate):
+                    Image.new('RGB', (16,16), 'red').save(image)
+                item = q.review(task, str(100+n), ['7'], 'scene', ref, candidate, None, shop={'shopId':'1'})
+                rows.append(dict(requestFile=item['requestFile'], requestFingerprint=item['requestFingerprint'],
+                                 checks=dict.fromkeys(q.CHECKS, True), reviewedBy='fixture-host', reason='fixture'))
+            file = root / 'batch.json'
+            def apply(items):
+                file.write_text(json.dumps(items), encoding='utf8')
+                with redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(self.agent.main(['visual-quality','--batch-review-file',str(file)]),0)
+                return json.loads(out.getvalue())
+            for bad in ([], rows + rows[:1], [rows[0],dict(rows[1],checks={})]):
+                with self.assertRaises(ValueError):
+                    apply(bad)
+            self.assertFalse(list(root.rglob('decisions/*.json')))
+            reply = apply(rows)
+            self.assertEqual((reply['accepted'],reply['rejected'],reply['platformWrites']), (50,0,0))
+            self.assertEqual(len(list(root.rglob('decisions/*.json'))), 50)
+            self.assertEqual(apply(rows)['accepted'], 50)
+            self.assertFalse(list(root.rglob('decision-history/*.json')))
+            q.review(task, str(100+n), ['8'], 'scene', ref, candidate, None, shop={'shopId':'1'})
+            with self.assertRaises(ValueError):
+                apply(rows)
+            file = task / 'wrong-scope.json'
+            with self.assertRaises(ValueError):
+                apply(rows[:1])
+
     def test_local_host_receives_both_files_and_uses_only_its_own_verdict(self):
         import pop_visual_quality as quality
         with tempfile.TemporaryDirectory() as folder:

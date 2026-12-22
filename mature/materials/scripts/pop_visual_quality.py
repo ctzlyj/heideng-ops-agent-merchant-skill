@@ -24,7 +24,9 @@ def _load(path):
 
 def register(subs):
     parser = subs.add_parser('visual-quality', help='查看原图与候选图的质检请求，或登记宿主对这些确切字节的逐项复核')
-    parser.add_argument('--request-file', required=True, type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--request-file', type=Path)
+    source.add_argument('--batch-review-file', type=Path, help='原任务目录中的逐图质检结论 JSON 数组，逐项核对后登记')
     parser.add_argument('--review-file', type=Path)
 
 
@@ -44,30 +46,85 @@ def _evidence_intact(request):
     return all(Path(request[k + 'File']).is_file() and _sha(request[k + 'File']) == request[k + 'Sha256'] for k in keys)
 
 
-def run(args):
-    p = Path(args.request_file).resolve()
+def _request(p):
     request = _load(p)
     key = fingerprint(request)
     if p.name != key + '.json' or p.parent.name != 'requests' or p.parent.parent.name != 'visual-quality':
         raise ValueError('需要原任务内未改变的结构质检请求')
     if not _evidence_intact(request):
         raise ValueError('参考图或候选图已经变化，须重新核对对应字节')
+    return request, key
+
+
+def _decision(key, review):
+    if review.get('requestFingerprint') != key or not str(review.get('reviewedBy') or '').strip():
+        raise ValueError('复核结论须指向这份请求并注明复核者')
+    return {'requestFingerprint':key, 'status':_verdict(review), 'checks':review['checks'],
+            'reason':review['reason'], 'reviewedBy':review['reviewedBy'], 'source':'host-review'}
+
+
+def _record(repository, decision):
+    key = decision['requestFingerprint']
+    write = repository / 'decisions' / (key + '.json')
+    old = _load(write)
+    if old != decision:
+        if old:
+            archive = repository / 'decision-history' / (fingerprint(old) + '.json')
+            if not archive.exists():
+                atomic_json(archive, old)
+        atomic_json(write, decision)
+    return {'status':decision['status'], 'requestFingerprint':key, 'decisionFile':str(write), 'platformWrites':0}
+
+
+def _batch_item(root, row):
+    if not isinstance(row, dict) or not isinstance(row.get('requestFile'), str):
+        raise ValueError('每张图片须单独提供质检请求和结论')
+    path = (root / row['requestFile']).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError('批量质检只处理当前任务目录中的请求')
+    request, key = _request(path)
+    repository, pointer = _locations(path.parents[3], request['spuId'], request['slot'])
+    if (path.parent.parent != repository or request.get('taskDirectory') != str(path.parents[3])
+            or _load(pointer).get('requestFingerprint') != key):
+        raise ValueError('请求并非当前图位的最新版本')
+    for folder in ('decisions', 'decision-history'):
+        target = repository / folder
+        if target.resolve() != target or (target / (key + '.json')).resolve().parent != target:
+            raise ValueError('质检结论目录不可重定向')
+    return repository, _decision(key, row), request.get('shop')
+
+
+def _batch(path):
+    rows = _load(path)
+    if not isinstance(rows, list) or not rows or path.parent == path.parent.parent:
+        raise ValueError('请在原任务目录内提供非空逐图结论数组')
+    items = [_batch_item(path.parent, row) for row in rows]
+    if (len({decision['requestFingerprint'] for _, decision, _ in items}) != len(items)
+            or any(shop != items[0][2] for _, _, shop in items)):
+        raise ValueError('不能重复登记同一请求或跨店登记')
+    # Validate every row first. Recheck the active pointer and bytes just before
+    # each atomic decision. A rerun skips identical decisions after interruption.
+    results = []
+    for row, item in zip(rows, items):
+        if _batch_item(path.parent, row) != item:
+            raise ValueError('登记过程中质检请求发生变化')
+        results.append(_record(item[0], item[1]))
+    accepted_count = sum(result['status'] == 'accepted' for result in results)
+    return {'status':'recorded', 'accepted':accepted_count, 'rejected':len(results)-accepted_count,
+            'decisions':results, 'platformWrites':0}
+
+
+def run(args):
+    if getattr(args, 'batch_review_file', None):
+        if args.review_file:
+            raise ValueError('批量结论必须逐图登记，不可共用一个结论文件')
+        return _batch(Path(args.batch_review_file).resolve())
+    p = Path(args.request_file).resolve()
+    request, key = _request(p)
     if not args.review_file:
         return {'status': 'review-required', 'requestFingerprint': key, 'request': request,
                 'checksRequired': list(CHECKS), 'platformWrites': 0}
-    review = _load(Path(args.review_file))
-    if review.get('requestFingerprint') != key or not str(review.get('reviewedBy') or '').strip():
-        raise ValueError('复核结论须指向这份请求并注明复核者')
-    status = _verdict(review)
-    write = p.parent.parent / 'decisions' / (key + '.json')
-    old = _load(write)
-    if old:
-        archive = write.parent.parent / 'decision-history' / (fingerprint(old) + '.json')
-        if not archive.exists():
-            atomic_json(archive, old)
-    atomic_json(write, {'requestFingerprint': key, 'status': status, 'checks': review['checks'],
-                        'reason': review['reason'], 'reviewedBy': review['reviewedBy'], 'source': 'host-review'})
-    return {'status': status, 'requestFingerprint': key, 'decisionFile': str(write), 'platformWrites': 0}
+    return _record(p.parent.parent, _decision(key, _load(Path(args.review_file))))
 
 
 def preflight(transparent=False):
@@ -294,11 +351,21 @@ def prepare_reviews(prepared, output, references, agent, pool, existing=None, sk
             if kind == 'transparent' and _load(candidate.with_suffix('.white-source.json')):
                 white = candidate.parent / names['white']
                 if not trusted_white(job, ids, white, seed) and not accepted(output, job.spu_id, ids, 'white', white):
+                    dependency = {}
                     if white.is_file():
                         dependency = review(output, job.spu_id, ids, 'white', reference, white, pool, shop=shop)
                         statuses[f'{job.spu_id}/transparent-white-source'] = dependency
                     if not accepted(output, job.spu_id, ids, 'white', white):
-                        statuses[f'{job.spu_id}/{kind}'] = {'status':'needs-white-review', 'candidateFile':str(candidate)}
+                        # Queue both exact-byte requests in the same host handoff, without
+                        # evaluating the derived image or relaxing its white dependency.
+                        pending = {'candidateFile':str(candidate)}
+                        dep = _load(candidate.with_suffix('.white-source.json'))
+                        if (white.is_file() and dep.get('whiteSha256') == _sha(white)
+                                and dep.get('transparentSha256') == _sha(candidate)
+                                and dependency.get('status') == 'review-required'):
+                            pending.update(review(output, job.spu_id, ids, kind, reference, candidate, None,
+                                                  text=seed.get('selling_points', ()), shop=shop))
+                        statuses[f'{job.spu_id}/{kind}'] = {**pending, 'status':'needs-white-review'}
                         continue
             result = review(output, job.spu_id, ids, kind, reference, candidate, pool, text=seed.get('selling_points', ()), shop=shop)
             statuses[f'{job.spu_id}/{kind}'] = result
@@ -319,7 +386,9 @@ def allow_new_image(output, prepared, job, kind, ids, candidate, seed, agent):
     # transparent can be reviewed directly against its SKU source without inventing a dependency.
     if kind == 'transparent':
         dep = _load(candidate.with_suffix('.white-source.json'))
-        if dep and dep.get('transparentSha256') == _sha(candidate):
+        if dep:
+            if dep.get('transparentSha256') != _sha(candidate):
+                return False
             white = candidate.parent / agent.image_names(job.spu_id)['white']
             if not white.is_file() or dep.get('whiteSha256') != _sha(white):
                 return False

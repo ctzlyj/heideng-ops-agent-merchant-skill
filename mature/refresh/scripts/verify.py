@@ -121,6 +121,7 @@ def _main_targets(groups, product, plan, max_position=None):
 
 def _read_main_slots(targets, groups, live_groups, retained_keys, uploads, generation, problems):
     slots = []
+    missing = set()
     expected = {gid: list(urls) for gid, urls in groups.items()}
     for (gid, pos), (original, key) in targets.items():
         live = live_groups.get(gid, [])
@@ -133,11 +134,13 @@ def _read_main_slots(targets, groups, live_groups, retained_keys, uploads, gener
                 if actual == original:
                     state = "retained"
             else:
+                missing.add(key)
                 problems.append("待核对的图片缺少成功上传回执：" + key)
         else:
             receipt = uploads.get(key) or {}
             url = receipt.get("imgUrl")
             if receipt.get("status") != "succeeded" or not isinstance(url, str) or not url.strip():
+                missing.add(key)
                 problems.append("missing accepted upload: " + key)
             else:
                 wanted = common.clean_url(url.strip())
@@ -150,7 +153,7 @@ def _read_main_slots(targets, groups, live_groups, retained_keys, uploads, gener
                       "beforeUrl": original, "expectedUrl": wanted, "observedUrl": actual})
     verified = sum(x["status"] == "verified" for x in slots)
     retained = sum(x["status"] == "retained" for x in slots)
-    return expected, {"requested": len(slots), "verified": verified, "retained": retained,
+    return expected, sorted(missing), {"requested": len(slots), "verified": verified, "retained": retained,
                       "unresolved": len(slots) - verified - retained, "slots": slots}
 
 
@@ -165,7 +168,7 @@ def evaluate_product(
     after_urls = [url for urls in after_groups.values() for url in urls]
     retained_keys = set((patches.get(str(pid)) or {}).get("missingKeys") or [])
     targets = _main_targets(before_groups, plan_product, plan, max_position)
-    expected_groups, slot_evidence = _read_main_slots(
+    expected_groups, missing_uploads, slot_evidence = _read_main_slots(
         targets, before_groups, after_groups, retained_keys, uploads, generation or {}, problems
     )
     new_count = slot_evidence["verified"]
@@ -195,6 +198,7 @@ def evaluate_product(
         "images": len(after_urls),
         "newImages": new_count,
         "mainSlotReadback": slot_evidence,
+        "missingUploadKeys": missing_uploads,
         "rectangleReadback": rectangles,
         "oldKept": sum(old == actual for gid, urls in before_groups.items()
                        for old, actual in zip(urls, after_groups.get(gid, []))),
@@ -379,6 +383,11 @@ def main(argv):
     common.save_json(output, {**previous, **report})
     ok = sum(1 for entry in report.values() if entry["ok"])
     print("final: ok=%d of %d" % (ok, len(report)), flush=True)
+    # Only this invocation's evidence counts. Polling the platform cannot supply
+    # a missing local upload receipt, and an older failed product may be out of scope.
+    if any(entry.get("missingUploadKeys") for entry in report.values()):
+        print("缺少上传成功回执，请核对原任务和上传记录，未确认前不要重传。", flush=True)
+        raise SystemExit(4)
     if ok < len(report):
         raise SystemExit(1)
 

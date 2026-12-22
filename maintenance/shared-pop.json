@@ -35,7 +35,7 @@
     },
     "refresh": {
       "repository": "ctzlyj/jingmai-batch-image-refresh-skill",
-      "commit": "d03b461d1098635d1a7622e5bfd92e245a8bc4ce",
+      "commit": "3b14ff7dab2f7d43df4bd768812853668d220f02",
       "files": {
         "mature/refresh/scripts/upload.py": {
           "source": "scripts/upload.py",
@@ -47,7 +47,7 @@
         },
         "mature/refresh/scripts/verify.py": {
           "source": "scripts/verify.py",
-          "sha256": "21e947569659ddde8a9ae9cb31c016f24f5e05da4044fee2ae05814099949873"
+          "sha256": "2d7469c5fe4cf14ce0854c9a0b4c8072c870312f85c021a4426b20f02c0d364b"
         },
         "mature/refresh/scripts/report.py": {
           "source": "scripts/report.py",
@@ -117,7 +117,7 @@
     },
     "materials": {
       "repository": "ctzlyj/jd-material-pop-skill",
-      "commit": "115950f521538fa7d25d3e84b21fd142396915ea",
+      "commit": "ef5b5e30694dd74b8abe3fc7842674d09c57a010",
       "files": {
         "mature/materials/scripts/pop_audit_scope.py": {
           "source": "jd-material-pop/scripts/pop_audit_scope.py",
@@ -205,7 +205,7 @@
         },
         "mature/materials/scripts/pop_visual_quality.py": {
           "source": "jd-material-pop/scripts/pop_visual_quality.py",
-          "sha256": "7fddadf84678e7763fa3d8743187e615d2bb114c09cb3b65edc73d6f6e549662"
+          "sha256": "ffd41cbcdcf3c5b35d6d98ce534fe3a28b6d8b3e8bf818bd2cc7d20932d6c267"
         },
         "mature/materials/references/score-report.md": {
           "source": "jd-material-pop/references/score-report.md",

@@ -72,7 +72,8 @@ def user_env(name: str) -> str:
 
 
 def resolve_api_key() -> str:
-    return os.environ.get('HEIDENG_MERCHANT_LTS4AI_API_KEY','').strip()
+    from heideng_merchant.mature_image import configured_merchant_key
+    return configured_merchant_key()
 
 
 def ensure_jdo_cli() -> Path:

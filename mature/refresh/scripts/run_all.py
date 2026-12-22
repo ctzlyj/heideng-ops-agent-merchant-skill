@@ -3,10 +3,8 @@
 usage: python run_all.py <run_dir> [--steps a,b,c] [--from STEP] [--retries N]
                           [--wait-quota MINUTES] [productId ...]
 
-Every step is ledger-driven, so re-running this after any interruption simply
-continues where the previous attempt stopped. A step that dies silently (the
-upload worker did this once at 1440/3378 with an empty stderr) is restarted up
-to --retries times before the pipeline stops.
+Preserve original paid and write receipts. Retry transient read failures only,
+never a verification blocked on a missing local upload receipt.
 """
 
 import json
@@ -145,6 +143,9 @@ def main(argv):
             if code == 0:
                 print("[%s] ok in %.0fs" % (step, elapsed), flush=True)
                 break
+            if step == "verify" and code == 4:
+                print("[verify] 缺少上传成功回执，已停止轮询。请先核对原上传记录和未完成图位。", flush=True)
+                return code
             if code == QUOTA_BLOCKED:
                 print("[%s] 停在额度门槛：%s" % (step, err.strip()[:200] or "见日志"), flush=True)
                 print("额度恢复后执行：python scripts/run_all.py <run> --from %s" % step, flush=True)

@@ -7,6 +7,7 @@ import io
 import json
 import math
 import os
+import re
 import signal
 from statistics import median
 import sys
@@ -81,11 +82,30 @@ def local_output(run, key, record):
         return 'unreadable'
 
 
+def dimension_mismatch(row):
+    """Local status only. Never turn a size discrepancy into acceptance or a retry."""
+    recovery = row.get('operationRecovery')
+    validation = (recovery.get('localValidation') if isinstance(recovery, dict) else None) or row.get('localValidation')
+    if not isinstance(validation, dict) or validation.get('code') != 'image_dimensions_mismatch':
+        return {}
+    sizes = {field:validation.get(field) for field in ('expectedSize','observedSize')}
+    if not all(isinstance(s,str) and re.fullmatch(r'[1-9][0-9]{0,7}x[1-9][0-9]{0,7}',s) for s in sizes.values()):
+        return {}
+    (w,h), (actual_w,actual_h) = [map(int,s.split('x')) for s in sizes.values()]
+    if (w,h) == (actual_w,actual_h):
+        return {}
+    relation = 'different-aspect'
+    if w*actual_h == h*actual_w:
+        relation = 'same-aspect-larger' if actual_w>w else 'same-aspect-smaller'
+    return {**sizes, 'dimensionMismatch':relation, 'retryAllowed':False}
+
+
 def generation_status(run, keys=None, *, check_outputs=False):
     ledger = common.load_json(run/'internal-generation.json') or {}
     if keys is None:
         keys = (common.load_json(run/'plan-batch.json') or {}).get('tasks', {})
     counts, recorded, outputs, examples = {}, {}, {}, []
+    mismatches = Counter()
     categories, transports, http_statuses, model_stats = {}, {}, {}, {}
     starts, finishes, successes, rate_limits = [], [], [], []
     awaiting = 0
@@ -122,8 +142,11 @@ def generation_status(run, keys=None, *, check_outputs=False):
             if local in ('missing','digest-mismatch','unreadable'):
                 state = 'local-output-unverified'
         counts[state] = counts.get(state, 0) + 1
+        mismatch = dimension_mismatch(row) if state not in ('not-started','succeeded') else {}
+        if mismatch:
+            mismatches[mismatch['dimensionMismatch']] += 1
         if state not in ('not-started','succeeded') and len(examples) < 12:
-            examples.append({'key':key, 'status':state, **({'recordedStatus':row['status'],'localOutput':local} if local else {}),
+            examples.append({'key':key, 'status':state, **mismatch, **({'recordedStatus':row['status'],'localOutput':local} if local else {}),
                              **{k:row[k] for k in
                 ('category','disposition','httpStatus','providerCode','transportPhase','transportReason',
                  'requestId','upstreamRequestId','recoveryId','operationId','recoveryStatus',
@@ -142,6 +165,8 @@ def generation_status(run, keys=None, *, check_outputs=False):
         stats['timedSuccessCount'] = len(durations)
         stats['medianSuccessfulSeconds'] = round(median(durations), 2) if durations else None
     return {'scopeCount':len(keys), 'counts':counts, 'pause':common.load_json(stop_path(run)),
+            'dimensionMismatchCounts':dict(mismatches),
+            **({'dimensionAdvice':'保留原件并按原单核对尺寸和费用。不能自动放大、重发或发布。'} if mismatches else {}),
             'recordedCounts':recorded, 'localOutputs':outputs, 'receiptExamples':examples,
             'receiptFile':str(run/'internal-generation.json'),
             'outcomesByCategory':categories, 'httpStatuses':http_statuses, 'transportReasons':transports,

@@ -8,7 +8,7 @@
   "files": {
     "scripts/_common.py": {
       "upstreamSha256": "5e56a6d8a8ad628785a406f72da7968c91bf70e8a082598163b7707d32e3b8fc",
-      "sha256": "35df4e88fed995d22c7dbaefcf25cffb9b647cded059b30823afd5a5d53edcde",
+      "sha256": "e425184a94c0aa3625ad556884f1f943ca168d69e21ffcbbc0fbcfe05ca1843b",
       "adapted": true
     },
     "scripts/build_plan.py": {
@@ -42,7 +42,7 @@
       "upstreamCommit": "34a456f46c8bd19dd46321d79a0968bc06f364fe",
       "upstreamPath": "scripts/generate.py",
       "upstreamSha256": "59635f91f97c8382dc05364fafb413fdbcd7e26039103357cb44ececa55e0ced",
-      "sha256": "716ebb37ab450a8024f07a593d5221ba1b23f522d9726abd4282ba5b5c5197a6",
+      "sha256": "b865a3b4ca91bb6b47de6be86604aca347710d78f40b9647b5ab0a57ec98d133",
       "adapted": true
     },
     "scripts/image_patch_update.py": {
@@ -51,7 +51,7 @@
       "adapted": false
     },
     "scripts/list_products.py": {
-      "upstreamCommit": "d03b461d1098635d1a7622e5bfd92e245a8bc4ce",
+      "upstreamCommit": "3b14ff7dab2f7d43df4bd768812853668d220f02",
       "upstreamPath": "scripts/list_products.py",
       "upstreamSha256": "9d249a595f4b0c82534a0cd22b98eb73173b13442385a3dee250c92bb366921f",
       "sha256": "9d249a595f4b0c82534a0cd22b98eb73173b13442385a3dee250c92bb366921f",
@@ -70,14 +70,14 @@
       "adapted": true
     },
     "scripts/patch.py": {
-      "upstreamCommit": "d03b461d1098635d1a7622e5bfd92e245a8bc4ce",
+      "upstreamCommit": "3b14ff7dab2f7d43df4bd768812853668d220f02",
       "upstreamPath": "scripts/patch.py",
       "upstreamSha256": "5c11ecbc9210fc4e24a0c214f6a75ebc2b180391101079ed9a995e4c3098ee1d",
       "sha256": "5c11ecbc9210fc4e24a0c214f6a75ebc2b180391101079ed9a995e4c3098ee1d",
       "adapted": false
     },
     "scripts/patch_detail.py": {
-      "upstreamCommit": "d03b461d1098635d1a7622e5bfd92e245a8bc4ce",
+      "upstreamCommit": "3b14ff7dab2f7d43df4bd768812853668d220f02",
       "upstreamPath": "scripts/patch_detail.py",
       "upstreamSha256": "4549da7eaee8b63b72a6d00393dc089c8b2dab24048fbe4e8ea3c22c2d486885",
       "sha256": "4549da7eaee8b63b72a6d00393dc089c8b2dab24048fbe4e8ea3c22c2d486885",
@@ -96,7 +96,7 @@
       "upstreamPath": "scripts/repair_one.py"
     },
     "scripts/report.py": {
-      "upstreamCommit": "d03b461d1098635d1a7622e5bfd92e245a8bc4ce",
+      "upstreamCommit": "3b14ff7dab2f7d43df4bd768812853668d220f02",
       "upstreamPath": "scripts/report.py",
       "upstreamSha256": "5bb0c74273fa3e843908ad9880da8196373afdb6531fb1e997790acd34bb8420",
       "sha256": "5bb0c74273fa3e843908ad9880da8196373afdb6531fb1e997790acd34bb8420",
@@ -106,7 +106,7 @@
       "upstreamCommit": "f63df8d7b8e0c8dbeb8a62b23e02723c770e1ffc",
       "upstreamPath": "scripts/run_all.py",
       "upstreamSha256": "bb592d5ab6051aeb977544cc066d9366fb986bb1c749b5cd8e3c514532b2f048",
-      "sha256": "ff883824f459b279a8b6d0625fcb72a33974e3b2c080c80fb2183819dda5f994",
+      "sha256": "f614e56f7f9bfc70b42c2c7d12cba00b0d46c86a5ba450945d896ed80fbd0379",
       "adapted": true
     },
     "scripts/start_job.py": {
@@ -115,17 +115,17 @@
       "adapted": true
     },
     "scripts/upload.py": {
-      "upstreamCommit": "d03b461d1098635d1a7622e5bfd92e245a8bc4ce",
+      "upstreamCommit": "3b14ff7dab2f7d43df4bd768812853668d220f02",
       "upstreamPath": "scripts/upload.py",
       "upstreamSha256": "601db89a9c2351bc3a00150be1f34e3b0f883fe5c8aa7df70fc0fcc05d9c748d",
       "sha256": "601db89a9c2351bc3a00150be1f34e3b0f883fe5c8aa7df70fc0fcc05d9c748d",
       "adapted": false
     },
     "scripts/verify.py": {
-      "upstreamCommit": "d03b461d1098635d1a7622e5bfd92e245a8bc4ce",
+      "upstreamCommit": "3b14ff7dab2f7d43df4bd768812853668d220f02",
       "upstreamPath": "scripts/verify.py",
-      "upstreamSha256": "21e947569659ddde8a9ae9cb31c016f24f5e05da4044fee2ae05814099949873",
-      "sha256": "21e947569659ddde8a9ae9cb31c016f24f5e05da4044fee2ae05814099949873",
+      "upstreamSha256": "2d7469c5fe4cf14ce0854c9a0b4c8072c870312f85c021a4426b20f02c0d364b",
+      "sha256": "2d7469c5fe4cf14ce0854c9a0b4c8072c870312f85c021a4426b20f02c0d364b",
       "adapted": false
     },
     "requirements.txt": {

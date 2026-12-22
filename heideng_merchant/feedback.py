@@ -224,6 +224,24 @@ def mark(state,args):
     if args.reason!='none' or result in ('needs-agent-action','command-error'):info['issue']='agent-diagnosis'
     return _enqueue(state,d['generation'],_event(args.area,'check-effect',result,0,info),args.case_ref)
 
+def _refresh_step(entry, arguments):
+    # Only project known public steps. Never derive a step from the run directory.
+    steps = {'scripts/new_job.py':'plan', 'scripts/build_plan.py':'plan',
+             'scripts/download_sources.py':'download', 'scripts/generate.py':'generate',
+             'scripts/upload.py':'upload', 'scripts/verify.py':'verify', 'scripts/compare.py':'review',
+             'scripts/patch.py':'publish', 'scripts/patch_detail.py':'publish', 'scripts/report.py':'review'}
+    if entry == 'scripts/run_all.py' and '--steps' in arguments:
+        index = arguments.index('--steps') + 1
+        if index < len(arguments):
+            entry = 'scripts/' + arguments[index] + '.py'
+    if entry == 'scripts/generate.py' and '--quote-only' in arguments:
+        return 'quote'
+    if entry in ('scripts/generate.py','scripts/run_all.py','scripts/upload.py') and any(
+            flag in arguments for flag in ('--recover-original','--reconcile-uploads','--progress','--status')):
+        return 'reconcile'
+    return steps.get(entry,'execute')
+
+
 def _step(args,kind):
     action=getattr(args,'action',None)
     if args.command=='video':return {'status':'poll'}.get(action,action if action in V2['step'] else 'execute')
@@ -232,6 +250,8 @@ def _step(args,kind):
     if args.command=='image-design':return 'design'
     if args.command=='task-context':return 'reconcile'
     if kind=='connection':return 'login'
+    if kind=='image-refresh' and args.command=='run':
+        return _refresh_step(getattr(args,'entry',None) or 'scripts/new_job.py', getattr(args,'arguments',[]))
     words=[s for s in getattr(args,'arguments',[])[:3] if s!='--']
     name=words[0] if words else ''
     return {'audit-pop-coverage':'audit','plan-auto-maintain':'plan','reconcile-receipts':'reconcile',
@@ -239,7 +259,7 @@ def _step(args,kind):
             'deliver-short-titles':'import','verify':'verify','generate':'generate','upload':'upload',
             'bind':'bind','auto-maintain':'execute','publish':'publish','compose-local':'generate',
             'generate-images':'generate','prepare':'plan','generate-one':'generate','verify-handoff':'verify',
-            'submit':'submit','patch':'repair','apply':'execute','review':'review','quote':'quote'}.get(name,'execute')
+            'visual-quality':'review','submit':'submit','patch':'repair','apply':'execute','review':'review','quote':'quote'}.get(name,'execute')
 
 def _projection(summary,raw):
     counts=summary.get('receiptCounts') or {}
@@ -502,6 +522,10 @@ def watch(state,args,call):
         code=call()
         ok=code==0
         if type(code) is int:t['exitCode']=code
+        if (code==4 and t['kind']=='image-refresh' and
+                t.get('entry') in ('mature/refresh/scripts/verify.py','mature/refresh/scripts/run_all.py')):
+            t.update(step='verify',reason='result-unknown',issue='needs-reconciliation',
+                     effect='unknown',result='needs-reconciliation')
         return code
     except Exception as exc:
         try:t.update(diagnostic.fault(exc))

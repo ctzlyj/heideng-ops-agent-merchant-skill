@@ -173,6 +173,25 @@ class Joint(unittest.TestCase):
         self.assertEqual(self.generation.call_count,10)
         self.assertEqual((self.parent/self.agent.AUTO_MAINTAIN_PLAN_NAME).read_bytes(),self.original)
 
+    def test_batch_hands_off_all_pending_groups_without_reporting_completion(self):
+        import pop_visual_quality as visual
+        self.plan(2)
+        quote = self.quote_batch()
+        self.command(quote['confirmArguments'])
+        def pending(args):
+            task = Path(args.output_dir) / '批次001'
+            task.mkdir(parents=True, exist_ok=True)
+            for name in ('source.png', 'image.png'):
+                Image.new('RGB',(24,24),'green').save(task/name)
+            visual.review(task, args.target_spu_id, ['8'], 'scene2', task/'source.png', task/'image.png', None)
+            return {'status':'completed'}
+        with patch.object(self.agent,'run_auto_maintain',side_effect=pending):
+            result = self.run_args(quote['nextArguments'])
+        self.assertEqual(result['status'], 'waiting-review')
+        self.assertEqual(result['visualReview']['requestCount'], 2)
+        self.assertEqual(len(result['visualReview']['queueFiles']), 2)
+        self.assertIn('--batch-review-file', result['visualReview']['nextAction'])
+
     def test_two_appearances_in_same_product_do_not_share_paid_intent(self):
         self.plan(1,split=True)
         self.simulate()

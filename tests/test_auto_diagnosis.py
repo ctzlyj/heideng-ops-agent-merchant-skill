@@ -45,6 +45,31 @@ class Diagnostics(unittest.TestCase):
             self.assertIn('diagnose',guide)
         self.assertIn('即使工具成功',(fb.ROOT/'SKILL.md').read_text(encoding='utf8'))
 
+    def test_refresh_stage_comes_from_packaged_script_and_mode_only(self):
+        for script, flags, step in (("verify", [], "verify"), ("generate", [], "generate"),
+                                   ("generate", ["--quote-only"], "quote"), ("new_job", [], "plan"),
+                                   ("upload", ["--reconcile-uploads"], "reconcile"),
+                                   ("run_all", ["--steps", "verify"], "verify"),
+                                   ("run_all", ["--steps", "upload,patch,verify"], "execute")):
+            args = Args(command="run", capability="image-refresh",
+                        entry="scripts/" + script + ".py", arguments=["--", "fixture-folder", *flags])
+            info = fb.ticket(args, "fixture")
+            self.assertEqual(info["step"], step)
+            self.assertNotIn("fixture-folder", json.dumps(info))
+        args.entry = "unregistered/verify.py"
+        self.assertEqual(fb.ticket(args, "fixture")["step"], "execute")
+
+    def test_missing_receipt_in_pipeline_keeps_verification_unconfirmed(self):
+        args=Args(command="run", capability="image-refresh", entry="scripts/run_all.py",
+                  arguments=["--","local-directory","--publish-existing"])
+        def run():
+            fb.child({}, fb.ROOT/"mature/refresh/scripts/run_all.py")
+            return 4
+        self.assertEqual(fb.watch(self.state,args,run),4)
+        event=fb._read(self.state)["items"][-1]["event"]
+        self.assertEqual((event["step"],event["result"],event["effect"]),("verify","needs-reconciliation","unknown"))
+        self.assertNotIn("local-directory",json.dumps(event))
+
     def test_unmapped_command_fails_without_problem_taxonomy(self):
         self.args.command='brand-new-tool'
         self.args.capability='novel-command'

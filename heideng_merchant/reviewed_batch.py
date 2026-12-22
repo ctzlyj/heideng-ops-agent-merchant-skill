@@ -215,6 +215,7 @@ def _execute(args,context,agent):
     result=dict(orderId=args.execute_order,groupCount=len(rows),readback=live,groups=[],
                 reviewedScopeOnly=True,wholeShopVerified=False,status='in-progress')
     parser=agent.build_parser()
+    queues=[]
     for row in rows:
         gid=row['groupId']
         child=_child(parent,gid)
@@ -232,6 +233,10 @@ def _execute(args,context,agent):
             report=safe_join(child,'.state/reviewed-batch-result.json')
             atomic_json(report,child_result)
             entry['receipt']=str(report)
+            pending=agent.visual_review_handoff(child).get('visualReview')
+            if pending:
+                queues.append(pending)
+                entry['pendingReviews']=pending['requestCount']
         except agent.JdoWriteUncertainError:
             entry['status']='needs-reconciliation'
             break
@@ -247,6 +252,12 @@ def _execute(args,context,agent):
     elif states<=success|{'waiting-review','awaiting-material-review'}:status='waiting-review'
     elif states<=success|{'submitted-for-manual-verification','waiting-review','awaiting-material-review'}:status='submitted'
     else:status='partial'
+    if queues:
+        if status in ('submitted','completed'):
+            status='waiting-review'
+        result['visualReview']=dict(requestCount=sum(q['requestCount'] for q in queues),
+            queueFiles=[q['queueFile'] for q in queues],parentDirectory=str(parent),
+            nextAction='逐项核对各队列的原图与候选图，在父任务目录保存结论数组，用 visual-quality --batch-review-file 一次登记。仍需逐图审核，结果不明先核对原单。')
     result.update(status=status,remainingGroups=len(rows)-len(result['groups']),resultFile=str(summary))
     from collections import Counter
     result['statusCounts']=dict(Counter(e['status'] for e in result['groups']))
