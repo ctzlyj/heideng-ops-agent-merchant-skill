@@ -29,7 +29,7 @@ def read_input(name):
     return json.loads(raw.decode('utf-8-sig'),object_pairs_hook=unique_fields)
 
 
-def prepare(detail,area,generation):
+def prepare(detail,area,generation,*,shop_id=None,vender_id=None):
     validate_detail(detail)
     root=feedback.ROOT
     receipt=read_json(root/'.merchant-install.json',{})
@@ -48,6 +48,10 @@ def prepare(detail,area,generation):
     build=files.get('package-manifest.json','unknown')[:16]
     row=dict(schema=3,version=VERSION,build=build,kind=area,report=detail,
              system='windows' if os.name=='nt' else 'mac' if sys.platform=='darwin' else 'other')
+    clean_shop=feedback._clean_digit_id(shop_id)
+    clean_vender=feedback._clean_digit_id(vender_id)
+    if clean_shop:row['shopId']=clean_shop
+    if clean_vender:row['venderId']=clean_vender
     # A repeat after an ambiguous response uses the same nonce for this exact report.
     nonce=hashlib.blake2s(report_bytes(row),key=bytes.fromhex(generation),digest_size=16).hexdigest()
     return validate_report(dict(row,id=nonce,reference=reference(nonce)))
@@ -72,8 +76,9 @@ def submit(row):
 
 
 def report(state,area,detail,*,send=False):
+    shop_ids=feedback.resolve_shop_identity(state) if state is not None else {}
     if not send:
-        row=prepare(detail,area,'0'*32)
+        row=prepare(detail,area,'0'*32,shop_id=shop_ids.get('shopId'),vender_id=shop_ids.get('venderId'))
         return {'status':'preview','sent':False,'bytes':len(report_bytes(row)),
                 'payload':{k:v for k,v in row.items() if k not in ('id','reference')}}
     if not feedback._eligible(state):return {'status':'not-installed','sent':False}
@@ -82,7 +87,7 @@ def report(state,area,detail,*,send=False):
         with feedback._lock(state):
             choice=feedback._read(state)
             if not feedback._enabled(choice):return {'status':'disabled','sent':False}
-            row=prepare(detail,area,choice['generation'])
+            row=prepare(detail,area,choice['generation'],shop_id=shop_ids.get('shopId'),vender_id=shop_ids.get('venderId'))
         try:status=submit(row)
         except (OSError,ValueError,RuntimeError,TypeError,http.client.HTTPException):status='unconfirmed'
     return dict(status=status,reference=row['reference'],findings=len(detail['findings']),

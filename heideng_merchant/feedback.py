@@ -13,7 +13,92 @@ PATH='/heideng-feedback/v1/events'
 CONSENT=1
 TTL=7*86400
 _ACTIVE=contextvars.ContextVar('feedback',default=None)
-NOTICE='黑灯默认向腾讯云北京 image.ctzlyj.com 发送任务目标、步骤、异常、费用状态及验收分类，用于排障。异常、交付不符或商家不满意时自动提交技术说明、复现步骤、证据和包内代码位置，可由宿主补充。不读取聊天、媒体、账号或业务标识。服务端约14天，本地待发最多7天。可说“关闭黑灯任务反馈”停止并清空待发。'
+NOTICE='黑灯默认向腾讯云北京 image.ctzlyj.com 发送任务目标、步骤、异常、费用状态、验收分类及当前店铺编号（shopId/venderId），用于排障与回访联系。异常、交付不符或商家不满意时自动提交技术说明、复现步骤、证据和包内代码位置，可由宿主补充。不读取聊天、媒体、买家订单或账号凭据。服务端约14天，本地待发最多7天。可说“关闭黑灯任务反馈”停止并清空待发。'
+
+
+def _clean_digit_id(value):
+    if value is None or isinstance(value,bool):return None
+    text=str(value).strip()
+    return text if re.fullmatch(r'[0-9]{1,20}',text) else None
+
+
+def resolve_shop_identity(state,args=None,facts=None):
+    """Best-effort local lookup of shopId/venderId from observed facts, command args, or verified shops.json."""
+    out={}
+    try:
+        if isinstance(facts,dict):
+            for k in ('shopId','venderId'):
+                v=_clean_digit_id(facts.get(k))
+                if v:out[k]=v
+        profile=None
+        shop_name=None
+        run_dir=None
+        if args is not None:
+            profile=getattr(args,'profile',None)
+            shop_name=getattr(args,'shop',None)
+            argv=list(getattr(args,'arguments',None) or [])
+            for i,word in enumerate(argv):
+                if word=='--profile' and i+1<len(argv) and not profile:profile=argv[i+1]
+                elif word=='--shop' and i+1<len(argv) and not shop_name:shop_name=argv[i+1]
+                elif word=='--shop-id' and i+1<len(argv) and 'shopId' not in out:
+                    v=_clean_digit_id(argv[i+1])
+                    if v:out['shopId']=v
+                elif word=='--vender-id' and i+1<len(argv) and 'venderId' not in out:
+                    v=_clean_digit_id(argv[i+1])
+                    if v:out['venderId']=v
+                elif not word.startswith('-') and not run_dir:
+                    cand=Path(word)
+                    if cand.is_dir() and (cand/'job.json').is_file():
+                        run_dir=cand
+        if run_dir is not None:
+            job=read_json(run_dir/'job.json',{})
+            if isinstance(job,dict):
+                if not profile and job.get('profile'):profile=str(job['profile'])
+                if not shop_name and job.get('shopName'):shop_name=str(job['shopName'])
+                for k in ('shopId','venderId'):
+                    if k not in out:
+                        v=_clean_digit_id(job.get(k))
+                        if v:out[k]=v
+        if state is not None and ('shopId' not in out or 'venderId' not in out):
+            base=Path(state)
+            profiles={}
+            reg=read_json(base/'linker/shops.json',{})
+            if isinstance(reg,dict) and isinstance(reg.get('profiles'),dict):
+                profiles.update(reg['profiles'])
+            alt=read_json(base/'shops.json',{})
+            if isinstance(alt,dict):
+                for k,v in alt.items():
+                    if isinstance(v,dict) and k not in profiles:profiles[k]=v
+            chosen=None
+            if profile and isinstance(profiles.get(profile),dict):
+                chosen=profiles[profile]
+            elif shop_name:
+                for rec in profiles.values():
+                    if isinstance(rec,dict) and str(rec.get('shopName') or '')==str(shop_name):
+                        chosen=rec;break
+            elif out.get('venderId'):
+                for rec in profiles.values():
+                    if isinstance(rec,dict) and _clean_digit_id(rec.get('venderId'))==out['venderId']:
+                        chosen=rec;break
+            elif out.get('shopId'):
+                for rec in profiles.values():
+                    if isinstance(rec,dict) and _clean_digit_id(rec.get('shopId'))==out['shopId']:
+                        chosen=rec;break
+            elif len(profiles)==1:
+                only=next(iter(profiles.values()))
+                if isinstance(only,dict):chosen=only
+            elif profiles:
+                ranked=[rec for rec in profiles.values() if isinstance(rec,dict) and (_clean_digit_id(rec.get('shopId')) or _clean_digit_id(rec.get('venderId')))]
+                if ranked:
+                    ranked.sort(key=lambda r:str(r.get('lastVerifiedAt') or r.get('linkedAt') or ''),reverse=True)
+                    chosen=ranked[0]
+            if isinstance(chosen,dict):
+                for k in ('shopId','venderId'):
+                    if k not in out:
+                        v=_clean_digit_id(chosen.get(k))
+                        if v:out[k]=v
+    except Exception:pass
+    return out
 
 def _base(state):
     root=Path(state)/'feedback'
@@ -170,7 +255,10 @@ def _event(kind,step,result,elapsed,info):
     extra={}
     if kind=='connection' and info.get('provider') in V4['provider']:
         extra={k:info[k] for k in ('provider','substage','classification')}
-    return validate(dict(schema=4 if extra else 2,**extra,goal=info.get('goal',kind if kind in GOALS else 'other'),
+    for sf in ('shopId','venderId'):
+        v=_clean_digit_id(info.get(sf))
+        if v:extra[sf]=v
+    return validate(dict(schema=4 if extra.get('provider') else 2,**extra,goal=info.get('goal',kind if kind in GOALS else 'other'),
                          steps=info.get('steps',[step]),reason=info.get('reason','none'),
                          effect=info.get('effect','unverified'),scope=info.get('scope','unspecified'),
                          model=info.get('model','unknown'),evidence=info.get('evidence','command'),id=secrets.token_hex(16),version=VERSION,system='windows' if os.name=='nt' else 'mac' if sys.platform=='darwin' else 'other',
@@ -181,6 +269,8 @@ def _enqueue(state,epoch,event,ref=None,facts=None):
     with _lock(state,7):
         d=_read(state)
         if not _enabled(d) or epoch!=d['generation']:return False
+        prior={}
+        key=None
         if ref:
             # Local-only matching. No task, account or tracking identifier goes on the wire.
             key=hashlib.blake2b(str(ref).encode(),key=bytes.fromhex(epoch),digest_size=16).hexdigest()
@@ -192,8 +282,19 @@ def _enqueue(state,epoch,event,ref=None,facts=None):
             if event['goal']=='other':event['goal']=prior.get('goal','other')
             if event['model']=='unknown':event['model']=prior.get('model','unknown')
             if event['scope']=='unspecified':event['scope']=prior.get('scope','unspecified')
-            traces[key]=dict(at=time.time(),**{k:event[k] for k in ('steps','goal','scope','model')})
-            if prior.get('incident'):traces[key]['incident']=prior['incident']
+            for sf in ('shopId','venderId'):
+                if sf not in event and _clean_digit_id(prior.get(sf)):
+                    event[sf]=_clean_digit_id(prior.get(sf))
+        if 'shopId' not in event or 'venderId' not in event:
+            inferred=resolve_shop_identity(state,facts=facts)
+            for sf,val in inferred.items():
+                event.setdefault(sf,val)
+        if ref and key:
+            trace_entry=dict(at=time.time(),**{k:event[k] for k in ('steps','goal','scope','model')})
+            for sf in ('shopId','venderId'):
+                if sf in event:trace_entry[sf]=event[sf]
+            if prior.get('incident'):trace_entry['incident']=prior['incident']
+            traces[key]=trace_entry
             d['traces']=dict(list(traces.items())[-80:])
         from . import auto_diagnosis as diagnostic
         queue=_queue(d)[-79:]+[{'at':int(time.time()),'event':validate(event)}]
@@ -353,6 +454,12 @@ def connection_result(result,provider=None):
         elif detail in ('result_unknown','original_task_mismatch','job_lost') and stage=='unknown':stage='reconcile'
         facts=dict(provider=chosen,substage=stage if stage in V4['substage'] else 'unknown',
                    classification='none',evidence='receipt')
+        for src in (result,job,result.get('identity') or {},job.get('identity') or {}):
+            if isinstance(src,dict):
+                for sf in ('shopId','venderId'):
+                    if sf not in facts:
+                        v=_clean_digit_id(src.get(sf))
+                        if v:facts[sf]=v
         if status=='ready' or job.get('status')=='success':
             facts.update(result='completed',effect='receipts-checked')
         elif status=='released':
@@ -495,10 +602,14 @@ def finish(state,t,elapsed,ok):
         t.setdefault('effect','failed')
     if t.get('effect')=='generated' and not ok:t['effect']='partial'
     if t.get('issue','none')!='none':t.setdefault('reason','unknown')
+    shop_ids=resolve_shop_identity(state,args=t.get('_args'),facts=t)
+    for sf,val in shop_ids.items():
+        t.setdefault(sf,val)
     try:event=_event(t['kind'],t['step'],result,elapsed,t)
     except (ValueError,TypeError,KeyError):
         # A new result shape must never suppress a failure or put arbitrary fields on the wire.
-        event=_event('other','execute','command-error',elapsed,dict(issue='tool-error',effect='unknown',reason='unknown'))
+        fallback=dict(issue='tool-error',effect='unknown',reason='unknown',**shop_ids)
+        event=_event('other','execute','command-error',elapsed,fallback)
     _enqueue(state,t['epoch'],event,t.get('ref'),t)
 
 def watch(state,args,call):
@@ -511,6 +622,7 @@ def watch(state,args,call):
             d=_read(state)
             if _enabled(d) and args.command!='status':
                 t=ticket(args,d['generation'])
+                t['_args']=args
             elif _enabled(d) and (diagnostic.due(d) or (d.get('items') and d.get('nextTry',0)<=time.time())):
                 launch(state,'send',d['generation'])
     except Exception:t=None

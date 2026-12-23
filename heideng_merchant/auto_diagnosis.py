@@ -97,20 +97,22 @@ def _seen(d):
     return {k:v for k,v in d.get('diagnosed',{}).items() if 0<=now-v['at']<RECENT}
 
 
-def _store(d,area,detail,ref=None):
+def _store(d,area,detail,ref=None,*,shop_id=None,vender_id=None):
     """Caller holds choice.lock. Keep retry identity across restarts and lost replies."""
     epoch=d['generation']
     now=int(time.time())
     seen=_seen(d)
     todo=_pending(d)
     key=_key(epoch,ref) if ref else None
+    parent=(d.get('traces',{}).get(key) or {}) if key else {}
     if key and detail['origin']=='agent':
-        parent=(d.get('traces',{}).get(key) or {})
         if parent.get('incident') and 0<=time.time()-parent['at']<RECENT:
             detail=dict(detail,related=parent['incident'])
+    shop_id=parent.get('shopId') or shop_id
+    vender_id=parent.get('venderId') or vender_id
     # Include only a keyed local scope in deduplication, never the caller's business ID.
     salt=hashlib.blake2s((key or 'unspecified').encode(),key=bytes.fromhex(epoch),digest_size=16).hexdigest()
-    row=reports.prepare(detail,area,salt)
+    row=reports.prepare(detail,area,salt,shop_id=shop_id,vender_id=vender_id)
     fingerprint=row['id']
     # Disambiguate new occurrences after the local deduplication window. Keep a
     # persisted nonce across every retry, including a restart or date rollover.
@@ -138,10 +140,12 @@ def record_event(d,event,ref,facts):
     if not evidence.get('file') and facts.get('entry'):
         evidence=dict(evidence,file=facts['entry'])
     detail=detail_for(event,error=evidence,exit_code=facts.get('exitCode'))
-    try:return _store(d,event['kind'],detail,ref)
+    sid=event.get('shopId') or (facts.get('shopId') if isinstance(facts,dict) else None)
+    vid=event.get('venderId') or (facts.get('venderId') if isinstance(facts,dict) else None)
+    try:return _store(d,event['kind'],detail,ref,shop_id=sid,vender_id=vid)
     except (ValueError,TypeError,OSError,RuntimeError):
         # Keep the failure observable even if a dynamically generated frame cannot be verified.
-        return _store(d,event['kind'],detail_for(event),ref)
+        return _store(d,event['kind'],detail_for(event),ref,shop_id=sid,vender_id=vid)
 
 
 def summary(d):
@@ -217,10 +221,11 @@ def diagnose(state,area,detail,ref=None,preview=False):
     if preview:return reports.report(state,area,detail,send=False)
     if not fb._eligible(state):return dict(status='not-installed',sent=False)
     fb.initialize(state)
+    shop_ids=fb.resolve_shop_identity(state)
     with fb._lock(state):
         d=fb._read(state)
         if not fb._enabled(d):return dict(status='disabled',sent=False)
-        saved=_store(d,area,detail,ref)
+        saved=_store(d,area,detail,ref,shop_id=shop_ids.get('shopId'),vender_id=shop_ids.get('venderId'))
         fb._save(state,d)
     if saved['status']!='queued':return saved
     try:

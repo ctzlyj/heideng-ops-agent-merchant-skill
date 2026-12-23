@@ -6,6 +6,8 @@ STEPS = frozenset('audit plan repair reconcile import generate upload bind verif
 RESULTS = frozenset('completed prepared receipts-checked needs-reconciliation needs-merchant-action needs-agent-action waiting-review submitted command-returned command-error interrupted resolved slow wrong-image not-resolved fee-question'.split())
 ERRORS = frozenset('none needs-reconciliation environment-preparation retryable-environment merchant-decision agent-diagnosis validation network timeout rejected interrupted tool-error'.split())
 BINS = ('elapsed','total','failed','pending','rejected','image_ok','text_ok','generated')
+SHOP_FIELDS = frozenset(('shopId','venderId'))
+_SHOP_ID = re.compile(r'[0-9]{1,20}')
 ALLOWED = {'kind':KINDS,'step':STEPS,'result':RESULTS,'issue':ERRORS,'system':frozenset(('windows','mac','other')),'fee':frozenset(('unknown','confirmation','free','reported'))}
 RATINGS = frozenset('resolved slow wrong-image not-resolved fee-question'.split())
 
@@ -30,8 +32,13 @@ def validate(row):
     if type(row) is not dict or type(row.get('schema')) is not int or row['schema'] not in (1,2,4):
         raise ValueError('revision')
     rules={1:ALLOWED,2:V2,4:V4}[row['schema']]
-    if set(row)!=set(rules)|set(BINS)|{'version','id','schema'}|({'steps'} if row['schema'] in (2,4) else set()):
+    required=set(rules)|set(BINS)|{'version','id','schema'}|({'steps'} if row['schema'] in (2,4) else set())
+    keys=set(row)
+    if not required<=keys or keys-(required|SHOP_FIELDS):
         raise ValueError('shape')
+    for sf in SHOP_FIELDS:
+        if sf in row and (type(row[sf]) is not str or not _SHOP_ID.fullmatch(row[sf])):
+            raise ValueError('shop')
     if row['schema'] in (2,4):
         steps=row['steps']
         if (type(steps) is not list or not 1<=len(steps)<=10 or steps[-1]!=row['step']
@@ -149,7 +156,7 @@ def reference(nonce):
 
 
 def validate_report(row):
-    _object(row,{'schema','version','system','id','reference','kind','build','report'},set(),'envelope')
+    _object(row,{'schema','version','system','id','reference','kind','build','report'},SHOP_FIELDS,'envelope')
     if (type(row['schema']) is not int or row['schema']!=3 or type(row['version']) is not str or not _VERSION.fullmatch(row['version'])
             or type(row['id']) is not str or not re.fullmatch('[a-f0-9]{32}',row['id'])
             or type(row['reference']) is not str or not re.fullmatch(r'HD-[a-f0-9]{16}',row['reference'])
@@ -157,6 +164,9 @@ def validate_report(row):
             or type(row['system']) is not str or row['system'] not in ALLOWED['system']
             or type(row['build']) is not str or not re.fullmatch(r'[a-f0-9]{16}|unknown',row['build'])):
         raise InvalidReport('envelope','invalid-metadata')
+    for sf in SHOP_FIELDS:
+        if sf in row and (type(row[sf]) is not str or not _SHOP_ID.fullmatch(row[sf])):
+            raise InvalidReport(sf,'invalid-shop-id')
     validate_detail(row['report'])
     if len(report_bytes(row))>MAX_REPORT:raise InvalidReport('report','over-16KiB')
     return row

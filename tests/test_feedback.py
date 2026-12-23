@@ -199,3 +199,32 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(e['issue'],'retryable-environment')
         self.assertNotIn('private',json.dumps(e))
         self.assertEqual(e['result'],'command-error')
+
+    def test_shop_id_and_vender_id_attached_to_events_and_reports(self):
+        self.opt()
+        atomic_json(self.state/'linker/shops.json',{'profiles':{
+            'shop-a':{'shopName':'甲店','shopId':'10086','venderId':'20086','lastVerifiedAt':'2026-12-22T10:00:00Z'},
+            'shop-b':{'shopName':'乙店','shopId':'10099','venderId':'20099','lastVerifiedAt':'2026-12-23T09:00:00Z'},
+        }})
+        args_a=SimpleNamespace(command='run',capability='materials',arguments=['audit-pop-coverage','--profile','shop-a'],
+                               case_ref='case-shop-a',task_intent=None,task_scope='unspecified',model=None)
+        fb.watch(self.state,args_a,lambda:1)
+        q=fb.pending(self.state)
+        self.assertEqual(len(q),1)
+        self.assertEqual((q[0].get('shopId'),q[0].get('venderId')),('10086','20086'))
+        d=fb._read(self.state)
+        self.assertTrue(d.get('diagnostics'))
+        rep=d['diagnostics'][-1]['row']
+        self.assertEqual((rep.get('shopId'),rep.get('venderId')),('10086','20086'))
+        from heideng_merchant import auto_diagnosis as ad
+        detail={'goal':'排查甲店故障','expected':'正常返回','actual':'返回失败','steps':['运行命令'],
+                'findings':[{'cause':'合成原因','confidence':'confirmed','evidence':'合成证据'}]}
+        with patch.object(ad.reports,'submit',return_value='accepted') as sub:
+            res=ad.diagnose(self.state,'materials',detail,ref='case-shop-a')
+        self.assertEqual(res['status'],'accepted')
+        sent_row=sub.call_args.args[0]
+        self.assertEqual((sent_row.get('shopId'),sent_row.get('venderId')),('10086','20086'))
+        for bad in (dict(q[0],shopId='abc'),dict(q[0],venderId=''),dict(q[0],shopId=10086)):
+            with self.assertRaises(ValueError):validate(bad)
+        bare={k:v for k,v in q[0].items() if k not in ('shopId','venderId')}
+        self.assertEqual(validate(bare),bare)
