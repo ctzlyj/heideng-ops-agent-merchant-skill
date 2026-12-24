@@ -188,19 +188,112 @@ def _new_backup(target,state,ident):
    return root/('.'+SKILL_NAME+'.backup-'+ident)
  raise SafetyError('same-filesystem-outside-skills-backup-required')
 
+def _new_stage(target,state,ident):
+ # Keep staging outside host skill discovery so running IDEs/hosts never attach watch handles or detect duplicates.
+ for root in _backup_roots(target,state):
+  if root.is_relative_to(target.parent):continue
+  root.mkdir(parents=True,exist_ok=True)
+  if root.stat().st_dev==target.parent.stat().st_dev:
+   return root/('.'+SKILL_NAME+'.stage-'+ident)
+ raise SafetyError('same-filesystem-outside-skills-stage-required')
+
 def _owned(path,target,kind,state=None):
  p=_recorded_path(str(path))
  parents={target.parent}
- if kind=='backup' and state is not None:parents.update(_backup_roots(target,state))
+ if kind in ('backup','stage') and state is not None:parents.update(_backup_roots(target,state))
  if p.parent not in {parent.resolve() for parent in parents} or not p.name.startswith('.'+SKILL_NAME+'.'+kind+'-') or is_linked(p):raise SafetyError('unsafe-recovery-path')
  return p
 
-def _remove_owned(path,target,kind):
- p=_owned(path,target,kind)
+def _remove_owned(path,target,kind,state=None):
+ p=_owned(path,target,kind,state)
  if p.exists():
   for child in p.rglob('*'):
    if is_linked(child):raise SafetyError('linked-recovery-file')
   shutil.rmtree(p)
+
+def _replace_file(source,target):
+ source=Path(source);target=Path(target)
+ if is_linked(source) or is_linked(target):raise SafetyError('linked-install')
+ delays=(.05,.1,.2,.4)
+ for attempt in range(len(delays)+1):
+  try:
+   os.replace(source,target);return
+  except OSError as exc:
+   if os.name!='nt' or getattr(exc,'winerror',None) not in (5,32,33) or attempt==len(delays):raise
+   time.sleep(delays[attempt])
+
+def _snapshot_verified_backup(target,backup):
+ if is_linked(target) or not target.is_dir() or backup.exists() or is_linked(backup):
+  raise SafetyError('in-place-backup-invalid')
+ receipt=read_json(target/RECEIPT)
+ if not isinstance(receipt,dict) or receipt.get('skill')!=SKILL_NAME or not isinstance(receipt.get('files'),dict):
+  raise SafetyError('in-place-backup-receipt-invalid')
+ backup.mkdir(parents=True,exist_ok=False)
+ try:
+  for name,expected_sha in receipt['files'].items():
+   src=safe_join(target,name)
+   if is_linked(src) or not src.is_file():raise SafetyError('in-place-backup-source-changed')
+   data=src.read_bytes()
+   if hashlib.sha256(data).hexdigest()!=expected_sha:raise SafetyError('in-place-backup-hash-mismatch')
+   dst=safe_join(backup,name)
+   dst.parent.mkdir(parents=True,exist_ok=True)
+   dst.write_bytes(data)
+  atomic_json(backup/RECEIPT,receipt)
+ except Exception:
+  shutil.rmtree(backup,ignore_errors=True)
+  raise
+
+def _apply_tree_in_place(target,raw,hashes,receipt_obj):
+ if is_linked(target) or not target.is_dir():raise SafetyError('in-place-target-invalid')
+ for entry in target.rglob('*'):
+  if is_linked(entry):raise SafetyError('linked-install')
+ for name,data in raw.items():
+  dest=safe_join(target,name)
+  dest.parent.mkdir(parents=True,exist_ok=True)
+  if dest.is_file() and not is_linked(dest) and file_sha(dest)==hashes[name]:continue
+  tmp=dest.parent/('.'+dest.name+'.'+uuid.uuid4().hex+'.tmp')
+  try:
+   tmp.write_bytes(data)
+   _replace_file(tmp,dest)
+  finally:
+   tmp.unlink(missing_ok=True)
+ expected_set=set(hashes)
+ dirs=[]
+ for entry in list(target.rglob('*')):
+  if is_linked(entry):raise SafetyError('linked-install')
+  if entry.is_dir():
+   dirs.append(entry)
+   continue
+  rel=entry.relative_to(target).as_posix()
+  if rel==RECEIPT or rel in expected_set:continue
+  entry.unlink()
+ needed_dirs={target}
+ for name in expected_set:
+  for parent in safe_join(target,name).parents:
+   if parent==target or not parent.is_relative_to(target):break
+   needed_dirs.add(parent)
+ for folder in sorted(dirs,key=lambda p:len(p.parts),reverse=True):
+  if folder in needed_dirs:continue
+  try:folder.rmdir()
+  except OSError:pass
+ atomic_json(target/RECEIPT,receipt_obj)
+ verified=verify_install(target)
+ if not verified['valid'] or verified['version']!=receipt_obj['version']:
+  raise SafetyError('in-place-verify-failed')
+
+def _restore_in_place(target,backup):
+ check=read_json(backup/RECEIPT,{})
+ if check.get('skill')!=SKILL_NAME or not isinstance(check.get('files'),dict):
+  raise SafetyError('invalid-rollback-receipt')
+ raw={}
+ for name,sha in check['files'].items():
+  src=safe_join(backup,name)
+  if is_linked(src) or not src.is_file():raise SafetyError('rollback-files-modified')
+  data=src.read_bytes()
+  if hashlib.sha256(data).hexdigest()!=sha:raise SafetyError('rollback-files-modified')
+  raw[name]=data
+ _apply_tree_in_place(target,raw,check['files'],check)
+ return check
 
 def busy(state):
  # Mature foreground execution holds this same install.lock for its full lifetime.
@@ -233,12 +326,20 @@ def _recover(target,state):
  journal=read_json(Path(state)/'install-journal.json')
  if not journal:return
  if _recorded_path(journal.get('target'))!=target:raise SafetyError('recovery-target-mismatch')
- stage=_owned(journal['stage'],target,'stage');backup=_owned(journal['backup'],target,'backup',state)
- if target.exists():
-  if not verify_install(target)['valid']:raise SafetyError('recovery-local-change')
- elif backup.exists():_replace_directory(backup,target)
- elif stage.exists():raise SafetyError('interrupted-first-install-review-required')
- _remove_owned(stage,target,'stage')
+ stage=_owned(journal['stage'],target,'stage',state);backup=_owned(journal['backup'],target,'backup',state)
+ if journal.get('mode')=='in-place':
+  if target.exists() and verify_install(target)['valid']:
+   pass
+  elif backup.exists():
+   if target.exists():_restore_in_place(target,backup)
+   else:_replace_directory(backup,target)
+  else:raise SafetyError('recovery-local-change')
+ else:
+  if target.exists():
+   if not verify_install(target)['valid']:raise SafetyError('recovery-local-change')
+  elif backup.exists():_replace_directory(backup,target)
+  elif stage.exists():raise SafetyError('interrupted-first-install-review-required')
+ _remove_owned(stage,target,'stage',state)
  (Path(state)/'install-journal.json').unlink(missing_ok=True)
 
 def install_archive(archive,target,state,*,expected_sha):
@@ -317,21 +418,43 @@ def _install_payload(target,state,manifest,raw,identity):
    check_legacy_update(target,state,current['version'])
    quiesce_mature_connector(target,state)
   if busy(state):raise SafetyError('active-task-update-deferred')
-  ident=uuid.uuid4().hex;stage=target.parent/('.'+SKILL_NAME+'.stage-'+ident);backup=_new_backup(target,state,ident)
+  ident=uuid.uuid4().hex;stage=_new_stage(target,state,ident);backup=_new_backup(target,state,ident)
   stage.mkdir()
   for name,data in raw.items():p=safe_join(stage,name);p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
-  atomic_json(stage/RECEIPT,{'skill':SKILL_NAME,'version':manifest['version'],**identity,'files':hashes,'stateRoot':str(Path(state).resolve())})
+  receipt_obj={'skill':SKILL_NAME,'version':manifest['version'],**identity,'files':hashes,'stateRoot':str(Path(state).resolve())}
+  atomic_json(stage/RECEIPT,receipt_obj)
   atomic_json(state/'install-journal.json',{'target':str(target),'stage':str(stage),'backup':str(backup)})
   had_previous=target.exists()
+  in_place=False
   try:
-   if had_previous:_replace_directory(target,backup)
-   _replace_directory(stage,target)
+   if had_previous:
+    try:
+     _replace_directory(target,backup)
+    except OSError as exc:
+     if os.name=='nt' and getattr(exc,'winerror',None) in (5,32,33) and target.exists() and not backup.exists():
+      in_place=True
+     else:
+      raise
+   if not in_place:
+    _replace_directory(stage,target)
   except OSError:
    if not target.exists() and backup.exists():_replace_directory(backup,target)
    raise SafetyError('install-switch-failed-recoverable') from None
-  atomic_json(state/'install-history.json',{'target':str(target),'previous':str(backup) if had_previous else None,'version':manifest['version']})
+  if in_place:
+   try:
+    _snapshot_verified_backup(target,backup)
+    atomic_json(state/'install-journal.json',{'target':str(target),'stage':str(stage),'backup':str(backup),'mode':'in-place'})
+    _apply_tree_in_place(target,raw,hashes,receipt_obj)
+    _remove_owned(stage,target,'stage',state)
+   except (OSError,SafetyError):
+    if backup.exists() and not (verify_install(target)['valid'] and verify_install(target)['version']==manifest['version']):
+     try:_restore_in_place(target,backup)
+     except (OSError,SafetyError):pass
+    raise SafetyError('install-switch-failed-recoverable') from None
+  atomic_json(state/'install-history.json',{'target':str(target),'previous':str(backup) if had_previous else None,'version':manifest['version'],**({'switchMode':'in-place'} if in_place else {})})
   (state/'install-journal.json').unlink()
   return {'status':'installed','version':manifest['version'],'target':str(target),'previousVersionAvailable':had_previous,
+          **({'switchMode':'in-place'} if in_place else {}),
           **({'previousVersion':current['version']} if had_previous else {})}
 
 def rollback(target,state):
@@ -350,8 +473,23 @@ def rollback(target,state):
    if file_sha(safe_join(previous,name))!=sha:raise SafetyError('rollback-files-modified')
   if not verify_install(target)['valid']:raise SafetyError('locally-modified')
   displaced=_new_backup(target,state,uuid.uuid4().hex)
-  _replace_directory(target,displaced)
-  try:_replace_directory(previous,target)
-  except OSError:_replace_directory(displaced,target);raise SafetyError('rollback-switch-failed') from None
+  in_place=False
+  try:
+   _replace_directory(target,displaced)
+  except OSError as exc:
+   if os.name=='nt' and getattr(exc,'winerror',None) in (5,32,33) and target.exists() and not displaced.exists():
+    in_place=True
+   else:
+    raise
+  if in_place:
+   _snapshot_verified_backup(target,displaced)
+   try:_restore_in_place(target,previous)
+   except (OSError,SafetyError):
+    try:_restore_in_place(target,displaced)
+    except (OSError,SafetyError):pass
+    raise SafetyError('rollback-switch-failed') from None
+  else:
+   try:_replace_directory(previous,target)
+   except OSError:_replace_directory(displaced,target);raise SafetyError('rollback-switch-failed') from None
   atomic_json(state/'install-history.json',{'target':str(target),'previous':str(displaced),'version':check['version']})
   return {'status':'rolled-back','version':check['version']}

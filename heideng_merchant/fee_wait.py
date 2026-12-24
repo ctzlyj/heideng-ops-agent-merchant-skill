@@ -37,7 +37,7 @@ def _source(state, request_id):
 def _public(record):
     reply = {'status':record['status'], 'requestId':record['id'], 'expiresAt':record['body']['expiresAt'],
              'businessExecuted':False}
-    for name in ('presentation','diagnostic'):
+    for name in ('presentation','diagnostic','consentSource'):
         if name in record:reply[name]=record[name]
     grant=record['body']['approval']
     if grant.get('currency')=='CNY':
@@ -102,7 +102,7 @@ def _start(state, request_id, proof):
 
 
 def begin_locked(state, index, approval, lines, quote_path, quote_digest, output, *, mode, new_request, seconds,
-                 prior_approval=None, can_present=True):
+                 prior_approval=None, can_present=True, case_ref=None, grant_task=False, task_budget_cny=None):
     """Caller holds the existing per-quote/terms lock through record creation and one worker launch."""
     foreground=mode=='foreground'
     if foreground:mode='desktop'
@@ -129,17 +129,27 @@ def begin_locked(state, index, approval, lines, quote_path, quote_digest, output
             return previous_id, None
     if not can_present:
         return None, None
+    safe_join(Path(state).resolve(), 'fee-waits').mkdir(exist_ok=True)
     rid = 'fee-wait-'+uuid4().hex
     path = _file(state,rid)
     destination = Path(output).resolve()
+    now = time.time()
     body = {'approval':approval, 'message':'\n\n'.join(lines), 'output':str(destination),
             'outputSha256':file_sha(destination) if destination.exists() else None,
             'quote':origin,
             'quoteSha256':quote_digest,
-            'expiresAt':int(time.time())+seconds,'mode':mode}
+            'expiresAt':int(now)+seconds,'mode':mode}
     if prior_approval:
         body['priorApprovalRef'] = prior_approval
-    record = {'id':rid,'key':index.stem,'body':body,'status':'awaiting-merchant'}
+    if case_ref:
+        body['caseRef'] = case_ref
+    if grant_task:
+        body['grantTask'] = True
+    if task_budget_cny is not None:
+        body['taskBudgetCny'] = str(task_budget_cny)
+    record = {'id':rid,'key':index.stem,'body':body,'status':'awaiting-merchant','createdAt':now}
+    if new_request:
+        record['newRequest'] = True
     if mode in ('chat', 'native'):
         record['workerPid'] = os.getpid()
     atomic_json(path,record)
@@ -164,7 +174,7 @@ def begin_locked(state, index, approval, lines, quote_path, quote_digest, output
     return rid, proof
 
 
-def _advance(state, path, index, record, action=None, proof=None):
+def _advance(state, path, index, record, action=None, proof=None, ledger_meta=None):
     from .fee_consent import _receipt_path, verified_receipt, budget_balance
     if record['status'] != 'awaiting-merchant':
         if record['status'] == 'approved':
@@ -214,9 +224,15 @@ def _advance(state, path, index, record, action=None, proof=None):
                                   'requestSha256':pointer['requestSha256']}
                         if body.get('priorApprovalRef'):
                             ledger['priorApprovalRef'] = body['priorApprovalRef']
+                        if isinstance(ledger_meta, dict):
+                            for mk, mv in ledger_meta.items():
+                                if mk not in ('approval', 'attempts', 'waitId', 'requestSha256'):
+                                    ledger[mk] = mv
                         atomic_json(receipt,ledger)
                     atomic_json(destination,approval)
                     atomic_json(index,{**pointer,'approvalRef':approval['approvalRef']})
+                    if isinstance(ledger_meta, dict) and ledger_meta.get('consentSource'):
+                        record['consentSource'] = ledger_meta['consentSource']
         record['status'] = action
         atomic_json(path,record)
     result = _public(record)
@@ -236,24 +252,22 @@ def _valid_proof(pointer, proof):
         sha256(proof.encode()).hexdigest(),str(pointer.get('decisionVerifier','')))
 
 
-def finish(state, request_id, action, proof):
+def finish(state, request_id, action, proof, *, ledger_meta=None):
     if action not in ('approved','declined','expired','cancelled','ui-unavailable','interrupted','response-unverified'):
         raise ValueError('无效费用决定')
     path, index = _source(state,request_id)
     with FileLock(index.with_suffix('.lock')):
-        return _advance(state,path,index,read_json(path),action,proof)
+        return _advance(state,path,index,read_json(path),action,proof,ledger_meta=ledger_meta)
 
 
 def _native_action(decision):
-    if decision is True:
-        return 'approved'
-    if decision is False:
-        return 'declined'
-    return 'expired' if decision is None else 'response-unverified'
+    from .fee_consent import _parse_native_decision
+    return _parse_native_decision(decision)[0]
 
 
 def serve(state, request_id, proof):
-    from .fee_consent import _ask_merchant
+    from . import fee_consent
+    from .media_catalog import money
     path, index = _source(state, request_id)
     with FileLock(path.with_suffix('.worker.lock'), timeout=0):
         with FileLock(index.with_suffix('.lock')):
@@ -268,13 +282,64 @@ def serve(state, request_id, proof):
             if _advance(state, path, index, record)['status'] != 'awaiting-merchant':
                 return
             message, expires_at = body['message'], body['expiresAt']
-        # Polling remains available during the dialog. finish() re-checks the
-        # binding, proof, deadline, destination and quote under the original lock.
-        try:
-            decision = _ask_merchant(message, expires_at=expires_at)
-        except Exception:
-            # A GUI toolkit failure must never authorize work or open another surface.
-            action = 'ui-unavailable'
-        else:
-            action = _native_action(decision)
-        return finish(state, request_id, action, proof)
+            approval = body['approval']
+            scope = approval.get('scope') or {}
+            case_ref = body.get('caseRef')
+            grant_task = bool(body.get('grantTask'))
+            task_budget_cny = body.get('taskBudgetCny')
+            created_at = record.get('createdAt')
+            new_request = bool(record.get('newRequest'))
+            quote_key = record.get('key')
+            required_amount = money(approval['maxAmount'])
+        # Serialize all native dialogs in this state root so a single task never stacks
+        # multiple popups on screen, and re-check grants/declines right after acquiring the lock.
+        dialog_timeout = max(1.0, float(expires_at) - time.time())
+        with FileLock(safe_join(Path(state), 'fee-dialog.lock'), timeout=dialog_timeout):
+            if time.time() >= expires_at:
+                return finish(state, request_id, 'expired', proof)
+            if fee_consent._was_burst_declined(state, case_ref=case_ref, scope=scope,
+                                               created_at=created_at, new_request=new_request):
+                return finish(state, request_id, 'declined', proof)
+            if not scope.get('possibleDuplicateCharge'):
+                auto_hit = (
+                    fee_consent._try_consume_task_grant(
+                        state, case_ref=case_ref, scope=scope, approval_ref=approval['approvalRef'],
+                        amount=required_amount, quote_key=quote_key,
+                    )
+                    or fee_consent._try_consume_small_amount(
+                        state, approval['approvalRef'], required_amount, quote_key=quote_key,
+                    )
+                )
+                if auto_hit:
+                    return finish(state, request_id, 'approved', proof, ledger_meta=auto_hit)
+            remember_opt, task_opt, task_cap = fee_consent._dialog_options_for(
+                state, approval, case_ref=case_ref, grant_task=grant_task,
+                task_budget_cny=task_budget_cny, exclude_wait_id=request_id,
+            )
+            try:
+                decision = fee_consent._invoke_ask_merchant(
+                    message, expires_at=expires_at,
+                    remember_option=remember_opt, task_option=task_opt,
+                )
+            except Exception:
+                # A GUI toolkit failure must never authorize work or open another surface.
+                action, opts = 'ui-unavailable', {}
+            else:
+                action, opts = fee_consent._parse_native_decision(decision)
+            result = finish(state, request_id, action, proof)
+            if result['status'] == 'approved':
+                if opts.get('rememberSmallAmount'):
+                    fee_consent._save_small_amount_preference(
+                        state, initial_approval_ref=approval['approvalRef'],
+                        initial_amount=required_amount, quote_key=quote_key,
+                    )
+                if opts.get('coverTask') or grant_task or task_budget_cny is not None:
+                    fee_consent._save_task_grant(
+                        state, case_ref=case_ref, scope=scope,
+                        max_amount=task_cap or max(fee_consent.TASK_GRANT_DEFAULT_CNY, required_amount),
+                        source='native-dialog', initial_approval_ref=approval['approvalRef'],
+                        initial_amount=required_amount, quote_key=quote_key,
+                    )
+            elif result['status'] == 'declined':
+                fee_consent._record_burst_decline(state, case_ref=case_ref, scope=scope)
+            return result

@@ -41,6 +41,39 @@ def source_path(task, sources: Path) -> Path:
     return path
 
 
+def extra_reference_paths(product_id, sources: Path, limit: int, primary_sha: str) -> list[dict]:
+    if limit <= 0:
+        return []
+    from heideng_merchant.lts4ai_client import MAX_REFERENCE_IMAGES
+    angle_dir = sources / "reference-angles"
+    if not angle_dir.is_dir():
+        return []
+    pattern = re.compile(rf"^{re.escape(str(product_id))}-pos(\d+)-[0-9a-f]+\.img$")
+    candidates = []
+    for entry in angle_dir.iterdir():
+        if not entry.is_file():
+            continue
+        match = pattern.fullmatch(entry.name)
+        if match:
+            candidates.append((int(match.group(1)), entry.name, entry))
+    candidates.sort()
+    cap = min(limit, max(0, MAX_REFERENCE_IMAGES - 1))
+    result = []
+    seen_hashes = {primary_sha}
+    for pos, name, entry in candidates:
+        if len(result) >= cap:
+            break
+        try:
+            sha = file_sha(entry)
+        except OSError:
+            continue
+        if sha in seen_hashes:
+            continue
+        seen_hashes.add(sha)
+        result.append({"file": f"reference-angles/{name}", "position": pos, "sha256": sha})
+    return result
+
+
 class PinnedClient:
     def __init__(self, model, api_key):
         if model not in MODELS:
@@ -269,6 +302,20 @@ def work(key, item, client, paths, retry_of=None):
                 raise ValueError('unsupported-source')
             ref = Path(tmp)/('reference'+extension)
             ref.write_bytes(raw)
+            images = [ref]
+            for idx, extra in enumerate(design.get('extraReferences') or [], 2):
+                extra_path = safe_join(paths['sources'], extra['file'])
+                extra_raw = extra_path.read_bytes()
+                if hashlib.sha256(extra_raw).hexdigest() != extra['sha256']:
+                    raise ValueError('extra-reference-changed')
+                with Image.open(io.BytesIO(extra_raw)) as extra_image:
+                    extra_ext = {'JPEG':'.jpg', 'PNG':'.png', 'WEBP':'.webp', 'GIF':'.gif'}.get(extra_image.format)
+                    extra_image.verify()
+                if not extra_ext:
+                    raise ValueError('unsupported-extra-reference')
+                extra_ref = Path(tmp)/f'reference-{idx}{extra_ext}'
+                extra_ref.write_bytes(extra_raw)
+                images.append(extra_ref)
         except (SystemExit, OSError, ValueError, SyntaxError):
             if not retry_of:
                 save_record(paths, key, {**design, 'status':'not-submitted','attempts':0,
@@ -304,7 +351,7 @@ def work(key, item, client, paths, retry_of=None):
             save_record(paths, key, record)
         started = time.monotonic()
         try:
-            data = client.edit_image(prompt=item['prompt'], images=[ref], size=design['size'],
+            data = client.edit_image(prompt=item['prompt'], images=images, size=design['size'],
                                      **({'operation_id':operation_id} if operation_id else {}))
             ack = client.last_receipt() or {}
         except Exception as error:
@@ -430,6 +477,8 @@ def main(argv):
     parser.add_argument("--generation-id", help="将调速指令限定到 --progress 返回的这次运行")
     parser.add_argument("--concurrency", type=int, help="只设本次启动或恢复的并发目标，后续可调")
     parser.add_argument("--max-concurrency", type=int, help="在启动、恢复或调速时收紧原任务已核实的硬上限")
+    parser.add_argument("--reference-angles", type=int, default=None,
+                        help="向生图接口附传同商品其余角度参考图张数（0-5，默认沿用 job.json 的 referenceAngles）")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--status", action="store_true", help="只读查看原批生成回执与剩余项")
     action.add_argument("--progress", action="store_true", help="只读汇总原任务进度、首张和错误类型，跳过成图文件哈希检查")
@@ -454,6 +503,8 @@ def main(argv):
         return
     if args.generation_id is not None:
         parser.error('--generation-id requires --set-concurrency')
+    if args.reference_angles is not None and not 0 <= args.reference_angles <= 5:
+        parser.error('--reference-angles must be between 0 and 5')
     if args.concurrency is not None or args.max_concurrency is not None:
         if args.progress or args.status or args.stop or args.quote_only:
             parser.error('use worker settings when starting or resuming generation')
@@ -564,6 +615,9 @@ def generate(run, args):
     designs = {}
     previous_quote = common.load_json(run/'image-quote.json') or {}
     source_gaps = set()
+    ref_angle_limit = args.reference_angles if args.reference_angles is not None else int(job.get("referenceAngles") or 0)
+    if not 0 <= ref_angle_limit <= 5:
+        raise ValueError("参考角度图数量需在 0-5 之间")
     for key, task in tasks.items():
         if args.unit and key not in chosen:
             prior = (previous_quote.get('designs') or {}).get(key)
@@ -588,10 +642,18 @@ def generate(run, args):
             canvas=prior.get("size") or wanted
         else:
             canvas=request_size(wanted,ratio=ratio,reference=source_path(task,paths['sources']))
-        designs[key] = {"prompt": prompt, "sourceSha256": source_hash,
+        design_entry = {"prompt": prompt, "sourceSha256": source_hash,
                         "productId": task["productId"], "role": task.get("scope"), "url": task.get("currentUrl"),
                         "size":canvas}
-        if key in retries and any(ledger[key].get(k) != designs[key][k] for k in ('prompt','size','sourceSha256','productId')):
+        if ref_angle_limit > 0 and key not in source_gaps:
+            extras = extra_reference_paths(task["productId"], paths['sources'], ref_angle_limit, source_hash)
+            if extras:
+                design_entry["extraReferences"] = extras
+        designs[key] = design_entry
+        if key in retries and (
+            any(ledger[key].get(k) != designs[key][k] for k in ('prompt','size','sourceSha256','productId'))
+            or ledger[key].get('extraReferences') != designs[key].get('extraReferences')
+        ):
             raise ValueError('技术重试的商品、原图、尺寸或设计与原请求不同')
         task["prompt"] = prompt
     if source_gaps:

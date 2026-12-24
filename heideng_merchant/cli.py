@@ -84,8 +84,14 @@ def build_parser():
     fee.add_argument('--foreground',action='store_true',help='在当前进程等待原生费用窗口，适合会回收子进程的宿主')
     fee.add_argument('--new-request',action='store_true',help='商家要求补足额度或重新确认已过期、取消、未能打开的报价')
     fee.add_argument('--wait-seconds',type=int,default=300,help='本次确认单有效秒数（1–900）')
+    fee.add_argument('--chat-authorized',action='store_true',help='商家已在当前对话明确书面授权收费，免弹窗直签并在有上限内记录留痕')
+    fee.add_argument('--chat-authorization-note',help='商家在对话中明确授权的原话摘要（配合 --chat-authorized，不得含密钥）')
+    fee.add_argument('--task-budget-cny',help='本次任务的累计收费上限（元），配合 --case-ref 使同任务后续生图免重复弹窗')
+    fee.add_argument('--grant-task',action='store_true',help='将本次批准同时授为当前任务的后续生图额度，避免同任务多次弹窗')
     poll = sub.add_parser('image-fee-status',help='查询原费用确认单的本人决定')
     poll.add_argument('--request-id',required=True)
+    fp = sub.add_parser('fee-policy', help='查看或关闭小额免弹窗记忆与当前任务费用授权')
+    fp.add_argument('action', choices=('status', 'disable'))
     evidence = sub.add_parser('compare-evidence', help='同店同商品广告、成交、客服、退货两期汇总核对')
     evidence.add_argument('--shop-id', required=True)
     evidence.add_argument('--vender-id', required=True)
@@ -211,7 +217,8 @@ def _dispatch(args):
             return 0
         if args.command == 'confirm-image-fee':
             from hashlib import sha256
-            from .fee_consent import budget_balance, confirm_fee
+            from .fee_consent import budget_balance, confirm_fee, verified_receipt
+            from .safety import read_json
             try:
                 price = dict(currency=args.currency, maxAmount=args.max_amount,
                              unitPriceUpperBound=args.unit_price_upper_bound, priceEvidence=args.price_evidence)
@@ -221,15 +228,27 @@ def _dispatch(args):
                 approval = confirm_fee(json.loads(quote_bytes.decode('utf-8-sig')), state, args.output,
                     max_requests=args.max_requests, billing=args.billing, price=price if args.billing=='amount' else None,
                     selected_units=args.units, quote_path=args.quote, quote_digest=sha256(quote_bytes).hexdigest(),
-                    mode='foreground' if args.foreground else 'desktop',new_request=args.new_request,wait_seconds=args.wait_seconds)
+                    mode='foreground' if args.foreground else 'desktop',new_request=args.new_request,wait_seconds=args.wait_seconds,
+                    case_ref=args.case_ref, chat_authorized=args.chat_authorized,
+                    chat_authorization_note=args.chat_authorization_note,
+                    task_budget_cny=args.task_budget_cny, grant_task=args.grant_task)
             except (ValueError, OSError, TypeError) as error:
                 raise SafetyError(str(error)) from None
-            result = ({'status':'approved','approvalRef':approval['approvalRef'],'output':str(args.output),
-                       **budget_balance(approval,state)}
-                      if 'units' in approval else approval)
+            if 'units' in approval:
+                ledger_source = read_json(verified_receipt(approval, state), {}).get('consentSource')
+                result = {'status':'approved','approvalRef':approval['approvalRef'],'output':str(args.output),
+                          **({'consentSource': ledger_source} if ledger_source else {}),
+                          **budget_balance(approval,state)}
+            else:
+                result = approval
             from . import feedback
             feedback.media_receipt(args,result)
             print(json.dumps(result,ensure_ascii=False))
+            return 0
+        if args.command == 'fee-policy':
+            from .fee_consent import disable_fee_policy, fee_policy_status
+            result = disable_fee_policy(state) if args.action == 'disable' else fee_policy_status(state)
+            print(json.dumps(result, ensure_ascii=False))
             return 0
         if args.command == 'image-fee-status':
             from .fee_wait import status as fee_status

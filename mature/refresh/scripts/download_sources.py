@@ -165,11 +165,28 @@ def fetch_reference_angles(run, context, job_config, max_per_product):
     headers = {"Referer": "https://item.jd.com/", "User-Agent": "Mozilla/5.0 (Windows NT; Win64; x64)"}
     saved = 0
     for pid, info in (context.get("products") or {}).items():
-        for idx, item in enumerate((info.get("siblingCarouselUrls") or [])[:max_per_product], 1):
+        siblings = sorted(
+            (info.get("siblingCarouselUrls") or []),
+            key=lambda row: (int(row.get("position") or 99), str(row.get("url") or "")),
+        )
+        for item in siblings[:max_per_product]:
             dest = ref_dir / f"{pid}-pos{item['position']}-{item['sourceKey'][:8]}.img"
+            meta_path = dest.with_suffix(".source.json")
             if dest.exists() and dest.stat().st_size > 0:
-                saved += 1
-                continue
+                try:
+                    with Image.open(dest) as img:
+                        img.verify()
+                    if not meta_path.exists():
+                        raw = dest.read_bytes()
+                        common.save_json(meta_path, {
+                            "productId": int(pid), "position": int(item["position"]),
+                            "requestedUrl": item["url"], "originalUrl": item["absoluteUrl"],
+                            "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw),
+                        })
+                    saved += 1
+                    continue
+                except Exception:
+                    dest.unlink(missing_ok=True)
             probe = {"currentUrl": item["url"], "absoluteUrl": item["absoluteUrl"]}
             for url in candidate_urls(probe, job_config):
                 try:
@@ -183,6 +200,11 @@ def fetch_reference_angles(run, context, job_config, max_per_product):
                     with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as out:
                         out.write(content)
                     os.replace(out.name, dest)
+                    common.save_json(meta_path, {
+                        "productId": int(pid), "position": int(item["position"]),
+                        "requestedUrl": item["url"], "originalUrl": url,
+                        "sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content),
+                    })
                     saved += 1
                     break
                 except Exception:
@@ -194,7 +216,7 @@ def main(argv):
     if len(argv) < 2:
         raise SystemExit("usage: download_sources.py <run_dir> [--reference-angles N] [productId ...]")
     run = Path(argv[1]).resolve()
-    ref_angles = 0
+    ref_angles = None
     product_args = []
     idx = 2
     while idx < len(argv):
@@ -209,6 +231,10 @@ def main(argv):
         product_args.append(argv[idx])
         idx += 1
     job_config = common.load_job(run)
+    if ref_angles is None:
+        ref_angles = int(job_config.get("referenceAngles") or 0)
+        if not 0 <= ref_angles <= 5:
+            raise SystemExit("job.json referenceAngles must be between 0 and 5")
     plan = common.load_json(run / "plan-batch.json")
     if not plan:
         raise SystemExit("missing plan-batch.json; run build_plan.py first")
