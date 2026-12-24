@@ -553,7 +553,7 @@ def generate(run, args):
         if original_prompt is None and isinstance(supplied, str):
             supplied = supplied.strip()
         if record.get("attempts") != 0 and record.get("prompt") and supplied and record["prompt"] != supplied:
-            raise ValueError("图片已有原请求回执；修改设计须作为明确的重做任务")
+            raise ValueError("图片已有原请求回执；修改设计须作为明确的重做任务（请用 new_job.py 新建仅含目标商品与图位的独立任务目录，写入修订提示词后重新报价）")
     if not chosen.intersection(pending) and not args.quote_only and not selected.get('approvedSample'):
         if any(ledger[key]['status'] not in ('succeeded','rejected') for key in chosen):
             print(json.dumps(generation_status(run, chosen), ensure_ascii=False))

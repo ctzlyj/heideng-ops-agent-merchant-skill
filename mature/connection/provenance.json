@@ -13,7 +13,7 @@
     },
     "app/browser_auth.py": {
       "upstreamSha256": "b8377e77716588c906337c1d3d7e4aca7e897d5fde3f9eb82c38c06ec938dbaa",
-      "sha256": "56c0af050f9f4942ee40c3fdf0be38eb1e6bf1e9e055cee25c13dd75f06400bf",
+      "sha256": "11baa0d1b648d01899a85f318e28c57f7dad67430c44d9de29773179e0811526",
       "adapted": true
     },
     "app/redaction.py": {
@@ -28,7 +28,7 @@
     },
     "app/shoplib.py": {
       "upstreamSha256": "3302e5f77efe076313b2d18f5bc8c41eedda3164e9835c6d1a466b704c48e1b2",
-      "sha256": "fd38e3fac47efc42b673b73ad546cddc5df73621f188d935565d1123eeb6731c",
+      "sha256": "9a03db11d207b8283ef8583d70429a4e0931f9ce8156f42e92a4969405d500b2",
       "adapted": true
     },
     "app/static/index.html": {
@@ -40,7 +40,7 @@
       "upstreamCommit": "4fc838b960e79a3833e3b58408f161222e2693db",
       "upstreamPath": "scripts/linker.py",
       "upstreamSha256": "657c595805a467579e2da7541c713710a72728eef66b765247580ac17ffe862d",
-      "sha256": "f0f0638e8391163f0a9b988ec95eb1abe98127d0a5853b108f28d58fd1afb069",
+      "sha256": "36635b7763ffa11a74662baf96f2f564ebf4648a8b7bc19591c8d61347dcf48e",
       "adapted": true
     },
     "scripts/browser_bridge.py": {
@@ -73,8 +73,8 @@
     "app/pop_connection.py": {
       "upstreamCommit": "e292b55a4dc3150aa30d46206d119b80ab3b0d44",
       "upstreamPath": "app/pop_connection.py",
-      "upstreamSha256": "53eb0d88440f4818438fff5c1512162a3d0ea606272be44182b03fb5a237e269",
-      "sha256": "53eb0d88440f4818438fff5c1512162a3d0ea606272be44182b03fb5a237e269",
+      "upstreamSha256": "3b8552e2468ff57e0b1b86405f9a8800e5db1e12c5912160daf5281397f8417c",
+      "sha256": "3b8552e2468ff57e0b1b86405f9a8800e5db1e12c5912160daf5281397f8417c",
       "adapted": false
     }
   },

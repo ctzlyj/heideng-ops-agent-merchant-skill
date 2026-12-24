@@ -118,4 +118,6 @@ python -B scripts/merchant.py run connection -- ensure-shop --shop "官方完整
 
 多家店分别沿用原店名、Profile 与 jobId。网页已登录时执行 `login-completed --job-id <原号>`，只对原标签重新核验。已进入首页但找不到唯一店名时先展开当前店铺卡片，再沿同一任务复查。宿主桥接时持续处理动作直到收到关闭回执。自管浏览器使用完整超时预算，不另起登录。
 
-任务丢失时，先 `ensure-shop --shop <原称> --profile <原Profile> --resume --job-id <原号>` 核对，结果 `released` 只说明已释放该笔旧请求，尚未取得授权，随后沿同店继续。也可以在商家已明确允许时使用同店 `--resume` 或 `--fresh`。没有在途进程、无有效回执且原 Profile 已不存在或官方明确返回 auth_missing，才可结束旧请求。未知回调、官方回执待核、权限错误或网络失败均不能作为重新提交的依据。不删除 Profile，不重置其他店铺。
+任务丢失时，先 `ensure-shop --shop <原称> --profile <原Profile> --resume --job-id <原号>` 核对，结果 `released` 只说明已释放该笔旧请求，尚未取得授权，随后沿同店继续。也可以在商家已明确允许时使用同店 `--resume` 或 `--fresh`。没有在途进程、无有效回执且原 Profile 已不存在或官方明确返回 auth_missing，才可结束旧请求。若 OAuth 等待超时暂停并返回 `callback_unknown`（且原任务没有官方完成记录），同样可用同一条精确对账命令 `ensure-shop --shop <原称> --profile <原Profile> --resume --job-id <原号>`；仅当确认无在途进程、无官方完成记录且官方实时核店明确返回 `auth_missing` 时才会安全释放旧请求（网络失败、超时、权限错误或已存在有效凭据均保留暂停）。官方回执待核（`native_receipt_pending`）、权限错误或网络失败均不能作为重新提交的依据。不删除 Profile，不重置其他店铺。
+
+在京准通、商智或后台页面需要打开商家专用浏览器做只读下钻前，先向商家说明打开浏览器的用途与预计次数并取得确认，用完即关闭；若同类批量接口连续返回业务 400 或空数据，立即停止试探并告知结果，不得在未沟通情况下反复拉起店铺浏览器。

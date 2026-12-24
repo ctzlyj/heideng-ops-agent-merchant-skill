@@ -51,20 +51,24 @@ class BrowserAuthJob:
         self._last_workspace_signal=0
         self._worker_thread = None
         self._cleanup_failed = False
+        self.cleanup_issues = []
 
     def to_dict(self):
-        return safe_value({'id': self.id, 'profile': self.profile, 'shopName': self.shop_name,
-                           'expectVenderId': self.expect_vender_id, 'status': self.status,
-                           'stage': self.stage, 'message': self.message, 'identity': self.identity,
-                           'provider': self.browser_config.get('provider','host'), 'substage':self.substage,
-                           'desktopShortcut': self.desktop_shortcut,
-                           'browserProfileDir': str(getattr(self.browser, 'profile_directory', '') or ''),
-                           'error': self.error, 'errorKind': self.error_kind,
-                           'browserChannel': getattr(self.browser, 'profile_channel', '') or '',
-                           'browserSelectionReason': getattr(self.browser, 'profile_channel_reason', '') or '',
-                           'budgetRemainingSeconds': max(0, int(self.connection_deadline-time.monotonic())) if self.connection_deadline is not None else None,
-                           'startedAt': int(self.started_at * 1000),
-                           'finishedAt': int(self.finished_at * 1000) if self.finished_at else None})
+        data = {'id': self.id, 'profile': self.profile, 'shopName': self.shop_name,
+                'expectVenderId': self.expect_vender_id, 'status': self.status,
+                'stage': self.stage, 'message': self.message, 'identity': self.identity,
+                'provider': self.browser_config.get('provider','host'), 'substage':self.substage,
+                'desktopShortcut': self.desktop_shortcut,
+                'browserProfileDir': str(getattr(self.browser, 'profile_directory', '') or ''),
+                'error': self.error, 'errorKind': self.error_kind,
+                'browserChannel': getattr(self.browser, 'profile_channel', '') or '',
+                'browserSelectionReason': getattr(self.browser, 'profile_channel_reason', '') or '',
+                'budgetRemainingSeconds': max(0, int(self.connection_deadline-time.monotonic())) if self.connection_deadline is not None else None,
+                'startedAt': int(self.started_at * 1000),
+                'finishedAt': int(self.finished_at * 1000) if self.finished_at else None}
+        if self.cleanup_issues:
+            data['cleanupIssues'] = list(self.cleanup_issues)
+        return safe_value(data)
 
     def start(self):
         if self._worker_thread and self._worker_thread.is_alive():
@@ -85,12 +89,15 @@ class BrowserAuthJob:
         finally:
             if self._shutdown_requested.is_set() and not self._cancelled.is_set() and self.status != 'success':
                 try:self._settle_shutdown()
-                except Exception:self._cleanup_failed=True
+                except Exception as exc:
+                    self._cleanup_failed=True
+                    self.cleanup_issues.append('shutdown_settle:' + type(exc).__name__)
             if self.browser and (self.status == 'success' or self._cancelled.is_set() or self._shutdown_requested.is_set()):
                 try:
                     self.browser.close()
-                except Exception:
+                except Exception as exc:
                     self._cleanup_failed=True
+                    self.cleanup_issues.append('browser_close:' + type(exc).__name__)
 
     def phase_deadline(self, duration):
         deadline=time.monotonic()+duration
@@ -134,10 +141,14 @@ class BrowserAuthJob:
         if callable(interrupt):interrupt()
         thread=self._worker_thread
         if thread is not None:thread.join(timeout=timeout)
+        if thread is not None and thread.is_alive() and 'worker_alive' not in self.cleanup_issues:
+            self.cleanup_issues.append('worker_alive')
         complete = (thread is None or not thread.is_alive()) and not self._cleanup_failed
         monitor = getattr(self.login, '_monitor_thread', None)
         if isinstance(monitor, threading.Thread):
             monitor.join(timeout=max(0, end-time.monotonic()))
+            if monitor.is_alive() and 'monitor_alive' not in self.cleanup_issues:
+                self.cleanup_issues.append('monitor_alive')
             complete = complete and not monitor.is_alive()
         if (complete and self._proof_saved and thread is not None and self.status in ('failed','cancelled')
                 and self.login is None and not self.oauth_navigation_attempted):

@@ -47,11 +47,11 @@ def parse_args(argv):
             wait_minutes = float(argv[index + 1])
             index += 2
             continue
-        if item in ("--progress", "--sample", "--reconcile-uploads", "--publish-existing"):
+        if item in ("--progress", "--sample", "--preupload-qa", "--reconcile-uploads", "--publish-existing"):
             if operation:
                 raise ValueError("请为本次续办选择一个动作")
             operation = item
-            if item != "--publish-existing":
+            if item not in ("--publish-existing", "--preupload-qa"):
                 pids.append(item)
             if item == "--sample":
                 pids.append(argv[index + 1])
@@ -61,7 +61,8 @@ def parse_args(argv):
         pids.append(item)
         index += 1
     if operation:
-        allowed = {"--progress": ["report"], "--sample": ["compare"], "--reconcile-uploads": ["upload"],
+        allowed = {"--progress": ["report"], "--sample": ["compare"], "--preupload-qa": ["compare"],
+                   "--reconcile-uploads": ["upload"],
                    "--publish-existing": ["upload", "patch", "verify", "report"]}[operation]
         if start_from or (explicit_steps and steps != allowed):
             raise ValueError("所选续办动作与步骤不一致")

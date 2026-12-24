@@ -41,15 +41,49 @@ def slot_label(group_id, position):
     return "颜色组%s 位%s" % (group_id[-5:], position)
 
 
+RESAMPLE = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
+
+
+def fit_pair_for_display(before_image, after_image):
+    """Align before/after display copies to a shared display height without altering originals."""
+    orig_before = before_image.size
+    orig_after = after_image.size
+    if orig_before == orig_after:
+        return before_image, after_image, orig_before, orig_after
+    bh, ah = orig_before[1], orig_after[1]
+    if min(bh, ah) >= 800:
+        target_h = min(bh, ah, 1024)
+    else:
+        target_h = min(max(bh, ah), 1024)
+
+    def scale_to_height(image):
+        if image.height == target_h:
+            return image
+        new_w = max(1, round(image.width * target_h / image.height))
+        return image.resize((new_w, target_h), RESAMPLE)
+
+    return scale_to_height(before_image), scale_to_height(after_image), orig_before, orig_after
+
+
 def detail_row(label, before_path, after_path):
     with Image.open(before_path) as before_img:
         before_image = before_img.convert("RGB")
     with Image.open(after_path) as after_img:
         after_image = after_img.convert("RGB")
+    orig_before, orig_after = before_image.size, after_image.size
     for image in (before_image, after_image):
         if image.width > DETAIL_W:
             image.thumbnail((DETAIL_W, DETAIL_W * 4))
-    return label, before_image, after_image
+    if before_image.width != after_image.width and min(before_image.width, after_image.width) > 0:
+        target_w = min(before_image.width, after_image.width)
+        before_image = before_image.resize(
+            (target_w, max(1, round(before_image.height * target_w / before_image.width))), RESAMPLE
+        ) if before_image.width != target_w else before_image
+        after_image = after_image.resize(
+            (target_w, max(1, round(after_image.height * target_w / after_image.width))), RESAMPLE
+        ) if after_image.width != target_w else after_image
+    dim_note = f"（原 {orig_before[0]}×{orig_before[1]} → 新 {orig_after[0]}×{orig_after[1]}）"
+    return label + " " + dim_note, before_image, after_image
 
 
 def build_detail_compare(run, product, comparisons, font, font_note):
@@ -178,13 +212,15 @@ def main(argv):
                 before_image = before_img.convert("RGB")
             with Image.open(after_path) as after_img:
                 after_image = after_img.convert("RGB")
+            before_disp, after_disp, orig_before, orig_after = fit_pair_for_display(before_image, after_image)
             group = str(position.get("group") or "default")
             slot_pos = position.get("position") if position.get("position") is not None else "pos1"
+            size_note = f"（原 {orig_before[0]}×{orig_before[1]} → 新 {orig_after[0]}×{orig_after[1]}）"
             rows.append(
                 (
-                    slot_label(group, slot_pos) + " · " + stage,
-                    before_image,
-                    after_image,
+                    slot_label(group, slot_pos) + " · " + stage + " " + size_note,
+                    before_disp,
+                    after_disp,
                 )
             )
             if args.sample:
@@ -248,31 +284,31 @@ def main(argv):
             thumbs.append((before_thumb, after_thumb))
         overview_rows.append((pid, title, thumbs, rows[0][0]))
 
-    if (args.sample and overview_rows) or 1 < len(overview_rows) <= 60:
+    def save_overview_sheet(chunk, out_path, title_suffix=""):
         label_w = 430
         row_h = (
             max(
                 max(before.height, after.height)
-                for _, _, thumbs, _ in overview_rows
+                for _, _, thumbs, _ in chunk
                 for before, after in thumbs
             )
             + 8
         )
         row_h = max(row_h, 60)
         pair_w = THUMB * 2 + 6
-        canvas_w = MARGIN * 2 + label_w + max(len(row[2]) for row in overview_rows) * pair_w
-        canvas_h = 46 + len(overview_rows) * row_h
+        canvas_w = MARGIN * 2 + label_w + max(len(row[2]) for row in chunk) * pair_w
+        canvas_h = 46 + len(chunk) * row_h
         canvas = Image.new("RGB", (canvas_w, canvas_h), "white")
         draw = ImageDraw.Draw(canvas)
         draw.text(
             (MARGIN, 10),
-            "%s %d 条商品主图对照（左原图 右本地成图；买家端未核验）"
-            % (identity["shopName"], len(overview_rows)),
+            "%s %d 条商品主图对照%s（左原图 右本地成图；买家端未核验）"
+            % (identity["shopName"], len(chunk), title_suffix),
             fill="black",
             font=font,
         )
         y = 46
-        for pid, title, thumbs, first_slot in overview_rows:
+        for pid, title, thumbs, first_slot in chunk:
             draw.text(
                 (MARGIN, y + 6), "%d %s" % (pid, title[:22]), fill="#333333", font=font_small
             )
@@ -295,14 +331,19 @@ def main(argv):
                 x += pair_w
             y += row_h
             draw.line([(MARGIN, y), (canvas_w - MARGIN, y)], fill="#dddddd")
+        canvas.save(out_path, "PNG")
+        print("overview saved:", out_path, canvas.size)
+
+    if (args.sample and overview_rows) or 1 < len(overview_rows) <= 60:
         out = run / (f"sample-{args.sample}-products.png" if args.sample else "all-links-overview.png")
-        canvas.save(out, "PNG")
-        print("overview saved:", out, canvas.size)
+        save_overview_sheet(overview_rows, out)
     elif len(overview_rows) > 60:
-        print(
-            "overview skipped: %d products would need an unusable canvas; "
-            "per-product comparisons are complete" % len(overview_rows)
-        )
+        page_size = 30
+        total_pages = (len(overview_rows) + page_size - 1) // page_size
+        for page_idx in range(total_pages):
+            chunk = overview_rows[page_idx * page_size:(page_idx + 1) * page_size]
+            out = run / f"all-links-overview-p{page_idx + 1}.png"
+            save_overview_sheet(chunk, out, title_suffix=f" 第{page_idx + 1}/{total_pages}页")
 
 
 if __name__ == "__main__":

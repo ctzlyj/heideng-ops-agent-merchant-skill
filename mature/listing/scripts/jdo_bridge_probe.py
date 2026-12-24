@@ -134,11 +134,14 @@ def bridge_status(*, exe, python, runtime_ok):
         return {'available': True, 'affected': [], 'unaffected': UNAFFECTED, 'userMessage': ''}
     if not exe:
         step = '先完成「京麦 CLI 店铺连接」安装官方京麦 CLI。'
+        reason = ''
     elif not python:
-        step = '让助手为你安装 Python 3.12（官方安装包或应用商店均可）；公司电脑如果被拦截安装，请联系 IT 放行，或把这条提示发给 Skill 维护人。'
+        reason = '原因：本地缺少可用的 Python 3.12 解释器（并非京东平台限流或接口故障）。\n'
+        step = '让助手为你安装 Python 3.12（官方安装包或应用商店均可），或将环境变量 HEIDENG_MERCHANT_PYTHON312 / JDO_PYTHON312 指向本机真实 Python 3.12 可执行文件后重试；公司电脑如被拦截安装请联系 IT 放行。'
     else:
+        reason = ''
         step = '把这条提示发给 Skill 维护人，由他适配当前京麦 CLI 版本。'
-    msg = ('受影响的操作：' + '、'.join(AFFECTED) + '这类大请求暂时不能做。\n'
+    msg = (reason + '受影响的操作：' + '、'.join(AFFECTED) + '这类大请求暂时不能做。\n'
            '不受影响：' + '、'.join(UNAFFECTED) + '，以及其他只读和小请求，可以照常使用。\n'
            '下一步：' + step)
     return {'available': False, 'affected': AFFECTED, 'unaffected': UNAFFECTED, 'userMessage': msg}

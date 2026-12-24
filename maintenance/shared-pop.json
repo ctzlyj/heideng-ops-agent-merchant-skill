@@ -63,7 +63,7 @@
         },
         "heideng_merchant/refresh_selection.py": {
           "source": "scripts/pop_refresh/refresh_selection.py",
-          "sha256": "4bab408a9bfd9fc1666e39488b0c4a08c6c2c989d5983a3f642c65ea3d468184"
+          "sha256": "f42669553f7bf4e77dc0739bd1ffc61b943a07cd76d43bff0719e41571df1935"
         },
         "tests/test_shared_refresh_entry.py": {
           "source": "tests/test_shared_refresh_entry.py",
@@ -285,7 +285,7 @@
         },
         "mature/connection/app/pop_connection.py": {
           "source": "app/pop_connection.py",
-          "sha256": "53eb0d88440f4818438fff5c1512162a3d0ea606272be44182b03fb5a237e269"
+          "sha256": "3b8552e2468ff57e0b1b86405f9a8800e5db1e12c5912160daf5281397f8417c"
         },
         "tests/connection_contract.py": {
           "source": "tests/connection_contract.py",

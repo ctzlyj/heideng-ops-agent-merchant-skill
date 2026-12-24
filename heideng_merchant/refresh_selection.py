@@ -12,7 +12,7 @@ from .refresh_storage import file_sha, read_json, configure_design
 
 def register_selection(parser):
     parser.add_argument('--main-selection', choices=('per-link','all-groups','sku','remaining-colors'),
-                        help='首图范围：每商品一组、所有图组、指定 SKU 或原批其余颜色组')
+                        help='首图第 1 位范围：每商品一组、所有图组、指定 SKU 或原批其余颜色组（轮播第 2 位及以后请省略此参数并传 --main-positions）')
 
 
 def digest(value):
@@ -75,7 +75,7 @@ def configure(job, args):
             job['imageDesign'] = design
         return
     if args.scope not in ('main', None) or job['mainPositions'] not in ([], [1]):
-        raise ValueError('首图选择仅适用于主图第 1 位')
+        raise ValueError('首图选择（--main-selection）仅适用于主图第 1 位；若要处理轮播第 2 位及以后图位，请省略 --main-selection，直接传 --scope main --main-positions 2,3,4,5')
     if (mode == 'sku') != bool(args.sku_id) or (mode == 'remaining-colors') != bool(args.from_main_run):
         raise ValueError('指定 SKU 需要 --sku-id，其余颜色组需要 --from-main-run')
     if args.max_images is not None and args.max_images < 0:
@@ -121,7 +121,7 @@ def configure(job, args):
             spec['sourceByProduct'] = {p: sources[p] for p in chosen if p in sources}
         spec.update(fromRun=str(parent), parentPlanSha256=file_sha(parent / 'plan-batch.json'))
     if not chosen and not args.copy_batch_report:
-        raise ValueError('指定真实商品、搬家报告或原主图批次以冻结范围')
+        raise ValueError('请指定 --products <SPU列表>、--copy-batch-report 或 --from-main-run 以冻结本次商品范围')
     spec.update(configure_design(job, args))
     if args.approved_sample:
         photo = args.approved_sample.resolve()

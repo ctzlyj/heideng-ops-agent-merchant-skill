@@ -115,18 +115,35 @@ def close_embedded_server() -> None:
     global _EMBEDDED_HTTPD, _EMBEDDED_THREAD
     httpd, thread = _EMBEDDED_HTTPD, _EMBEDDED_THREAD
     snapshot=None
-    if httpd is not None:
-        job=httpd.RequestHandlerClass.manager.current()
-        if job is not None:
-            cleanup=job.shutdown()
-            worker=getattr(job,'_worker_thread',None)
-            if not cleanup and (job.status!='success' or worker is None or worker.is_alive()):
-                raise RuntimeError('本任务资源收尾未完成；不能声明已退出或重新授权。')
-            snapshot={**job.to_dict(),'cleanupComplete':cleanup}
-        httpd.shutdown();httpd.server_close()
-    _EMBEDDED_HTTPD = _EMBEDDED_THREAD = None
-    if thread is not None:
-        thread.join(timeout=5)
+    cleanup_error=None
+    stop_service=True
+    try:
+        if httpd is not None:
+            job=httpd.RequestHandlerClass.manager.current()
+            if job is not None:
+                cleanup=job.shutdown()
+                worker=getattr(job,'_worker_thread',None)
+                worker_stopped=worker is not None and not worker.is_alive()
+                if not cleanup and (job.status!='success' or not worker_stopped):
+                    raw_issues = getattr(job, 'cleanup_issues', None)
+                    issues = [str(item) for item in raw_issues if item] if isinstance(raw_issues, (list, tuple)) else []
+                    detail = f'（{"、".join(issues)}）' if issues else ''
+                    stop_service = worker_stopped
+                    cleanup_error = RuntimeError(f'本任务资源收尾未完成{detail}；不能声明已退出或重新授权。')
+                else:
+                    snapshot={**job.to_dict(),'cleanupComplete':cleanup}
+    finally:
+        if stop_service:
+            if httpd is not None:
+                try:
+                    httpd.shutdown()
+                finally:
+                    httpd.server_close()
+            _EMBEDDED_HTTPD = _EMBEDDED_THREAD = None
+            if thread is not None:
+                thread.join(timeout=5)
+    if cleanup_error is not None:
+        raise cleanup_error
     return snapshot
 
 
@@ -398,8 +415,17 @@ def _reconcile_original(pending, query, shop_name, vender_id, *, exact_task=Fals
                 'jobId':pending['jobId'],'identity':identity,'reconciledOriginal':True}
     except sl.VerifyError as exc:
         kind = 'native_receipt_pending' if 'native_receipt_pending' in (pending.get('outcome'),exc.kind) else 'callback_unknown'
-        return {'ok':False,'status':'paused','errorKind':kind,'profile':original,'jobId':pending['jobId'],
-                'message':exc.message,'retryAllowed':False}
+        result = {'ok':False,'status':'paused','errorKind':kind,'profile':original,'jobId':pending['jobId'],
+                  'message':exc.message,'retryAllowed':False}
+        if kind == 'callback_unknown' and pending.get('authorizationRequestId'):
+            proof = sl._proof_data()['profiles'].get(original) or {}
+            if proof.get('nativeCompleted') is not True:
+                result['nextAction'] = (
+                    f'如商家未在授权页点击确认且已超时，可执行 ensure-shop --shop "{pending.get("query") or query}" '
+                    f'--profile {original} --resume --job-id {pending["jobId"]}；'
+                    '确认无在途进程且官方核店返回未授权后可安全收尾旧请求。'
+                )
+        return result
 
 
 def _original_receipt(pending, query):
@@ -433,6 +459,22 @@ def _cli_idle():
     except (OSError,subprocess.SubprocessError):return False
 
 
+def _connector_job_absent(pending):
+    info=server_info()
+    if not info:
+        # A timeout must not be mistaken for a stopped connector.
+        import socket
+        try:
+            with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:probe.bind(('127.0.0.1',DEFAULT_PORT))
+        except OSError:return False
+        return True
+    if Path(info.get('appDir') or '').resolve()!=APP_DIR.resolve():return False
+    status,answer=http_json('/api/job',token=get_token())
+    if status!=200 or answer.get('ok') is not True or 'job' not in answer:return False
+    job=answer['job']
+    return job is None or (job.get('id')==pending.get('jobId') and job.get('status') not in ('starting','waiting','verifying'))
+
+
 def _lost_job(pending):
     if pending.get('outcome') in ('callback_unknown','native_receipt_pending','local_cli_timeout'):return False
     info=server_info()
@@ -453,7 +495,8 @@ def _prove_empty(pending):
     if not _lost_job(pending) or not _cli_idle():return False
     def no_evidence():
         proof=sl._proof_data()['profiles'].get(profile) or {}
-        return (not proof or (proof.get('jobId')==pending['jobId'] and proof.get('status')=='pending'
+        allowed_status=('pending','rejected') if pending.get('outcome')=='mismatch' else ('pending',)
+        return (not proof or (proof.get('jobId')==pending['jobId'] and proof.get('status') in allowed_status
                 and not proof.get('slotVerified') and not proof.get('nativeCompleted')))
     def unbound():
         entry=sl.load_registry()['profiles'].get(profile) or {}
@@ -470,8 +513,38 @@ def _prove_empty(pending):
     return no_evidence() and unbound() and _lost_job(pending) and _cli_idle()
 
 
+def _prove_verified_empty_callback(pending):
+    profile=pending['profile']
+    if pending.get('outcome')!='callback_unknown' or pending.get('processRunning') is not False:return False
+    if not _connector_job_absent(pending) or not _cli_idle():return False
+    def no_evidence():
+        proof=sl._proof_data()['profiles'].get(profile) or {}
+        return (not proof or (proof.get('jobId')==pending['jobId'] and proof.get('status')=='pending'
+                and not proof.get('slotVerified') and not proof.get('nativeCompleted')))
+    def unbound():
+        entry=sl.load_registry()['profiles'].get(profile) or {}
+        return (not entry or entry.get('status')=='error' and not any(entry.get(k) for k in
+                ('venderId','shopId','lastVerifiedAt','linkedAt','aliasOf')))
+    if not no_evidence() or not unbound():return False
+    if not sl.PROFILE_RE.fullmatch(profile) or profile=='default':return False
+    if profile in sl.list_disk_profiles():
+        try:sl.verify_profile(profile)
+        except sl.VerifyError as exc:
+            if exc.kind!='auth_missing':return False
+        else:return False
+    elif not sl.jdo_home().is_dir():return False
+    return no_evidence() and unbound() and _connector_job_absent(pending) and _cli_idle()
+
+
 def _release_if_empty(pending):
     if pop_connection.release_lost(sl,pending,lambda:_prove_empty(pending)):
+        sl.clear_pending(pending['jobId'])
+        return True
+    return False
+
+
+def _release_verified_empty_callback(pending):
+    if pop_connection.release_verified_empty_callback(sl,pending,lambda:_prove_verified_empty_callback(pending)):
         sl.clear_pending(pending['jobId'])
         return True
     return False
@@ -504,6 +577,11 @@ def _cmd_ensure_shop(a, wait_timeout=None):
         # This selects one original task, even when the store name has multiple candidates.
         # Do not scan other profiles, start a login, or turn this choice into a name alias.
         if _original_receipt(pending, a.shop) is None:
+            if (pending.get('outcome') == 'callback_unknown' and not getattr(a, 'no_auth', False)
+                    and pending.get('authorizationRequestId') and _release_verified_empty_callback(pending)):
+                return dict(ok=True,status='released',stage='reconciled',profile=original,jobId=job_id,
+                            retryAllowed=True,
+                            message='已核实原未知回调无官方完成记录、无在途进程且官方核店明确返回未授权，旧请求已收尾。可继续同店连接。')
             return {'ok':False,'status':'paused','errorKind':'original_receipt_unverified','profile':original,
                     'jobId':job_id,'message':'原任务尚无可核验的本目录官方完成记录。','retryAllowed':False}
         return _reconcile_original(pending, a.shop, pending.get('shopName'), pending.get('venderId'), exact_task=True)
@@ -576,6 +654,13 @@ def _cmd_ensure_shop(a, wait_timeout=None):
         browser_identity = pending.get('browserShopIdentity') or {
             'shopName': pending['shopName'], 'venderId': pending.get('venderId', '')}
         shop_name = confirmed_name
+        if pending.get('authorizationRequestId'):
+            if not _release_if_empty(pending):
+                return dict(ok=False,status='paused',errorKind='result_unknown',jobId=pending.get('jobId'),
+                            profile=pending.get('profile'),retryAllowed=False,
+                            message='尚不能确认原不匹配任务已退出且无有效凭据，保留原请求，未再次发起授权。')
+            if profile == pending.get('profile'):
+                profile = pending.get('requestedProfile') or sl.suggest_profile_name(q, sl.list_disk_profiles())
     elif same_query and pending.get('confirmedShopName'):
         shop_name = pending['confirmedShopName']
         browser_identity = pending['browserShopIdentity']

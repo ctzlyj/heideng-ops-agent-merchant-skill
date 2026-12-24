@@ -224,21 +224,78 @@ def port_owner(port: int):
     return pid, name
 
 
+def _win32_parent_pids():
+    """Read the Windows process table via Toolhelp32 in milliseconds without PowerShell."""
+    if os.name != 'nt':
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    TH32CS_SNAPPROCESS = 0x00000002
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ('dwSize', wintypes.DWORD),
+            ('cntUsage', wintypes.DWORD),
+            ('th32ProcessID', wintypes.DWORD),
+            ('th32DefaultHeapID', ctypes.c_void_p),
+            ('th32ModuleID', wintypes.DWORD),
+            ('cntThreads', wintypes.DWORD),
+            ('th32ParentProcessID', wintypes.DWORD),
+            ('pcPriClassBase', ctypes.c_long),
+            ('dwFlags', wintypes.DWORD),
+            ('szExeFile', wintypes.WCHAR * 260),
+        ]
+
+    try:
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        kernel32.Process32FirstW.restype = wintypes.BOOL
+        kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        kernel32.Process32NextW.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if not snap or snap == INVALID_HANDLE_VALUE:
+            return None
+        parents = {}
+        try:
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                parents[int(entry.th32ProcessID)] = int(entry.th32ParentProcessID)
+                ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+        finally:
+            kernel32.CloseHandle(snap)
+        return parents
+    except Exception:
+        return None
+
+
 def process_is_owned(candidate_pid, root_pid):
     """Prove parentage using numeric OS process metadata, never executable names."""
     if not isinstance(candidate_pid, int) or not isinstance(root_pid, int):
         return False
     seen = set()
+    win32_parents = _win32_parent_pids() if os.name == 'nt' else None
     while candidate_pid and candidate_pid not in seen and len(seen) < 32:
         if candidate_pid == root_pid:
             return True
         seen.add(candidate_pid)
+        if win32_parents is not None:
+            candidate_pid = win32_parents.get(candidate_pid)
+            continue
         try:
             if os.name == 'nt':
                 script = ('Get-CimInstance Win32_Process -Filter "ProcessId = ' + str(candidate_pid) +
                           '" | Select-Object -ExpandProperty ParentProcessId')
                 result = subprocess.run(['powershell', '-NoProfile', '-Command', script],
-                        capture_output=True, timeout=5, creationflags=CREATE_NO_WINDOW)
+                        capture_output=True, timeout=20, creationflags=CREATE_NO_WINDOW)
                 candidate_pid = int(decode_bytes(result.stdout).strip())
             else:
                 result = subprocess.run(['ps', '-o', 'ppid=', '-p', str(candidate_pid)],

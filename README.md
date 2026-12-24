@@ -1,4 +1,4 @@
-# 黑灯运营智能体 0.5.11 · 通用商家版
+# 黑灯运营智能体 0.5.12 · 通用商家版
 
 黑灯提供京东 POP 业务规则、案例、官方操作目录和可调用的本地 CLI。当前 Agent 负责理解意图与选择工具。目录之外可继续使用已获授权的原生工具、新接口和自定义工作流。无需更换模型，不要求一套固定的执行顺序。
 
@@ -22,6 +22,8 @@
 先核对当前宿主实际加载的目录。若宿主已发现共享安装，请复用，不要在多个搜索目录重复注册同一技能。新安装各自管理本地状态，保留已有店铺授权的归属。无法自动发现技能的 Agent 可直接读取 SKILL.md 或调用[本地 JSON 接口](references/agent-api.md)。只读发现不需要生图密钥。真实业务需要相应的店铺授权及运行环境。
 
 ## 多商品补图与费用确认
+
+0.5.12 修复店铺连接与批量主图刷新高频阻塞：Windows 回调进程归属改用 Win32 进程快照（毫秒级免 PowerShell 超时误报 `port_busy`）；修复口述简称命中店名不匹配后 `--resume --confirmed-shop-name` 死锁；为 OAuth 等待超时 `callback_unknown` 增加“无官方完成记录 + 无在途进程 + 官方核店确认 `auth_missing`”的精确对账释放出口；修复安全验证后新开工作台标签页被旧页阻塞及关闭浏览器取消授权导致收尾失败和内嵌服务端口泄漏，新增未开白/无权限授权页即时提示；主图对照图自动等比对齐展示尺寸、标注原图与成图实际像素并支持超 60 款分页总览，新增只读 `reference-context.json`（SKU 尺寸摘要与其余轮播角度图）、`download_sources.py --reference-angles` 与 `run_all.py --preupload-qa` 上传前质检入口，同时优化轮播位选择、单图重做与本地缺少 Python 3.12 提示文案并补充防变形与赠品保留经验规范。
 
 0.5.11 升级任务反馈与自动技术报告协议：全量事件与诊断报告自动附带当前已核验店铺编号（`shopId` / `venderId`），并同步更新[任务反馈说明](references/feedback.md)，便于内测排障与回访联系；仍不读取聊天原文、媒体、买家订单或账号凭据，随时可说“关闭黑灯任务反馈”停用。
 
@@ -97,7 +99,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 将下面这句话发给当前使用的 Agent。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.11 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，报告分类反馈状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.12 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，报告分类反馈状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -123,8 +125,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.11:refs/tags/v0.5.11
-git rev-parse --verify "refs/tags/v0.5.11^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.12:refs/tags/v0.5.12
+git rev-parse --verify "refs/tags/v0.5.12^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。

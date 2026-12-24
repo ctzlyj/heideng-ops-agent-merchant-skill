@@ -134,8 +134,8 @@
     },
     "scripts/jdo_bridge_probe.py": {
       "upstreamSha256": "69d5349f7285e53278bff76063e55875bbe724d7193c6a2fa3808fb6a79f4748",
-      "sha256": "69d5349f7285e53278bff76063e55875bbe724d7193c6a2fa3808fb6a79f4748",
-      "adapted": false
+      "sha256": "b3473685df1fbadc5785d40f8949c378f41fd3b8c940628044381870daff5077",
+      "adapted": true
     },
     "scripts/skill_paths.py": {
       "upstreamSha256": "fad29b7fc79a6694748765dc1b1feb0b7d479ba9569034037d0ae0a5143a4f38",

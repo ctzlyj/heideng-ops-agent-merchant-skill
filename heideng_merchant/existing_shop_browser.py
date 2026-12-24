@@ -93,7 +93,13 @@ class ExistingShopController(HostConnectionController):
     def _close(self):
         if not self.attached:return super()._close()
         try:
-            if self.page and not self.page.is_closed():self.page.close()
+            if self.page and not self.page.is_closed():
+                try:
+                    self.page.close()
+                except Exception as exc:
+                    msg = (type(exc).__name__ + ' ' + str(exc)).lower()
+                    if not ('closed' in msg and any(k in msg for k in ('target', 'page', 'context', 'browser'))):
+                        raise
         finally:
             if self._playwright:self._playwright.stop()
             self._playwright=self.context=self.page=None

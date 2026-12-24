@@ -374,24 +374,31 @@ class HostConnectionController:
                 self.activate_page()
             except PlaywrightError:
                 pass  # The tab may have closed or navigated during login.
-        url=self.page.url;host=(urlsplit(url).hostname or '').lower()
-        if host=='aq.jd.com' and urlsplit(url).path.startswith('/certified'):
-            return self._result({'loggedIn':False,'identity':{},'challenge':'account-risk-blocked','requiresUserAction':'请在京东商城 App 完成账号安全验证，再回到当前页面继续。'})
+        url=self.page.url if not self.page.is_closed() else ''
+        host=(urlsplit(url).hostname or '').lower()
         # Do not replace the current pending OAuth page with an unrelated workspace tab.
-        if host in {'passport.jd.com','open-oauth.jd.com'} and self.oauth_identity:
+        if not self.page.is_closed() and host in {'passport.jd.com','open-oauth.jd.com'} and self.oauth_identity:
             return self._result({'loggedIn':True,'identity':self.oauth_identity,'challenge':''})
         pages=[] if getattr(self,'external_shop',False) is True else getattr(self.context,'pages',[])
-        candidates=[self.page,*(p for p in reversed(pages if isinstance(pages,(list,tuple)) else []) if p is not self.page)]
+        open_pages=[p for p in reversed(pages if isinstance(pages,(list,tuple)) else []) if not p.is_closed()]
+        candidates=[p for p in (self.page,*(p for p in open_pages if p is not self.page)) if not p.is_closed()]
         for page in candidates:
-            if page.is_closed():continue
             parsed=urlsplit(page.url)
             if not _trusted_shop_page(page.url) or parsed.hostname=='passport.shop.jd.com':continue
             identity=page_identity(page)
             if identity:
                 self.page=page
                 return self._result({'loggedIn':True,'identity':identity,'challenge':''})
+        if self.page.is_closed() and open_pages:
+            self.page=open_pages[0]
+            url=self.page.url
+            host=(urlsplit(url).hostname or '').lower()
+        for page in candidates:
+            parsed=urlsplit(page.url)
+            if (parsed.hostname or '').lower()=='aq.jd.com' and parsed.path.startswith('/certified'):
+                return self._result({'loggedIn':False,'identity':{},'challenge':'account-risk-blocked','requiresUserAction':'请在京东商城 App 完成账号安全验证，再回到当前页面继续。'})
         result={'loggedIn':False,'identity':{},'challenge':''}
-        if host=='shop.jd.com' and urlsplit(url).path.rstrip('/')=='/jdm/home':
+        if not self.page.is_closed() and host=='shop.jd.com' and urlsplit(url).path.rstrip('/')=='/jdm/home':
             result['blocker']='workspace-identity-not-found'
             try:
                 clipped=self.page.evaluate('''() => [...document.querySelectorAll(SELECTORS)].some(el=>{
@@ -404,10 +411,15 @@ class HostConnectionController:
 
     def check_workspace_after_login(self):
         """The merchant reported completing login. Reuse the existing page if it did not redirect."""
-        if self.page is None or self.page.is_closed():
+        if self.page is None:
             return
-        observed=self._observe()
-        if observed.get('loggedIn') or observed.get('challenge'):return observed
+        if self.page.is_closed():
+            observed=self._observe()
+            if self.page is None or self.page.is_closed() or observed.get('loggedIn') or observed.get('challenge'):
+                return observed
+        else:
+            observed=self._observe()
+            if observed.get('loggedIn') or observed.get('challenge'):return observed
         current=urlsplit(self.page.url)
         if current.scheme!='https':return observed
         from playwright.sync_api import Error as PlaywrightError
@@ -450,6 +462,8 @@ class HostConnectionController:
         text=_page_text(self.page)
         if any(word in text for word in ('新增权限','额外付费','购买服务','开通付费')):
             return self._result({'challenge':'请在当前京东授权页核对新增权限或费用'})
+        if any(word in text for word in ('未开白','无权限','未开通','无访问权限','未授权该应用','不在白名单')):
+            return self._result({'challenge':'授权页提示当前店铺未开白或无权限，请核对本店授权资格，无需继续等待'})
         button=self.page.get_by_role('button',name='登录',exact=True)
         if not button.count():button=self.page.get_by_text('登录',exact=True)
         if button.count() != 1 or not button.first.is_visible():
@@ -467,7 +481,13 @@ class HostConnectionController:
         # This controller launched its own persistent browser. Graceful context closure
         # lets Chromium flush the merchant's session to its original profile.
         try:
-            if self.context is not None:self.context.close()
+            if self.context is not None:
+                try:
+                    self.context.close()
+                except Exception as exc:
+                    msg = (type(exc).__name__ + ' ' + str(exc)).lower()
+                    if not ('closed' in msg and any(k in msg for k in ('target', 'page', 'context', 'browser'))):
+                        raise
         finally:
             try:
                 if self._playwright is not None:self._playwright.stop()

@@ -82,15 +82,137 @@ def fetch(item, job):
     raise RuntimeError("%s: %s" % (item["key"], last_error))
 
 
+def _sku_dimension_summary(detail):
+    rows = []
+    seen = set()
+    for sku in (detail.get("skuList") or []):
+        if not isinstance(sku, dict):
+            continue
+        sale_vals = []
+        for attr in (sku.get("saleAttrs") or []):
+            if isinstance(attr, dict):
+                val = str(attr.get("attrValues") or attr.get("attrValue") or attr.get("value") or "").strip()
+                if val:
+                    sale_vals.append(val)
+        dims = {}
+        for field in ("length", "width", "height", "weight", "skuLength", "skuWidth", "skuHeight"):
+            if sku.get(field) not in (None, "", 0, "0"):
+                dims[field] = sku.get(field)
+        name = str(sku.get("skuName") or sku.get("title") or "").strip()
+        summary = {"skuId": sku.get("skuId"), "skuName": name, "saleAttrs": sale_vals, "dimensions": dims}
+        sig = (name, tuple(sale_vals), tuple(sorted(dims.items())))
+        if sig not in seen and (name or sale_vals or dims):
+            seen.add(sig)
+            rows.append(summary)
+    return rows
+
+
+def build_reference_context(run, plan, job_config):
+    """Extract read-only sibling carousel URLs and SKU dimensions from local snapshots."""
+    products_ctx = {}
+    image_base = job_config.get("imageBase")
+    for product in plan.get("products") or []:
+        if not isinstance(product, dict) or product.get("productId") in (None, ""):
+            continue
+        pid = int(product["productId"])
+        snapshot_path = run / "products" / str(pid) / "before-apply.json"
+        detail = common.load_json(snapshot_path)
+        if not isinstance(detail, dict) or not detail:
+            continue
+        target_urls = {
+            common.clean_url(pos.get("url") or "")
+            for pos in (product.get("positions") or [])
+            if isinstance(pos, dict) and pos.get("url")
+        }
+        siblings = []
+        seen_urls = set(target_urls)
+        for group_id, urls in common.main_groups(detail).items():
+            for pos_idx, raw_url in enumerate(urls, 1):
+                cleaned = common.clean_url(raw_url)
+                if not cleaned or cleaned in seen_urls:
+                    continue
+                seen_urls.add(cleaned)
+                siblings.append({
+                    "group": group_id,
+                    "position": pos_idx,
+                    "url": cleaned,
+                    "absoluteUrl": common.absolute_url(cleaned, image_base),
+                    "sourceKey": common.image_key(cleaned),
+                })
+        products_ctx[str(pid)] = {
+            "productId": pid,
+            "title": str(product.get("title") or (detail.get("productInfo") or {}).get("productName") or ""),
+            "skuDimensions": _sku_dimension_summary(detail),
+            "siblingCarouselUrls": siblings,
+        }
+    if not products_ctx:
+        return None
+    payload = {
+        "schemaVersion": 1,
+        "readOnly": True,
+        "note": "只读造型参考摘要（不计入生成/上传计划）；编写首图提示词和上传前质检时核对真实三维结构与尺寸比例。",
+        "products": products_ctx,
+    }
+    common.save_json(run / "reference-context.json", payload)
+    return payload
+
+
+def fetch_reference_angles(run, context, job_config, max_per_product):
+    if not context or max_per_product <= 0:
+        return 0
+    ref_dir = run / "sources" / "reference-angles"
+    ref_dir.mkdir(parents=True, exist_ok=True)
+    headers = {"Referer": "https://item.jd.com/", "User-Agent": "Mozilla/5.0 (Windows NT; Win64; x64)"}
+    saved = 0
+    for pid, info in (context.get("products") or {}).items():
+        for idx, item in enumerate((info.get("siblingCarouselUrls") or [])[:max_per_product], 1):
+            dest = ref_dir / f"{pid}-pos{item['position']}-{item['sourceKey'][:8]}.img"
+            if dest.exists() and dest.stat().st_size > 0:
+                saved += 1
+                continue
+            probe = {"currentUrl": item["url"], "absoluteUrl": item["absoluteUrl"]}
+            for url in candidate_urls(probe, job_config):
+                try:
+                    response = requests.get(url, timeout=30, headers=headers, allow_redirects=False)
+                    response.raise_for_status()
+                    if response.status_code != 200:
+                        continue
+                    content = response.content
+                    with Image.open(BytesIO(content)) as img:
+                        img.verify()
+                    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as out:
+                        out.write(content)
+                    os.replace(out.name, dest)
+                    saved += 1
+                    break
+                except Exception:
+                    continue
+    return saved
+
+
 def main(argv):
     if len(argv) < 2:
-        raise SystemExit("usage: download_sources.py <run_dir> [productId ...]")
+        raise SystemExit("usage: download_sources.py <run_dir> [--reference-angles N] [productId ...]")
     run = Path(argv[1]).resolve()
+    ref_angles = 0
+    product_args = []
+    idx = 2
+    while idx < len(argv):
+        if argv[idx] == "--reference-angles":
+            if idx + 1 >= len(argv):
+                raise SystemExit("--reference-angles requires an integer 0-5")
+            ref_angles = int(argv[idx + 1])
+            if not 0 <= ref_angles <= 5:
+                raise SystemExit("--reference-angles must be between 0 and 5")
+            idx += 2
+            continue
+        product_args.append(argv[idx])
+        idx += 1
     job_config = common.load_job(run)
     plan = common.load_json(run / "plan-batch.json")
     if not plan:
         raise SystemExit("missing plan-batch.json; run build_plan.py first")
-    tasks = common.plan_tasks(plan, argv[2:])
+    tasks = common.plan_tasks(plan, product_args)
     if not tasks:
         raise SystemExit("no planned images for the requested products")
 
@@ -114,6 +236,11 @@ def main(argv):
                 failures.append({"key": item["key"], "url": item["currentUrl"], "error": str(exc)[:200]})
             if index % 20 == 0:
                 print("progress %d/%d" % (index, len(tasks)), flush=True)
+
+    context = build_reference_context(run, plan, job_config)
+    if ref_angles > 0 and context:
+        angle_count = fetch_reference_angles(run, context, job_config, ref_angles)
+        print("reference angles ready:", angle_count, flush=True)
 
     print("total:", len(tasks), "downloaded:", counters["downloaded"],
           "cached:", counters["cached"], "failures:", len(failures))

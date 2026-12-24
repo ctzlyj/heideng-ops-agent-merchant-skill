@@ -199,6 +199,38 @@ def release_lost(sl,pending,prove_idle_and_empty):
         return False
 
 
+def release_verified_empty_callback(sl, pending, prove_verified_empty):
+    """Release an exact callback_unknown handoff only after live official auth_missing proof."""
+    locator = pending.get('connectionIntent')
+    job = pending.get('jobId')
+    rid = pending.get('authorizationRequestId')
+    if (not all((locator, job, rid, pending.get('profile'), pending.get('query')))
+            or pending.get('outcome') != 'callback_unknown'
+            or pending.get('processRunning') is not False):
+        return False
+    path = _client(sl.linker_home(), locator)
+    try:
+        with _lock(path.parent):
+            record = _read(path)
+            current = pending_for(sl, job)
+            if (not record or not record.get('handedOff') or current != pending or current.get('released')
+                    or current.get('outcome') != 'callback_unknown'
+                    or current.get('processRunning') is not False
+                    or record.get('jobProfile') != current.get('profile') or record.get('jobId') != job
+                    or record.get('requestId') != rid or record['scope']['profile'] != current.get('requestedProfile')):
+                return False
+            accepted = _read(_server(sl.linker_home(), rid))
+            if accepted and any(accepted.get(k) != record.get(k) for k in ('requestId', 'scope', 'jobId', 'jobProfile')):
+                return False
+            if not prove_verified_empty() or _read(path) != record or pending_for(sl, job) != pending:
+                return False
+            _save(_job_record(sl.linker_home(), job), dict(current, released=True, processRunning=False, outcome='empty-callback-reconciled'))
+            path.unlink()
+            return True
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
+        return False
+
+
 def pending_for(sl, job_id):
     current = sl.load_pending()
     if current.get('jobId') == job_id:
