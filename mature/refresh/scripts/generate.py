@@ -41,36 +41,67 @@ def source_path(task, sources: Path) -> Path:
     return path
 
 
-def extra_reference_paths(product_id, sources: Path, limit: int, primary_sha: str) -> list[dict]:
-    if limit <= 0:
+def resolve_selected_references(product_id, sources: Path, spec, primary_sha: str) -> list[dict]:
+    """Resolve Agent-selected extra reference images strictly under <run>/sources/."""
+    if spec is None:
         return []
+    if not isinstance(spec, list):
+        raise ValueError("referenceImages 须为字符串或轮播位列表")
     from heideng_merchant.lts4ai_client import MAX_REFERENCE_IMAGES
+    cap = max(0, MAX_REFERENCE_IMAGES - 1)
+    if len(spec) > cap:
+        raise ValueError(f"单图附传参考图最多 {cap} 张")
     angle_dir = sources / "reference-angles"
-    if not angle_dir.is_dir():
-        return []
-    pattern = re.compile(rf"^{re.escape(str(product_id))}-pos(\d+)-[0-9a-f]+\.img$")
-    candidates = []
-    for entry in angle_dir.iterdir():
-        if not entry.is_file():
-            continue
-        match = pattern.fullmatch(entry.name)
-        if match:
-            candidates.append((int(match.group(1)), entry.name, entry))
-    candidates.sort()
-    cap = min(limit, max(0, MAX_REFERENCE_IMAGES - 1))
+    pos_file_re = re.compile(rf"^{re.escape(str(product_id))}-pos(\d+)-[0-9a-f]+\.img$")
     result = []
     seen_hashes = {primary_sha}
-    for pos, name, entry in candidates:
-        if len(result) >= cap:
-            break
-        try:
-            sha = file_sha(entry)
-        except OSError:
-            continue
+    for selector in spec:
+        entry = None
+        pos_num = None
+        if isinstance(selector, int) and not isinstance(selector, bool):
+            pos_num = selector
+        elif isinstance(selector, str):
+            text = selector.strip()
+            if not text:
+                raise ValueError("referenceImages 包含空路径")
+            m_pos = re.fullmatch(r"(?i)pos(\d+)", text)
+            if m_pos:
+                pos_num = int(m_pos.group(1))
+            else:
+                candidate = safe_join(sources, text)
+                if not candidate.is_file() and "/" not in text:
+                    alt = safe_join(sources, f"reference-angles/{text}")
+                    if alt.is_file():
+                        candidate = alt
+                if not candidate.is_file():
+                    raise ValueError(f"指定的参考图不存在：{text}")
+                entry = candidate
+                m_name = pos_file_re.fullmatch(entry.name)
+                if m_name:
+                    pos_num = int(m_name.group(1))
+        else:
+            raise ValueError("referenceImages 条目须为 sources 内相对路径或轮播位编号")
+        if entry is None:
+            if pos_num is None or pos_num < 1:
+                raise ValueError(f"参考图轮播位无效：{selector}")
+            if not angle_dir.is_dir():
+                raise ValueError(f"未找到已下载的参考角度图目录，无法解析 pos{pos_num}")
+            matches = sorted(
+                p for p in angle_dir.iterdir()
+                if p.is_file() and (m := pos_file_re.fullmatch(p.name)) and int(m.group(1)) == pos_num
+            )
+            if not matches:
+                raise ValueError(f"商品 {product_id} 未找到已下载的参考图 pos{pos_num}")
+            entry = matches[0]
+        rel = entry.relative_to(sources).as_posix()
+        sha = file_sha(entry)
         if sha in seen_hashes:
             continue
         seen_hashes.add(sha)
-        result.append({"file": f"reference-angles/{name}", "position": pos, "sha256": sha})
+        row = {"file": rel, "sha256": sha}
+        if pos_num is not None:
+            row["position"] = pos_num
+        result.append(row)
     return result
 
 
@@ -468,6 +499,8 @@ def main(argv):
     parser.add_argument("product_ids", nargs="*")
     parser.add_argument("--wait-quota", type=float, default=0, help="legacy option; unknown submissions are preserved")
     parser.add_argument("--image-prompts-file", type=Path)
+    parser.add_argument("--reference-images-file", type=Path,
+                        help="按图片 key 指定宿主筛选后的附传参考图列表 JSON（默认读取任务目录 host-references.json）")
     parser.add_argument("--design-brief-file", type=Path, help="为已完成盘点的本批次交付商家设计要求原文")
     parser.add_argument("--fee-approval-file", type=Path)
     parser.add_argument("--quote-only", action="store_true")
@@ -477,8 +510,6 @@ def main(argv):
     parser.add_argument("--generation-id", help="将调速指令限定到 --progress 返回的这次运行")
     parser.add_argument("--concurrency", type=int, help="只设本次启动或恢复的并发目标，后续可调")
     parser.add_argument("--max-concurrency", type=int, help="在启动、恢复或调速时收紧原任务已核实的硬上限")
-    parser.add_argument("--reference-angles", type=int, default=None,
-                        help="向生图接口附传同商品其余角度参考图张数（0-5，默认沿用 job.json 的 referenceAngles）")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--status", action="store_true", help="只读查看原批生成回执与剩余项")
     action.add_argument("--progress", action="store_true", help="只读汇总原任务进度、首张和错误类型，跳过成图文件哈希检查")
@@ -503,8 +534,6 @@ def main(argv):
         return
     if args.generation_id is not None:
         parser.error('--generation-id requires --set-concurrency')
-    if args.reference_angles is not None and not 0 <= args.reference_angles <= 5:
-        parser.error('--reference-angles must be between 0 and 5')
     if args.concurrency is not None or args.max_concurrency is not None:
         if args.progress or args.status or args.stop or args.quote_only:
             parser.error('use worker settings when starting or resuming generation')
@@ -600,7 +629,9 @@ def generate(run, args):
         raise ValueError("本批次已冻结商家提示词原文，不能另行覆盖")
     for key in chosen & ledger.keys():
         record = ledger[key]
-        supplied = original_prompt if original_prompt is not None else (prompts.get(key) if isinstance(prompts, dict) else None)
+        raw_entry = prompts.get(key) if isinstance(prompts, dict) else None
+        raw_prompt = raw_entry.get("prompt") if isinstance(raw_entry, dict) else raw_entry
+        supplied = original_prompt if original_prompt is not None else raw_prompt
         if original_prompt is None and isinstance(supplied, str):
             supplied = supplied.strip()
         if record.get("attempts") != 0 and record.get("prompt") and supplied and record["prompt"] != supplied:
@@ -615,9 +646,20 @@ def generate(run, args):
     designs = {}
     previous_quote = common.load_json(run/'image-quote.json') or {}
     source_gaps = set()
-    ref_angle_limit = args.reference_angles if args.reference_angles is not None else int(job.get("referenceAngles") or 0)
-    if not 0 <= ref_angle_limit <= 5:
-        raise ValueError("参考角度图数量需在 0-5 之间")
+    if args.reference_images_file is not None:
+        if not args.reference_images_file.is_file():
+            raise ValueError(f"指定的参考图映射文件不存在：{args.reference_images_file}")
+        explicit_refs_map = common.load_json(args.reference_images_file)
+        if not isinstance(explicit_refs_map, dict):
+            raise ValueError("reference-images-file 须为按图片 key 映射的 JSON 对象")
+    else:
+        default_refs_path = run / "host-references.json"
+        if default_refs_path.is_file():
+            explicit_refs_map = common.load_json(default_refs_path)
+            if not isinstance(explicit_refs_map, dict):
+                raise ValueError("host-references.json 须为按图片 key 映射的 JSON 对象")
+        else:
+            explicit_refs_map = {}
     for key, task in tasks.items():
         if args.unit and key not in chosen:
             prior = (previous_quote.get('designs') or {}).get(key)
@@ -645,10 +687,21 @@ def generate(run, args):
         design_entry = {"prompt": prompt, "sourceSha256": source_hash,
                         "productId": task["productId"], "role": task.get("scope"), "url": task.get("currentUrl"),
                         "size":canvas}
-        if ref_angle_limit > 0 and key not in source_gaps:
-            extras = extra_reference_paths(task["productId"], paths['sources'], ref_angle_limit, source_hash)
-            if extras:
-                design_entry["extraReferences"] = extras
+        if key not in source_gaps:
+            prompt_entry = prompts.get(key) if isinstance(prompts, dict) else None
+            prompt_refs = (
+                prompt_entry.get("referenceImages")
+                if isinstance(prompt_entry, dict) and "referenceImages" in prompt_entry
+                else None
+            )
+            file_refs = explicit_refs_map.get(key) if key in explicit_refs_map else None
+            if prompt_refs is not None and file_refs is not None and prompt_refs != file_refs:
+                raise ValueError(f"图位 {key} 在 host-prompts.json 与参考图映射文件中指定的参考图不一致")
+            selected_spec = prompt_refs if prompt_refs is not None else file_refs
+            if selected_spec is not None:
+                extras = resolve_selected_references(task["productId"], paths['sources'], selected_spec, source_hash)
+                if extras:
+                    design_entry["extraReferences"] = extras
         designs[key] = design_entry
         if key in retries and (
             any(ledger[key].get(k) != designs[key][k] for k in ('prompt','size','sourceSha256','productId'))

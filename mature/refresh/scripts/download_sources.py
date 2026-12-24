@@ -150,7 +150,7 @@ def build_reference_context(run, plan, job_config):
     payload = {
         "schemaVersion": 1,
         "readOnly": True,
-        "note": "只读造型参考摘要（不计入生成/上传计划）；编写首图提示词和上传前质检时核对真实三维结构与尺寸比例。",
+        "note": "只读造型参考候选池（不计入生成/上传计划，也不会自动全部传给生图接口）；宿主审图过滤促销字/尺码表/无关图后，在 host-prompts.json 的 referenceImages 或 host-references.json 中按图位自选需要附传的参考图。",
         "products": products_ctx,
     }
     common.save_json(run / "reference-context.json", payload)
@@ -176,13 +176,16 @@ def fetch_reference_angles(run, context, job_config, max_per_product):
                 try:
                     with Image.open(dest) as img:
                         img.verify()
+                    raw = dest.read_bytes()
+                    sha = hashlib.sha256(raw).hexdigest()
                     if not meta_path.exists():
-                        raw = dest.read_bytes()
                         common.save_json(meta_path, {
                             "productId": int(pid), "position": int(item["position"]),
                             "requestedUrl": item["url"], "originalUrl": item["absoluteUrl"],
-                            "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw),
+                            "sha256": sha, "bytes": len(raw),
                         })
+                    item["localFile"] = f"reference-angles/{dest.name}"
+                    item["sha256"] = sha
                     saved += 1
                     continue
                 except Exception:
@@ -200,15 +203,19 @@ def fetch_reference_angles(run, context, job_config, max_per_product):
                     with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as out:
                         out.write(content)
                     os.replace(out.name, dest)
+                    sha = hashlib.sha256(content).hexdigest()
                     common.save_json(meta_path, {
                         "productId": int(pid), "position": int(item["position"]),
                         "requestedUrl": item["url"], "originalUrl": url,
-                        "sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content),
+                        "sha256": sha, "bytes": len(content),
                     })
+                    item["localFile"] = f"reference-angles/{dest.name}"
+                    item["sha256"] = sha
                     saved += 1
                     break
                 except Exception:
                     continue
+    common.save_json(run / "reference-context.json", context)
     return saved
 
 

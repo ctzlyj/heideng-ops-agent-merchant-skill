@@ -325,73 +325,91 @@ class MultiReferenceImagePassThroughTests(unittest.TestCase):
         for img in imgs:
             meta = read_json(img.with_suffix('.source.json'))
             self.assertEqual(meta['sha256'], hashlib.sha256(img.read_bytes()).hexdigest())
+        ctx = read_json(self.run_dir / 'reference-context.json')
+        downloaded_entries = [
+            row for row in ctx['products']['9001']['siblingCarouselUrls'] if row.get('localFile')
+        ]
+        self.assertEqual([row['position'] for row in downloaded_entries], [2, 3, 4])
+        self.assertTrue(all(row['localFile'].startswith('reference-angles/') for row in downloaded_entries))
 
-    def test_generate_passes_multi_reference_images_and_verifies_hashes(self):
+    def test_generate_uses_agent_selected_references_never_forces_all_carousel_images(self):
         generate = self._load_refresh_module('generate')
-        common = self._load_refresh_module('_common')
 
         self.run_dir.mkdir(parents=True, exist_ok=True)
         for d in ('products', 'sources', 'generated', 'patch-bodies'):
             (self.run_dir / d).mkdir(exist_ok=True)
 
-        primary_bytes = _make_png_bytes((220, 20, 20), (128, 128))
-        pos2_bytes = _make_png_bytes((20, 220, 20), (128, 128))
-        pos3_bytes = _make_png_bytes((20, 20, 220), (128, 128))
+        primary1 = _make_png_bytes((220, 20, 20), (128, 128))
+        primary2 = _make_png_bytes((180, 120, 40), (128, 128))
+        pos2_promo = _make_png_bytes((20, 220, 20), (128, 128))   # noisy promo poster -> Agent skips!
+        pos3_side = _make_png_bytes((20, 20, 220), (128, 128))    # clean side angle -> Agent picks!
+        pos5_gift = _make_png_bytes((200, 200, 20), (128, 128))   # gift closeup -> Agent picks!
         out_bytes = _make_png_bytes((80, 160, 240), (1024, 1024))
 
-        src_key = 'primary01'
-        (self.run_dir / 'sources' / f'{src_key}.img').write_bytes(primary_bytes)
+        (self.run_dir / 'sources' / 'primary01.img').write_bytes(primary1)
+        (self.run_dir / 'sources' / 'primary02.img').write_bytes(primary2)
         angles_dir = self.run_dir / 'sources' / 'reference-angles'
         angles_dir.mkdir(exist_ok=True)
-        pos3_file = angles_dir / '9001-pos3-bbbbbbbb.img'
-        pos2_file = angles_dir / '9001-pos2-aaaaaaaa.img'
-        pos3_file.write_bytes(pos3_bytes)
-        pos2_file.write_bytes(pos2_bytes)
+        (angles_dir / '9001-pos2-aaaaaaaa.img').write_bytes(pos2_promo)
+        (angles_dir / '9001-pos3-bbbbbbbb.img').write_bytes(pos3_side)
+        (angles_dir / '9001-pos5-cccccccc.img').write_bytes(pos5_gift)
+        (angles_dir / '9002-pos2-dddddddd.img').write_bytes(pos2_promo)
 
+        # Even with referenceAngles=5 in job.json (candidate download limit), generate.py must NOT
+        # blindly attach unscreened carousel images; only Agent-selected referenceImages are attached.
         job = {
             'profile': 'pop-fixture', 'venderId': 100, 'shopName': 'FixtureShop',
-            'productIds': [9001], 'size': '1024x1024', 'scope': 'main',
-            'mainPositions': [1], 'referenceAngles': 2,
+            'productIds': [9001, 9002], 'size': '1024x1024', 'scope': 'main',
+            'mainPositions': [1], 'referenceAngles': 5,
         }
         plan = {
-            'products': [{'productId': 9001, 'title': 'Tub', 'positions': [{'position': 1, 'key': 'k1', 'url': 'jfs/t1/1/1/1/p1.jpg'}]}],
+            'products': [
+                {'productId': 9001, 'title': 'Oval Tub', 'positions': [{'position': 1, 'key': 'k1', 'url': 'jfs/t1/1/1/1/p1.jpg'}]},
+                {'productId': 9002, 'title': 'Flat Mat', 'positions': [{'position': 1, 'key': 'k2', 'url': 'jfs/t1/1/1/1/p2.jpg'}]},
+            ],
             'tasks': {
-                'k1': {
-                    'key': 'k1', 'productId': 9001, 'scope': 'main',
-                    'currentUrl': 'jfs/t1/1/1/1/p1.jpg', 'sourceKey': src_key,
-                },
+                'k1': {'key': 'k1', 'productId': 9001, 'scope': 'main', 'currentUrl': 'jfs/t1/1/1/1/p1.jpg', 'sourceKey': 'primary01'},
+                'k2': {'key': 'k2', 'productId': 9002, 'scope': 'main', 'currentUrl': 'jfs/t1/1/1/1/p2.jpg', 'sourceKey': 'primary02'},
             },
         }
         atomic_json(self.run_dir / 'job.json', job)
         atomic_json(self.run_dir / 'plan-batch.json', plan)
-        atomic_json(self.run_dir / 'host-prompts.json', {'k1': 'Clean studio shot preserving oval silhouette'})
 
-        # Quote-only must freeze extraReferences sorted by pos2, pos3 with exact SHA-256.
+        # Agent picks pos3 + pos5 for k1 (skipping noisy pos2), and passes plain string (no extras) for k2!
+        atomic_json(self.run_dir / 'host-prompts.json', {
+            'k1': {
+                'prompt': 'Clean studio shot preserving oval tub and gift',
+                'referenceImages': ['reference-angles/9001-pos3-bbbbbbbb.img', 'pos5'],
+            },
+            'k2': 'Clean flat mat shot needing primary only',
+        })
+
         buf = io.StringIO()
         with redirect_stdout(buf):
             generate.main(['generate.py', str(self.run_dir), '--quote-only'])
         quote = json.loads(buf.getvalue())
-        extras = quote['designs']['k1'].get('extraReferences')
-        self.assertIsNotNone(extras, quote['designs']['k1'])
-        self.assertEqual([e['position'] for e in extras], [2, 3])
-        self.assertEqual(extras[0]['sha256'], hashlib.sha256(pos2_bytes).hexdigest())
-        self.assertEqual(extras[1]['sha256'], hashlib.sha256(pos3_bytes).hexdigest())
+        extras_k1 = quote['designs']['k1'].get('extraReferences')
+        self.assertIsNotNone(extras_k1, quote['designs']['k1'])
+        self.assertEqual([e['position'] for e in extras_k1], [3, 5])
+        self.assertEqual(extras_k1[0]['sha256'], hashlib.sha256(pos3_side).hexdigest())
+        self.assertEqual(extras_k1[1]['sha256'], hashlib.sha256(pos5_gift).hexdigest())
+        # k2 must NOT have any unscreened carousel images forced onto it!
+        self.assertNotIn('extraReferences', quote['designs']['k2'])
 
-        # Approve quote and execute generate.py with mocked PinnedClient.
         approval_file = self.run_dir / 'fee-approval.json'
         with patch.object(fee_consent, '_ask_merchant', return_value=True):
             fee_consent.confirm_fee(
-                quote, self.state, approval_file, max_requests=1, quote_path=self.run_dir / 'image-quote.json'
+                quote, self.state, approval_file, max_requests=2, quote_path=self.run_dir / 'image-quote.json'
             )
 
-        captured_images = []
+        captured_by_prompt = {}
 
         class FakePinnedClient:
             def __init__(self, model, api_key):
                 self.model = model
 
             def edit_image(self, *, prompt, images, size, **options):
-                captured_images.append([Path(p).read_bytes() for p in images])
+                captured_by_prompt[prompt] = [Path(p).read_bytes() for p in images]
                 return out_bytes
 
             def last_receipt(self):
@@ -401,31 +419,54 @@ class MultiReferenceImagePassThroughTests(unittest.TestCase):
              patch.object(generate.common, 'resolve_api_key', return_value='sk-fixture-test-only'):
             generate.main(['generate.py', str(self.run_dir), '--fee-approval-file', str(approval_file)])
 
-        self.assertEqual(len(captured_images), 1)
-        self.assertEqual(captured_images[0], [primary_bytes, pos2_bytes, pos3_bytes])
+        self.assertEqual(
+            captured_by_prompt['Clean studio shot preserving oval tub and gift'],
+            [primary1, pos3_side, pos5_gift],
+        )
+        self.assertEqual(
+            captured_by_prompt['Clean flat mat shot needing primary only'],
+            [primary2],
+        )
 
-        # Tampering with an extra reference image after quote must fail as source-unverified with 0 API calls.
-        run2 = self.root / 'run-tampered'
+        # Standalone host-references.json / --reference-images-file works with --design-brief-file,
+        # and tampering/path-escape/missing files are strictly blocked.
+        run2 = self.root / 'run-refs-file'
         for d in ('products', 'sources', 'generated', 'patch-bodies'):
             (run2 / d).mkdir(parents=True, exist_ok=True)
-        (run2 / 'sources' / f'{src_key}.img').write_bytes(primary_bytes)
+        (run2 / 'sources' / 'primary01.img').write_bytes(primary1)
         (run2 / 'sources' / 'reference-angles').mkdir()
-        tamper_pos2 = run2 / 'sources' / 'reference-angles' / '9001-pos2-aaaaaaaa.img'
-        tamper_pos2.write_bytes(pos2_bytes)
-        atomic_json(run2 / 'job.json', job)
-        atomic_json(run2 / 'plan-batch.json', plan)
-        atomic_json(run2 / 'host-prompts.json', {'k1': 'Clean studio shot'})
+        tamper_pos3 = run2 / 'sources' / 'reference-angles' / '9001-pos3-bbbbbbbb.img'
+        tamper_pos3.write_bytes(pos3_side)
+        atomic_json(run2 / 'job.json', {**job, 'productIds': [9001]})
+        atomic_json(run2 / 'plan-batch.json', {
+            'products': [plan['products'][0]],
+            'tasks': {'k1': plan['tasks']['k1']},
+        })
+        brief_file = run2 / 'brief.txt'
+        brief_file.write_text('Merchant unified prompt text', encoding='utf-8')
+        refs_file = run2 / 'host-references.json'
 
+        # Path traversal must be rejected.
+        atomic_json(refs_file, {'k1': ['../job.json']})
+        with self.assertRaises((ValueError, SafetyError)):
+            generate.main(['generate.py', str(run2), '--design-brief-file', str(brief_file), '--quote-only'])
+
+        # Missing explicitly selected reference must be rejected (never silently dropped).
+        atomic_json(refs_file, {'k1': ['reference-angles/9001-pos4-missing0.img']})
+        with self.assertRaises(ValueError):
+            generate.main(['generate.py', str(run2), '--design-brief-file', str(brief_file), '--quote-only'])
+
+        # Valid host-references.json works with --design-brief-file, then tamper after quote is blocked.
+        atomic_json(refs_file, {'k1': [3]})
         with redirect_stdout(io.StringIO()):
-            generate.main(['generate.py', str(run2), '--quote-only'])
+            generate.main(['generate.py', str(run2), '--design-brief-file', str(brief_file), '--quote-only'])
         quote2 = read_json(run2 / 'image-quote.json')
+        self.assertEqual([e['position'] for e in quote2['designs']['k1']['extraReferences']], [3])
         approval2 = run2 / 'fee-approval.json'
         with patch.object(fee_consent, '_ask_merchant', return_value=True):
             fee_consent.confirm_fee(quote2, self.state, approval2, max_requests=1, quote_path=run2 / 'image-quote.json')
 
-        # Now tamper with pos2 AFTER freezing quote & approval.
-        # Keep quote preserved via --unit k1 so generate() verifies against the frozen extraReferences hash!
-        tamper_pos2.write_bytes(_make_png_bytes((0, 0, 0), (128, 128)))
+        tamper_pos3.write_bytes(_make_png_bytes((0, 0, 0), (128, 128)))
         tamper_calls = []
 
         class SpyClient(FakePinnedClient):
@@ -438,23 +479,6 @@ class MultiReferenceImagePassThroughTests(unittest.TestCase):
             with self.assertRaises((ValueError, SystemExit)):
                 generate.main(['generate.py', str(run2), '--unit', 'k1', '--fee-approval-file', str(approval2)])
         self.assertEqual(len(tamper_calls), 0)
-
-        # Legacy default (referenceAngles=0) must NOT add extraReferences and passes images=[primary].
-        run3 = self.root / 'run-legacy'
-        for d in ('products', 'sources', 'generated', 'patch-bodies'):
-            (run3 / d).mkdir(parents=True, exist_ok=True)
-        (run3 / 'sources' / f'{src_key}.img').write_bytes(primary_bytes)
-        (run3 / 'sources' / 'reference-angles').mkdir()
-        (run3 / 'sources' / 'reference-angles' / '9001-pos2-aaaaaaaa.img').write_bytes(pos2_bytes)
-        job_legacy = {k: v for k, v in job.items() if k != 'referenceAngles'}
-        atomic_json(run3 / 'job.json', job_legacy)
-        atomic_json(run3 / 'plan-batch.json', plan)
-        atomic_json(run3 / 'host-prompts.json', {'k1': 'Clean studio shot'})
-        buf3 = io.StringIO()
-        with redirect_stdout(buf3):
-            generate.main(['generate.py', str(run3), '--quote-only'])
-        quote3 = json.loads(buf3.getvalue())
-        self.assertNotIn('extraReferences', quote3['designs']['k1'])
 
 
 class FeeUXOverhaulTests(unittest.TestCase):

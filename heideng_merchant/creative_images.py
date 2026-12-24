@@ -9,7 +9,11 @@ from .safety import atomic_json
 
 
 def host_prompt(prompts, image_id):
-    prompt = prompts.get(image_id) if isinstance(prompts, dict) else None
+    entry = prompts.get(image_id) if isinstance(prompts, dict) else None
+    if isinstance(entry, dict):
+        prompt = entry.get('prompt')
+    else:
+        prompt = entry
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError(f'宿主须根据真实商品与本次目标设计图片 {image_id} 的完整提示词')
     return prompt.strip()

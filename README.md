@@ -1,4 +1,4 @@
-# 黑灯运营智能体 0.5.13 · 通用商家版
+# 黑灯运营智能体 0.5.14 · 通用商家版
 
 黑灯提供京东 POP 业务规则、案例、官方操作目录和可调用的本地 CLI。当前 Agent 负责理解意图与选择工具。目录之外可继续使用已获授权的原生工具、新接口和自定义工作流。无需更换模型，不要求一套固定的执行顺序。
 
@@ -22,6 +22,8 @@
 先核对当前宿主实际加载的目录。若宿主已发现共享安装，请复用，不要在多个搜索目录重复注册同一技能。新安装各自管理本地状态，保留已有店铺授权的归属。无法自动发现技能的 Agent 可直接读取 SKILL.md 或调用[本地 JSON 接口](references/agent-api.md)。只读发现不需要生图密钥。真实业务需要相应的店铺授权及运行环境。
 
 ## 多商品补图与费用确认
+
+0.5.14 优化主图刷新多角度参考图直传机制，改为**宿主按图自主筛选，绝不强制全量附传轮播图**：`download_sources.py --reference-angles N` 仅将候选轮播图拉取至 `sources/reference-angles/` 并在 `reference-context.json` 标注本地路径 `localFile` 供宿主审图，不再由 `generate.py` 按位次自动附传；宿主过滤促销字、尺码表、旧模特或无关图后，按图片 key 在 `host-prompts.json`（`{"prompt": "...", "referenceImages": [...]}`）或 `host-references.json`（`--reference-images-file`）中明确指定真正需要附传的参考图，简单款式留空即只传主图。
 
 0.5.13 优化自动更新、生图费用体验与多角度参考图直传：Windows 下技能目录被运行中的宿主（如 Antigravity）监听导致目录改名 `winerror=5` 时，自动回退至带外置校验备份与日志恢复的事务化原地原子替换，暂存目录同步移出 `skills/` 发现目录，实现免关闭宿主在线自动升级与回滚；生图费用确认首次原生桌面弹窗新增“记住小额免弹窗（单次 ≤ ¥5 且当日累计 ≤ ¥20）”勾选及“批准本次及本任务后续收费”选项，支持商家在对话中明确书面授权收费（`--chat-authorized --chat-authorization-note` 配合 `--case-ref` 与有上限的任务额度），并增加全局弹窗互斥锁、入锁复核与并发拒签防叠弹保护，彻底消除单任务叠弹多个窗口，支持 `fee-policy status/disable` 随时查看或关闭；主图刷新 `new_job.py` / `download_sources.py` / `generate.py` 原生打通同商品第 2–6 张轮播参考图多图直传与哈希防篡改校验。
 
@@ -101,7 +103,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 将下面这句话发给当前使用的 Agent。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.13 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，报告分类反馈状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.14 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，报告分类反馈状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -127,8 +129,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.13:refs/tags/v0.5.13
-git rev-parse --verify "refs/tags/v0.5.13^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.14:refs/tags/v0.5.14
+git rev-parse --verify "refs/tags/v0.5.14^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。

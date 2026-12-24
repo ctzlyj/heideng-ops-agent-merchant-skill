@@ -47,7 +47,7 @@ def parse_args(argv):
     parser.add_argument("--reuse-approved-prompt", action="store_true", help="商家明确沿用时，加载本店记住的已批准提示词")
     parser.add_argument("--use-host-design", action="store_true", help="商家将本次设计交给宿主")
     parser.add_argument("--reference-angles", type=int, default=0,
-                        help="拉取并向生图接口附传同商品其余轮播参考图张数（0-5，仅辅助核形保真，不计费不上传）")
+                        help="下载阶段拉取同商品其余轮播候选参考图上限（0-5，供宿主审图挑选，不自动全部传给生图接口，不计费不上传）")
     return parser.parse_args(argv[1:])
 
 
