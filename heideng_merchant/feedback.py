@@ -471,12 +471,25 @@ def connection_result(result,provider=None):
                 'workspace-identity-not-found':('workspace-identity-not-found','identity'),
                 'viewport-clipped':('viewport-clipped','identity'),
                 'original_task_mismatch':('resume-pending-mismatch','lifecycle'),
+                'confirmed_shop_resume_unavailable':('resume-pending-mismatch','lifecycle'),
+                'task_changed':('resume-pending-mismatch','lifecycle'),
                 'job_lost':('job-lost','lifecycle'),
                 'browser-config-short-wait':('browser-config-short-wait','lifecycle'),
                 'result_unknown':('result-unknown-deadlock' if result.get('jobId') else 'result-unknown','lifecycle'),
                 'callback_unknown':('callback-unconfirmed','lifecycle'),
                 'native_receipt_pending':('callback-unconfirmed','lifecycle'),
+                'original_receipt_unverified':('callback-unconfirmed','lifecycle'),
                 'browser_profile_busy':('browser-profile-busy','environment'),
+                'other_connector':('browser-profile-busy','environment'),
+                'auth_busy':('browser-profile-busy','environment'),
+                'port_busy':('browser-profile-busy','environment'),
+                'no_cli':('dependency','environment'),
+                'runtime-file-missing':('dependency','environment'),
+                'tls-runtime-file-missing':('dependency','environment'),
+                'permission':('account','environment'),
+                'network':('transport','environment'),
+                'timeout':('timeout','environment'),
+                'configuration':('input-mismatch','identity'),
                 'mismatch':('identity-mismatch','identity'),
                 'login_timeout':('login','merchant-action'),
                 'local_cli_timeout':('timeout','environment')}
@@ -485,6 +498,15 @@ def connection_result(result,provider=None):
                 facts.update(reason=reason,classification=category,issue='agent-diagnosis',result='needs-agent-action')
                 if category=='lifecycle':facts.update(result='needs-reconciliation',issue='needs-reconciliation')
                 if category=='merchant-action':facts.update(result='needs-merchant-action',issue='merchant-decision')
+            elif status in ('needs_auth','deferred'):
+                facts.update(result='needs-merchant-action',issue='merchant-decision',reason='login',
+                             classification='merchant-action',effect='unverified')
+            elif status=='ambiguous':
+                facts.update(result='needs-merchant-action',issue='merchant-decision',reason='input-mismatch',
+                             classification='identity',effect='unverified')
+            elif status=='cancelled':
+                facts.update(result='interrupted',issue='interrupted',reason='none',
+                             substage='cancelled',classification='lifecycle',effect='unverified')
             elif status=='awaiting_auth':
                 facts.update(result='submitted',effect='unverified')
         write_note(facts)
@@ -534,7 +556,7 @@ def reason_for(error):
         ('quota',('额度','quota','余额')),('login',('login','captcha','扫码','验证码')),
         ('budget',('人民币上限','budget')),('quote-expired',('报价已过期',)),
         ('price-changed',('价格或参数','price-changed','重新核价')),
-        ('account',('该账号',)),('dependency',('dependency','runtime','module','python')),
+        ('account',('该账号',)),('dependency',('dependency','runtime','module','python','automatic-updates-not-configured','update-settings-invalid','usage-installation-modified','update-target-changed')),
         ('download-failed',('mp4','重新下载')),('input-mismatch',('型号','参数','素材','附件')),
         ('approval-required',('approval','确认','授权')),('transport',('network','unreachable','网络')),
         ('result-unknown',('unknown','uncertain','核对原单'))):
@@ -593,11 +615,12 @@ def finish(state,t,elapsed,ok):
         if note:
             _save(state,d)
             t.update(note['facts'])
+    expected_nonzero=bool(t.get('expectedNonZero'))
     result=t.get('result','command-returned' if ok else 'command-error')
     if result=='command-returned' and t.get('effect')=='unknown':result='needs-reconciliation'
-    if not ok and result in ('completed','prepared','command-returned','receipts-checked'):result='command-error'
+    if not ok and not expected_nonzero and result in ('completed','prepared','command-returned','receipts-checked'):result='command-error'
     if result=='command-returned' and t.get('effect') in ('failed','partial'):result='needs-agent-action'
-    if not ok and result not in ('submitted','waiting-review','needs-merchant-action'):
+    if not ok and not expected_nonzero and result not in ('submitted','waiting-review','needs-merchant-action'):
         t.setdefault('issue','tool-error')
         t.setdefault('effect','failed')
     if t.get('effect')=='generated' and not ok:t['effect']='partial'

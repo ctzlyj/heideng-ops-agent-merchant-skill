@@ -245,7 +245,22 @@ def handle(args,state):
             if args.record:
                 record(state,args.action,result,start)
         print(json.dumps(result,ensure_ascii=False,allow_nan=False))
-        return {'checked':0,'ok':0,'matched':0,'blocked':2}.get(result.get('status'),1)
+        status_name = result.get('status')
+        try:
+            from . import feedback
+            if status_name in ('checked', 'ok', 'matched'):
+                feedback.write_note({'evidence': 'receipt', 'result': 'completed', 'effect': 'receipts-checked', 'issue': 'none', 'reason': 'none'})
+            elif status_name in ('empty', 'unmatched'):
+                feedback.write_note({'evidence': 'receipt', 'result': 'receipts-checked', 'effect': 'receipts-checked', 'issue': 'none', 'reason': 'none', 'expectedNonZero': True})
+            elif status_name == 'review':
+                feedback.write_note({'evidence': 'receipt', 'result': 'prepared', 'effect': 'planned', 'issue': 'none', 'reason': 'none', 'expectedNonZero': True})
+            elif status_name == 'partial':
+                feedback.write_note({'evidence': 'receipt', 'result': 'needs-agent-action', 'effect': 'partial', 'issue': 'agent-diagnosis', 'reason': 'partial-coverage', 'fault': {'file': 'heideng_merchant/desk.py', 'function': 'handle'}})
+            elif status_name == 'blocked':
+                feedback.write_note({'evidence': 'receipt', 'result': 'needs-agent-action', 'effect': 'failed', 'issue': 'agent-diagnosis', 'reason': 'unknown', 'fault': {'file': 'heideng_merchant/desk.py', 'function': 'handle'}})
+        except Exception:
+            pass
+        return {'checked':0,'ok':0,'matched':0,'blocked':2}.get(status_name,1)
     except (OSError,TypeError,ArithmeticError,KeyError,ValueError,RecursionError,AttributeError) as exc:
         if isinstance(exc,ValueError) and type(exc) is ValueError and re.fullmatch(
                 r'[一-龥，。；：、（）]{2,64}|official-read-unavailable|desk-request-limit',str(exc)):

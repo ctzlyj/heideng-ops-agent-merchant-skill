@@ -151,6 +151,8 @@ def error_summary(error):
     text=str(error).lower()
     if any(word in text for word in ('unknown','result_unknown','uncertain')):
         kind='needs-reconciliation';message='操作结果未确认，请从原任务核对，不重复提交。'
+    elif any(word in text for word in ('automatic-updates-not-configured','update-settings-invalid','usage-installation-modified','update-target-changed')):
+        kind='environment-preparation';message='当前状态目录缺少正式安装配置或与安装目录不一致，请确认 --state / HEIDENG_MERCHANT_HOME 指向本次安装的状态目录，或从官方安装入口重新执行 install.py 完成初始化。'
     elif any(word in text for word in ('dependency','runtime','python','module','importerror')):
         kind='environment-preparation';message='当前运行环境尚未就绪，Agent应先修复依赖再继续原任务。'
         if any(word in text for word in ('network','timeout','unreachable')):

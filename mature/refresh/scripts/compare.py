@@ -43,6 +43,29 @@ def slot_label(group_id, position):
 
 RESAMPLE = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
 
+PREUPLOAD_QA_CHECKS = [
+    {
+        "id": "subject_scale_vs_original",
+        "title": "商品主体占比核验",
+        "check": "左原图与右新图等比对照，确认商品主体宽/高视觉占比与原图相当或更大，排查去旧人物或描述过多背景导致机位拉远、主体缩水。",
+    },
+    {
+        "id": "original_assets_inventory",
+        "title": "原图既有资产防误删盘点",
+        "check": "对照原图逐项盘点赠品角标/实物、核心卖点条与品牌标识；尊重商家风格偏好，但未经商家明确确认不得擅自删除原图既有资产。",
+    },
+    {
+        "id": "person_gender_and_compliance",
+        "title": "含人物款性别、体态与合规核验",
+        "check": "含人物款单独放大复核人物性别、体态、穿搭风格与合规尺度，排查直接参考含旧人物原图导致的性别/体态惯性残留。",
+    },
+    {
+        "id": "shape_and_text_fidelity",
+        "title": "商品结构与文字保真核验",
+        "check": "核对商品外形比例、配件数量、颜色材质与画面全部文字，无结构变形、多件缺件或伪造错字。",
+    },
+]
+
 
 def fit_pair_for_display(before_image, after_image):
     """Align before/after display copies to a shared display height without altering originals."""
@@ -159,6 +182,7 @@ def main(argv):
     parser.add_argument("run_dir", type=Path)
     parser.add_argument("product_ids", nargs="*")
     parser.add_argument("--sample", type=int, help="抽取不同商品，每件展示一个已就绪的主图对照")
+    parser.add_argument("--qa-checklist", action="store_true", help="输出上传前通用质检清单 comparisons/preupload-qa.json")
     args = parser.parse_intermixed_args(argv[1:])
     if args.sample is not None and not 1 <= args.sample <= 60:
         parser.error("--sample 需要 1–60 个商品")
@@ -180,6 +204,9 @@ def main(argv):
     uploads = common.load_json(run / "uploads.json") or {}
 
     overview_rows = []
+    qa_slots = []
+    built_sheets = []
+    overview_files = []
     for product in common.plan_products(plan, args.product_ids):
         if args.sample and len(overview_rows) >= args.sample:
             break
@@ -222,6 +249,19 @@ def main(argv):
                     before_disp,
                     after_disp,
                 )
+            )
+            qa_slots.append(
+                {
+                    "productId": pid,
+                    "title": title,
+                    "key": key,
+                    "group": group,
+                    "position": slot_pos,
+                    "stage": stage,
+                    "beforeSize": [orig_before[0], orig_before[1]],
+                    "afterSize": [orig_after[0], orig_after[1]],
+                    "compareSheet": None if args.sample else str(comparisons / ("%d-compare.png" % pid)),
+                }
             )
             if args.sample:
                 break
@@ -273,6 +313,7 @@ def main(argv):
         if not args.sample:
             out = comparisons / ("%d-compare.png" % pid)
             canvas.save(out, "PNG")
+            built_sheets.append(str(out))
             print("built", out, canvas.size, flush=True)
 
         thumbs = []
@@ -337,6 +378,7 @@ def main(argv):
     if (args.sample and overview_rows) or 1 < len(overview_rows) <= 60:
         out = run / (f"sample-{args.sample}-products.png" if args.sample else "all-links-overview.png")
         save_overview_sheet(overview_rows, out)
+        overview_files.append(str(out))
     elif len(overview_rows) > 60:
         page_size = 30
         total_pages = (len(overview_rows) + page_size - 1) // page_size
@@ -344,6 +386,22 @@ def main(argv):
             chunk = overview_rows[page_idx * page_size:(page_idx + 1) * page_size]
             out = run / f"all-links-overview-p{page_idx + 1}.png"
             save_overview_sheet(chunk, out, title_suffix=f" 第{page_idx + 1}/{total_pages}页")
+            overview_files.append(str(out))
+
+    if args.qa_checklist:
+        qa_path = comparisons / "preupload-qa.json"
+        qa_payload = {
+            "schemaVersion": 1,
+            "shopName": identity["shopName"],
+            "comparedProducts": len(overview_rows),
+            "comparedSlots": len(qa_slots),
+            "comparisonSheets": built_sheets,
+            "overviewFiles": overview_files,
+            "checks": PREUPLOAD_QA_CHECKS,
+            "slots": qa_slots,
+        }
+        common.save_json(qa_path, qa_payload)
+        print("qa checklist saved:", qa_path, "products=%d slots=%d" % (len(overview_rows), len(qa_slots)), flush=True)
 
 
 if __name__ == "__main__":

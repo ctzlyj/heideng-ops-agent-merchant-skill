@@ -53,6 +53,8 @@ def parse_args(argv):
             operation = item
             if item not in ("--publish-existing", "--preupload-qa"):
                 pids.append(item)
+            if item == "--preupload-qa":
+                pids.append("--qa-checklist")
             if item == "--sample":
                 pids.append(argv[index + 1])
                 index += 1

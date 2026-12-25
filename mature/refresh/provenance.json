@@ -25,7 +25,7 @@
     },
     "scripts/compare.py": {
       "upstreamSha256": "2d5bb47353659ed2cf6c50a60319d495fcbbbc58effa2b102905cb931ee5d414",
-      "sha256": "c064699942f95b0825b80b832885b85dc4ff97ff7828ef6e3ff0d29750901e0b",
+      "sha256": "b4b732eeef553422063627e5fbf7a73e0707916b4ff35c4775a01c16e254e04f",
       "adapted": true
     },
     "scripts/detail_patch_update.py": {
@@ -106,7 +106,7 @@
       "upstreamCommit": "f63df8d7b8e0c8dbeb8a62b23e02723c770e1ffc",
       "upstreamPath": "scripts/run_all.py",
       "upstreamSha256": "bb592d5ab6051aeb977544cc066d9366fb986bb1c749b5cd8e3c514532b2f048",
-      "sha256": "7f7b4effd7d69876b37cfebb4af133dd305a2449f8d559283679131c977c2801",
+      "sha256": "337ec5a22b9e69ba4c35ea9b8fd94244d241f6341b08aeb6e30943d4778e9874",
       "adapted": true
     },
     "scripts/start_job.py": {

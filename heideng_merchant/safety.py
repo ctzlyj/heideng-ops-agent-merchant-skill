@@ -108,9 +108,15 @@ def atomic_json(destination:Path,value):
 
 def read_json(path:Path,default=None):
  require_local(path,parents=True)
- if not Path(path).is_file():return default
- try:return json.loads(Path(path).read_text(encoding='utf-8-sig'))
- except (ValueError,OSError):raise SafetyError('invalid-state-json') from None
+ target=Path(path)
+ if not target.is_file():return default
+ delays=(.025,.05,.1,.2)
+ for index in range(len(delays)+1):
+  try:return json.loads(target.read_text(encoding='utf-8-sig'))
+  except OSError as error:
+   if getattr(error,'winerror',None) not in (5,32,33) or index==len(delays):raise SafetyError('invalid-state-json') from None
+   time.sleep(delays[index])
+  except ValueError:raise SafetyError('invalid-state-json') from None
 
 def file_sha(path:Path):
  import hashlib

@@ -798,9 +798,17 @@ def cmd_ensure_shop(a):
             ended='paused' if snapshot.get('stage')=='paused' else snapshot.get('status','failed')
             if result.get('errorKind') in ('runtime-file-missing', 'tls-runtime-file-missing'):
                 result['cliRuntimeError'] = result['errorKind']
+            next_action = '原命令已收尾；同店再次ensure-shop先核对原Profile，不手工重发OAuth。'
+            if snapshot.get('errorKind') == 'callback_unknown' and snapshot.get('profile') and snapshot.get('id'):
+                next_action = (
+                    f'原命令已收尾；同店再次 ensure-shop 会先只读核对原 Profile，不手工重发 OAuth。'
+                    f'如确认商家未在授权页点确认且已超时，可执行 ensure-shop --shop "{a.shop}" '
+                    f'--profile {snapshot["profile"]} --resume --job-id {snapshot["id"]} '
+                    '核验无在途进程且官方未授权后安全收尾旧请求。'
+                )
             result.update(ok=False,status=ended,profile=snapshot.get('profile'),jobId=snapshot.get('id'),stage=snapshot.get('stage'),errorKind=snapshot.get('errorKind'),
                           processRunning=False,canLeave=True,retryAllowed=False,
-                          nextAction='原命令已收尾；同店再次ensure-shop先核对原Profile，不手工重发OAuth。')
+                          nextAction=next_action)
     if snapshot and result and result.get('status') != 'ready':
         pending=pop_connection.pending_for(sl,snapshot.get('id')) if snapshot.get('id') else {}
         if snapshot.get('substage'):result.update(substage=snapshot['substage'],message=snapshot.get('message',''))

@@ -184,7 +184,24 @@ def _dispatch(args):
         if args.command == 'doctor-cli':
             from .cli_diagnostics import public_cli_check
             from .official import OfficialClient
+            from . import feedback
             result = public_cli_check(OfficialClient(state))
+            try:
+                if result.get('status') == 'verified':
+                    feedback.write_note({'evidence': 'receipt', 'result': 'completed', 'effect': 'receipts-checked', 'issue': 'none', 'reason': 'none'})
+                else:
+                    diag_reason, diag_issue = {
+                        'timeout': ('timeout', 'retryable-environment'),
+                        'tls-certificate-verification': ('transport', 'retryable-environment'),
+                        'local-execution-permission': ('account', 'environment-preparation'),
+                    }.get(result.get('reason'), ('dependency', 'environment-preparation'))
+                    feedback.write_note({
+                        'evidence': 'receipt', 'result': 'command-error', 'effect': 'failed',
+                        'issue': diag_issue, 'reason': diag_reason,
+                        'fault': {'file': 'heideng_merchant/cli_diagnostics.py', 'function': 'public_cli_check'},
+                    })
+            except Exception:
+                pass
             print(json.dumps(result, ensure_ascii=False))
             return 0 if result['status'] == 'verified' else 2
         if args.command == 'preview-overlay':
