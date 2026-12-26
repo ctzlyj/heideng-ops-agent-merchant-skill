@@ -376,8 +376,10 @@ class HostConnectionController:
                 pass  # The tab may have closed or navigated during login.
         url=self.page.url if not self.page.is_closed() else ''
         host=(urlsplit(url).hostname or '').lower()
-        # Do not replace the current pending OAuth page with an unrelated workspace tab.
-        if not self.page.is_closed() and host in {'passport.jd.com','open-oauth.jd.com'} and self.oauth_identity:
+        # Do not replace the current pending OAuth page or local callback page with an unrelated workspace tab.
+        if (not self.page.is_closed() and self.oauth_identity
+                and (host in {'passport.jd.com', 'open-oauth.jd.com'}
+                     or (host in ('127.0.0.1', 'localhost') and urlsplit(url).port == 9001))):
             return self._result({'loggedIn':True,'identity':self.oauth_identity,'challenge':''})
         pages=[] if getattr(self,'external_shop',False) is True else getattr(self.context,'pages',[])
         open_pages=[p for p in reversed(pages if isinstance(pages,(list,tuple)) else []) if not p.is_closed()]
@@ -415,18 +417,23 @@ class HostConnectionController:
             return
         if self.page.is_closed():
             observed=self._observe()
-            if self.page is None or self.page.is_closed() or observed.get('loggedIn') or observed.get('challenge'):
+            if self.page is None or self.page.is_closed() or observed.get('loggedIn'):
+                return observed
+            current=urlsplit(self.page.url)
+            if observed.get('challenge') and current.hostname != 'aq.jd.com':
                 return observed
         else:
             observed=self._observe()
-            if observed.get('loggedIn') or observed.get('challenge'):return observed
-        current=urlsplit(self.page.url)
+            current=urlsplit(self.page.url)
+            if observed.get('loggedIn') or (observed.get('challenge') and current.hostname != 'aq.jd.com'):
+                return observed
         if current.scheme!='https':return observed
         from playwright.sync_api import Error as PlaywrightError
         try:
-            if current.hostname=='passport.shop.jd.com':
+            if current.hostname in ('passport.shop.jd.com', 'aq.jd.com'):
                 self.page.goto(WORKSPACE_URL, wait_until='domcontentloaded', timeout=10000)
-                return observed  # The worker immediately reads the redirected page.
+                if current.hostname == 'passport.shop.jd.com':
+                    return observed  # The worker immediately reads the redirected page.
             elif current.hostname=='shop.jd.com' and current.path.rstrip('/')=='/jdm/home':
                 self.page.reload(wait_until='domcontentloaded',timeout=6000)
             else:return observed
@@ -441,22 +448,24 @@ class HostConnectionController:
         if parsed.scheme!='https' or parsed.hostname not in {'passport.jd.com','open-oauth.jd.com'}:raise ValueError('official-oauth-page-required')
         observation=self._observe()
         if observation.get('challenge'):return self._result({'challenge':observation['challenge']})
-        if not observation.get('loggedIn'):return {'ok':False,'error':'login_required'}
+        if not observation.get('loggedIn'):return self._result({'ok':False,'error':'login_required'})
         self.oauth_identity=observation['identity'];self.oauth_confirm_handled=False
         self.page.goto(url,wait_until='domcontentloaded')
         return self._result()
 
     def _confirm(self):
         self._launch()
-        if self.oauth_confirm_handled:return {'ok':False,'error':'confirmation_already_processed'}
+        if self.oauth_confirm_handled:return self._result({'ok':False,'error':'confirmation_already_processed'})
         observation=self._observe()
         if observation.get('challenge'):return self._result({'challenge':observation['challenge']})
         self.page.bring_to_front()
         parsed=urlsplit(self.page.url)
         if parsed.hostname in ('127.0.0.1','localhost') and parsed.port == 9001:
             return self._result()
+        if parsed.scheme == 'https' and parsed.hostname == 'passport.shop.jd.com':
+            return self._result({'challenge':'请在当前京东授权页完成页面要求的操作'})
         if parsed.scheme != 'https' or parsed.hostname not in ('passport.jd.com','open-oauth.jd.com'):
-            return {'ok':False,'error':'oauth_confirmation_page_required'}
+            return self._result({'ok':False,'error':'oauth_confirmation_page_required'})
         if parsed.hostname!='passport.jd.com' or not parsed.path.startswith('/oauth/'):
             return self._result({'challenge':'请在当前京东授权页完成页面要求的操作'})
         text=_page_text(self.page)

@@ -309,7 +309,7 @@ def wait_job(timeout: int, interval: float = 2.0, *, job_id='', profile='', vend
                 return {'ok': False, 'status': 'error', 'errorKind': 'task_changed',
                         'error': '当前任务或店铺身份已改变，未组合、登记或使用其它店铺结果。'}
             last = job
-            event_key=(job.get('status'),job.get('stage'),job.get('errorKind'),job.get('message'))
+            event_key=(job.get('status'),job.get('stage'),job.get('substage'),job.get('errorKind'),job.get('message'))
             if event_key != emitted:
                 emitted=event_key
                 descriptions={'checking_browser_runtime':'正在核对本机驱动、浏览器通道和商家资料权限。',
@@ -799,10 +799,11 @@ def cmd_ensure_shop(a):
             if result.get('errorKind') in ('runtime-file-missing', 'tls-runtime-file-missing'):
                 result['cliRuntimeError'] = result['errorKind']
             next_action = '原命令已收尾；同店再次ensure-shop先核对原Profile，不手工重发OAuth。'
-            if snapshot.get('errorKind') == 'callback_unknown' and snapshot.get('profile') and snapshot.get('id'):
+            shop_query = getattr(a, 'shop', None) or snapshot.get('shopName') or ''
+            if snapshot.get('errorKind') == 'callback_unknown' and snapshot.get('profile') and snapshot.get('id') and shop_query:
                 next_action = (
                     f'原命令已收尾；同店再次 ensure-shop 会先只读核对原 Profile，不手工重发 OAuth。'
-                    f'如确认商家未在授权页点确认且已超时，可执行 ensure-shop --shop "{a.shop}" '
+                    f'如确认商家未在授权页点确认且已超时，可执行 ensure-shop --shop "{shop_query}" '
                     f'--profile {snapshot["profile"]} --resume --job-id {snapshot["id"]} '
                     '核验无在途进程且官方未授权后安全收尾旧请求。'
                 )

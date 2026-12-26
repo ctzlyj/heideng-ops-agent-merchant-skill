@@ -918,8 +918,10 @@ class Handler(BaseHTTPRequestHandler):
                         or not job.request_workspace_check()):
                     return self._send_json(409, {'ok': False, 'error': '原连接当前没有等待网页登录，请读取原任务进度。'})
                 observed=job._workspace_checked.wait(timeout=1.5)
+                still_blocked = job.stage == 'waiting_login' and bool(job.substage)
                 return self._send_json(200, {'ok': True, 'jobId': job.id, 'status': 'workspace_check_requested',
-                        'checked':observed,'stage':job.stage,'substage':job.substage,'message':job.message,
+                        'checked': bool(observed and not (job.stage == 'waiting_login' and job.substage == 'account-risk-blocked')),
+                        'blocked': still_blocked, 'stage':job.stage,'substage':job.substage,'message':job.message,
                         'provider':job.browser_config.get('provider','builtin')})
             if path == '/api/browser-report':
                 job = self.manager.current()

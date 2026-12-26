@@ -373,8 +373,13 @@ def _run_with_lease(capability, arguments, *, state, entry=None, package_root=No
         task_id='run-'+uuid.uuid4().hex
         from . import feedback
         feedback.child(environment,path)
-        lease_id=update_client.usage(state,'begin',task_id,components=[ROUTES[capability][0]])
-        update_client.usage(state,'heartbeat',task_id)
+        try:
+            lease_id=update_client.usage(state,'begin',task_id,components=[ROUTES[capability][0]])
+        except SafetyError as exc:
+            if str(exc) != 'automatic-updates-not-configured' or (update_client.area(state) / 'settings.json').exists():
+                raise
+            lease_id=None
+        if lease_id:update_client.usage(state,'heartbeat',task_id)
         try:
             if os.name=='nt' and capability in ('materials','image-refresh','photo-listing'):
                 # These commands receive a plan and use the desktop UI for input.

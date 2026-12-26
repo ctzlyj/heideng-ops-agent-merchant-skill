@@ -1,4 +1,4 @@
-# 黑灯运营智能体 0.5.15 · 通用商家版
+# 黑灯运营智能体 0.5.16 · 通用商家版
 
 黑灯提供京东 POP 业务规则、案例、官方操作目录和可调用的本地 CLI。当前 Agent 负责理解意图与选择工具。目录之外可继续使用已获授权的原生工具、新接口和自定义工作流。无需更换模型，不要求一套固定的执行顺序。
 
@@ -22,6 +22,8 @@
 先核对当前宿主实际加载的目录。若宿主已发现共享安装，请复用，不要在多个搜索目录重复注册同一技能。新安装各自管理本地状态，保留已有店铺授权的归属。无法自动发现技能的 Agent 可直接读取 SKILL.md 或调用[本地 JSON 接口](references/agent-api.md)。只读发现不需要生图密钥。真实业务需要相应的店铺授权及运行环境。
 
 ## 多商品补图与费用确认
+
+0.5.16 修复店铺连接与嵌入底座高频阻塞并分级收敛只读浏览器确认规则：修复 `HostConnectionController` 在 OAuth 打开/确认异常回执缺少 `contextId`/`owned` 及回调页与后台标签切换导致 `BuiltinBrowser` 误报 `context_mismatch` 的问题，并支持 OAuth 跳转 `passport.shop.jd.com` 时透传操作提示；修复 `BrowserAuthJob` 遇到安全验证挑战未同步写入 `substage` 导致进度流吞掉验证提示，以及商家完成安全验证后 `login-completed` 在 `aq.jd.com` 页面直接短路跳过工作台导航的问题；支持未配置自动更新（`updates/settings.json` 缺失，如嵌入底座）的状态目录在不影响已配置租约与防篡改校验的前提下正常执行 `run` 路由；补齐抠图模型准备与网络下载异常的结构化诊断分类；并在 `references/experience-connection.md` 与 `references/desk.md` 分级收敛只读浏览器确认规则——商家已明确交办本店只读查询且官方开放接口无覆盖时，允许复用已核验本店专用浏览器以最小化模式单次只读取数并用完即关。
 
 0.5.15 沉淀跨商家通用主图质检护栏并优化连接与反馈精准度：在 `references/experience-images.md` 中明确区分商家个性化审美与跨商家通用防踩坑能力，沉淀“换人/换性别先去旧人物并按原占比放大主体贴底”“改图前盘点原图赠品/卖点条/品牌标防误删”“上传前核验主体占比缩水与人物性别”三项护栏；`run_all.py --preupload-qa` 与 `compare.py --qa-checklist` 生成结构化 `comparisons/preupload-qa.json` 质检清单；修复店铺连接只读查询 `needs_auth` / `ambiguous` 与经营查询 `empty` / `unmatched` / `review` 触发误报技术报告的问题并补全 `errorKind` 与 `doctor-cli` 结构化分类；`callback_unknown` 首次暂停回执即给出精确 `--profile ... --resume --job-id ...` 对账命令；优化缺失安装配置类报错提示，并为 Windows 下 `read_json` 增加短暂文件共享冲突重试。
 
@@ -105,7 +107,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 将下面这句话发给当前使用的 Agent。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.15 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，报告分类反馈状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.16 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，报告分类反馈状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -131,8 +133,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.15:refs/tags/v0.5.15
-git rev-parse --verify "refs/tags/v0.5.15^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.16:refs/tags/v0.5.16
+git rev-parse --verify "refs/tags/v0.5.16^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。

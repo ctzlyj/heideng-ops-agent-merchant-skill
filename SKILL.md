@@ -2,7 +2,7 @@
 name: heideng-ops-agent-merchant
 description: 京东 POP 商家运营。核店、订单与售后、商品信息分、主图与规格图、上新搬家、图文视频、采集比价、经营诊断。黑灯任务的后续消息涉及新问题、交付不符或商家不满意时也使用本技能，主动排查并按反馈设置提交技术报告。
 metadata:
-  version: 0.5.15
+  version: 0.5.16
 ---
 
 # 黑灯运营智能体
@@ -63,6 +63,6 @@ metadata:
 
 ## 费用、更新与反馈
 
-**生图费用和密钥一律不开网页。** 商家要求设置密钥时使用 `key setup` 的桌面密码框，已有配置先用 `key status`。需要新增费用先给出图型、范围、数量和费用上限。商家已在当前对话明确书面授权本次或本任务收费（如“允许本次任务所有收费”）时，沿用同一 `--case-ref` 调用 `confirm-image-fee --ui native --chat-authorized --chat-authorization-note "<原话摘要>"`（可带 `--task-budget-cny`），在上限内直接留痕并免除同任务重复弹窗。否则：已注册且可信的 `heideng-fee` 表单可用时调用 `confirm_image_fee`，无可用表单时用 `confirm-image-fee --ui native --foreground`。首次桌面弹窗自带“记住小额免弹窗（单次≤¥5、当日≤¥20）”勾选及“批准本次及本任务后续收费”选项，同任务多次生图只确认一次且互斥排队不叠弹；随时可用 `fee-policy status` / `fee-policy disable` 查看或关闭。拒绝、取消或结果不明后不得换渠道再问或默认同意。
+**生图费用与密钥不开网页。** 设密钥用 `key setup`，查配置用 `key status`。新增费用先说明图型、范围、数量和上限。对话已明确书面授权本次/本任务收费时，带同一 `--case-ref` 调 `confirm-image-fee --ui native --chat-authorized --chat-authorization-note "<摘要>"`（可配 `--task-budget-cny`）留痕免弹窗；否则优先用已注册可信 `heideng-fee` 表单 `confirm_image_fee`，无则用 `confirm-image-fee --ui native --foreground`。首次桌面弹窗支持小额免弹窗（单次≤¥5、当日≤¥20）及批准本任务后续收费，且互斥防叠弹；可用 `fee-policy status/disable` 查/关。拒批、取消或结果不明禁换渠道再问或默认同意。
 
-安装和更新按当前宿主选择目录并核实实际版本。[签名更新](references/continuous-updates.md)保留关闭选择。长任务使用 `update usage begin` 的快照，适时 heartbeat，完成后 end。更新不重跑旧业务。首次在线安装仅发送一次空请求做每日计数，可用 `--no-install-count` 跳过。[任务反馈](references/feedback.md)在新装和旧版首次迁移时默认开启，沿用已关闭选择。安装或更新时简要告知自动诊断内容与关闭方式，不弹窗。商家说关闭时立即执行 `feedback disable`。同一任务跨步骤沿用全局参数 `--case-ref <本次临时编号> --task-intent <目标分类> --task-scope <范围>`。买家前台等工具外验收后按实际证据执行 `feedback mark`，未验证不报成功。不读取其他对话，不上传原文或媒体。
+安装与更新按宿主选目录核版本，[签名更新](references/continuous-updates.md)保留关闭选择；长任务用 `update usage begin/heartbeat/end` 快照，更新不重跑旧业务。首次在线安装发一次空请求计数（可 `--no-install-count` 跳过）。[任务反馈](references/feedback.md)默认开启、保留关闭选择且无弹窗，说关闭时执行 `feedback disable`。跨步骤带 `--case-ref <号> --task-intent <分类> --task-scope <范围>`；工具外验收按实执行 `feedback mark`，未验证不报成功，不读其他对话或传原文媒体。

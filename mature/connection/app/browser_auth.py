@@ -160,7 +160,7 @@ class BrowserAuthJob:
         return complete
 
     def _stage(self, stage, message, status='waiting'):
-        self.stage, self.message, self.status = stage, message, status
+        self.stage, self.message, self.status, self.substage = stage, message, status, ''
 
     def _finish(self, status, stage, message, kind=''):
         with self._commit_lock:
@@ -290,7 +290,6 @@ class BrowserAuthJob:
                     self.substage=observation.get('blocker','')
                     if self.substage in ('workspace-identity-not-found','viewport-clipped'):
                         self.message='已进入京麦工作台，但尚未识别唯一店铺名称。请展开当前店铺卡片后沿原任务复查。'
-                    if self._workspace_check_handled:self._workspace_checked.set()
                 except Exception as exc:
                     # Login redirects can destroy an evaluation context. Repeat
                     # only the read, bounded by the independent scan deadline.
@@ -299,9 +298,12 @@ class BrowserAuthJob:
                     self._cancelled.wait(self.poll_interval)
                     continue
                 if observation.get('challenge'):
+                    self.substage = safe_text(observation['challenge'])
                     self.message = ('请在京东商城 App 完成账号安全验证，再回到本页面继续；不会重复发起授权。' if observation['challenge']=='account-risk-blocked' else '请在京麦页面完成：' + safe_text(observation['challenge']))
+                    if self._workspace_check_handled:self._workspace_checked.set()
                     self._cancelled.wait(self.poll_interval)
                     continue
+                if self._workspace_check_handled:self._workspace_checked.set()
                 if observation.get('loggedIn'):
                     identity = observation.get('identity') or {}
                     self.web_identity = identity

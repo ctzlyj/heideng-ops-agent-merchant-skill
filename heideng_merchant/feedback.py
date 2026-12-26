@@ -556,9 +556,9 @@ def reason_for(error):
         ('quota',('额度','quota','余额')),('login',('login','captcha','扫码','验证码')),
         ('budget',('人民币上限','budget')),('quote-expired',('报价已过期',)),
         ('price-changed',('价格或参数','price-changed','重新核价')),
-        ('account',('该账号',)),('dependency',('dependency','runtime','module','python','automatic-updates-not-configured','update-settings-invalid','usage-installation-modified','update-target-changed')),
+        ('account',('该账号',)),('dependency',('dependency','runtime','module','python','cutout','rembg','onnx','birefnet','automatic-updates-not-configured','update-settings-invalid','usage-installation-modified','update-target-changed')),
         ('download-failed',('mp4','重新下载')),('input-mismatch',('型号','参数','素材','附件')),
-        ('approval-required',('approval','确认','授权')),('transport',('network','unreachable','网络')),
+        ('approval-required',('approval','确认','授权')),('transport',('network','unreachable','网络','httpsconnectionpool','connectionerror','urlerror','ssl','certificate','max retries')),
         ('result-unknown',('unknown','uncertain','核对原单'))):
         if any(t in text for t in terms):return code
     return 'unknown'
