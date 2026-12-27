@@ -105,10 +105,17 @@ class BrowserAuthJob:
 
     def _settle_shutdown(self):
         # The original callback may have committed credentials. Reconcile before any future OAuth.
-        proc=getattr(self.login, 'proc', None)
-        if proc and proc.poll() is None:self.login.cancel()
-        if self.status in ('mismatch','cancelled'):return
+        if self.status in ('mismatch','cancelled'):
+            proc = getattr(self.login, 'proc', None)
+            if proc and proc.poll() is None:
+                self.login.cancel()
+            return
         if self.login is not None:
+            if self.status == 'failed' and self.error_kind == 'permission' and not getattr(self.login, 'native_receipt_seen', False):
+                return
+            proc = getattr(self.login, 'proc', None)
+            if proc and proc.poll() is None:
+                self.login.cancel()
             if (self.login.status == 'failed' and getattr(self.login, 'native_receipt_seen', False) is True
                     and self.login.error_kind in ('native_receipt_pending', 'local_cli_timeout')):
                 # This attempt already has a completion receipt and a failed attestation. Let the
@@ -161,6 +168,18 @@ class BrowserAuthJob:
 
     def _stage(self, stage, message, status='waiting'):
         self.stage, self.message, self.status, self.substage = stage, message, status, ''
+
+    def _fail_oauth_permission(self, error_code=''):
+        if getattr(self.login, 'native_receipt_seen', False) or getattr(self.login, 'status', '') in ('verifying', 'success'):
+            return False
+        if self.login is not None:
+            self.login.cancel()
+        if str(error_code) == '20033':
+            msg = '授权页返回平台错误码 20033：当前店铺未在京麦 CLI 受邀公测白名单内（非本机客户端故障）。' + sl.permission_hint()
+        else:
+            msg = '授权页提示当前店铺未开白或无访问权限（非本机客户端故障）。' + sl.permission_hint()
+        self._finish('failed', 'waiting_oauth', msg, 'permission')
+        return True
 
     def _finish(self, status, stage, message, kind=''):
         with self._commit_lock:
@@ -351,15 +370,42 @@ class BrowserAuthJob:
                 try:
                     response = self.browser.confirm() or {}
                 except Exception as exc:
+                    if getattr(exc, 'kind', '') == 'permission':
+                        if self._fail_oauth_permission():
+                            return
                     if getattr(exc, 'kind', '') not in ('challenge', 'confirmation_unconfigured'):
                         raise
                     response = {'challenge': '平台要求本人确认，请在当前授权页面完成'}
+                if response.get('oauthBlocked') == 'permission':
+                    if self._fail_oauth_permission(response.get('oauthErrorCode', '')):
+                        return
                 if response.get('challenge'):
+                    check_oauth = getattr(self.browser, 'check_oauth_block', None)
+                    if callable(check_oauth):
+                        try:
+                            blocked = check_oauth()
+                        except Exception:
+                            blocked = None
+                        if isinstance(blocked, dict) and blocked.get('oauthBlocked') == 'permission':
+                            if self._fail_oauth_permission(blocked.get('oauthErrorCode', '')):
+                                return
                     self._stage('waiting_oauth_confirmation', '请在授权页面完成：' + safe_text(response['challenge']))
             deadline = self.phase_deadline(self.oauth_timeout)
+            check_oauth = getattr(self.browser, 'check_oauth_block', None)
+            next_oauth_check = time.monotonic() + 1.0
             while not self._cancelled.is_set() and not self._shutdown_requested.is_set() and time.monotonic() < deadline:
                 if self.login._done.wait(self.poll_interval):
                     break
+                now = time.monotonic()
+                if callable(check_oauth) and now >= next_oauth_check:
+                    next_oauth_check = now + 1.0
+                    try:
+                        blocked = check_oauth()
+                    except Exception:
+                        blocked = None
+                    if isinstance(blocked, dict) and blocked.get('oauthBlocked') == 'permission':
+                        if self._fail_oauth_permission(blocked.get('oauthErrorCode', '')):
+                            return
             if self._cancelled.is_set() or self._shutdown_requested.is_set():
                 return
             if self.login.status == 'success':
@@ -368,7 +414,8 @@ class BrowserAuthJob:
                 self.identity = self.login.identity
                 self._finish('mismatch', 'mismatch', self.login.message, 'mismatch')
             elif self.login.status == 'failed' and self.login.error_kind not in ('timeout', 'auth_failed'):
-                self._finish('failed', 'verifying_cli', self.login.message, self.login.error_kind)
+                stage = 'waiting_oauth' if self.login.error_kind == 'permission' and not getattr(self.login, 'native_receipt_seen', False) else 'verifying_cli'
+                self._finish('failed', stage, self.login.message, self.login.error_kind)
             else:
                 # A lost callback may already have stored credentials. Reconcile before any retry.
                 try:

@@ -588,6 +588,17 @@ class VerifyError(RuntimeError):
         self.message = message
 
 
+_ERROR_20033_RE = re.compile(r'(?:错误码|error_?code|errcode)\s*["\'：:=]*\s*20033(?!\d)', re.I)
+_TOKEN_20033_RE = re.compile(r'(?<!\d)20033(?!\d)')
+
+
+def has_20033_error(text: str) -> bool:
+    t = text or ''
+    if _ERROR_20033_RE.search(t):
+        return True
+    return bool(_TOKEN_20033_RE.search(t) and any(k in t for k in ('公测', '受邀', '白名单', '开白', '未授权该应用')))
+
+
 def classify_error(text: str) -> str:
     from heideng_merchant.cli_diagnostics import runtime_failure
     runtime = runtime_failure(text)
@@ -598,7 +609,7 @@ def classify_error(text: str) -> str:
         return "auth_missing"
     if "refresh_token" in t or "没有做过授权" in t or "请先授权" in t or "token" in t and "无效" in t:
         return "auth_expired"
-    if any(k in t for k in ("权限", "forbidden", "403", "未开通", "未订购", "未开白", "service market", "not subscribed", "无访问")):
+    if has_20033_error(text) or any(k in t for k in ("权限", "forbidden", "403", "未开通", "未订购", "未开白", "白名单", "受邀", "公测", "未授权该应用", "没有权限", "无权访问", "service market", "not subscribed", "无访问")):
         return "permission"
     if any(k in t for k in ("urlopen", "getaddrinfo", "connection refused", "connection reset",
                              "connection timed out", "connect timeout", "read timed out", "10061", "10060")):
@@ -609,8 +620,9 @@ def classify_error(text: str) -> str:
 
 
 def permission_hint() -> str:
-    return ("本店可能尚未开通京麦 CLI/API 权限。请在京麦官方开放平台核对本店授权范围，"
-            "或联系京麦官方支持；本安装包不依赖员工开白表或公司账号。")
+    return ("本店可能尚未开通京麦 CLI/API 权限（如授权页提示错误码 20033，表示京麦 CLI 仅对受邀公测商家开放）。"
+            "请在京麦官方开放平台核对本店授权范围，或按授权页提示联系京麦官方运营报名开通白名单；"
+            "本安装包不依赖员工开白表或公司账号。")
 
 
 def profile_arg(profile: str) -> str:

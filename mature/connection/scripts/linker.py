@@ -415,7 +415,7 @@ def _reconcile_original(pending, query, shop_name, vender_id, *, exact_task=Fals
                 'jobId':pending['jobId'],'identity':identity,'reconciledOriginal':True}
     except sl.VerifyError as exc:
         kind = 'native_receipt_pending' if 'native_receipt_pending' in (pending.get('outcome'),exc.kind) else 'callback_unknown'
-        result = {'ok':False,'status':'paused','errorKind':kind,'profile':original,'jobId':pending['jobId'],
+        result = {'ok':False,'status':'paused','stage':'paused','errorKind':kind,'profile':original,'jobId':pending['jobId'],
                   'message':exc.message,'retryAllowed':False}
         if kind == 'callback_unknown' and pending.get('authorizationRequestId'):
             proof = sl._proof_data()['profiles'].get(original) or {}
@@ -807,6 +807,11 @@ def cmd_ensure_shop(a):
                     f'--profile {snapshot["profile"]} --resume --job-id {snapshot["id"]} '
                     '核验无在途进程且官方未授权后安全收尾旧请求。'
                 )
+            elif snapshot.get('errorKind') == 'permission':
+                next_action = '请核对授权页是否提示错误码 20033 或未开白；如未开通京麦 CLI 公测白名单，请按京东官方指引申请开通后再试。'
+                result['hint'] = sl.permission_hint()
+                if snapshot.get('message'):
+                    result['message'] = snapshot['message']
             result.update(ok=False,status=ended,profile=snapshot.get('profile'),jobId=snapshot.get('id'),stage=snapshot.get('stage'),errorKind=snapshot.get('errorKind'),
                           processRunning=False,canLeave=True,retryAllowed=False,
                           nextAction=next_action)

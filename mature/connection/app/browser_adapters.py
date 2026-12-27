@@ -232,7 +232,14 @@ class BuiltinBrowser:
         if self._oauth_confirm_handled:raise BrowserError('action_pending')
         self._oauth_confirm_handled=True
         result=self._call('confirm')
+        if result.get('oauthBlocked') == 'permission':
+            return {'challenge': result.get('challenge', ''), 'oauthBlocked': 'permission',
+                    'oauthErrorCode': result.get('oauthErrorCode', '')}
         return {'challenge':result['challenge']} if result.get('challenge') else {'status':'ok'}
+    def check_oauth_block(self):
+        if self._closed:
+            return {}
+        return self.controller.check_oauth_block()
     def close(self):self._call('close');self._closed=True;return {'status':'closed'}
 
 

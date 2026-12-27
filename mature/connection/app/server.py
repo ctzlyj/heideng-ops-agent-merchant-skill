@@ -399,8 +399,10 @@ class LoginJob:
             if cause:
                 self._fail('京麦 CLI 的本机运行环境异常，请用 doctor-cli 复查启动与公开 HTTPS。', cause)
             else:
+                kind = sl.classify_error(detail)
                 msg = self._error_message(detail, data, code)
-                self._fail(msg, "callback_unknown" if sl.classify_error(detail) == 'local_cli_timeout' else "auth_failed")
+                fail_kind = "callback_unknown" if kind == 'local_cli_timeout' else ("permission" if kind == 'permission' else "auth_failed")
+                self._fail(msg, fail_kind)
             return
         # Persist only a boolean plus target identity, before network verification.
         # Neither the credential account nor tokens are stored in our proof file.
@@ -646,9 +648,14 @@ class LoginJob:
         # memory and emit a fixed explanation instead of trusting raw strings.
         kind = sl.classify_error(text)
         if kind == 'local_cli_timeout':
+            lower = (text or '').lower()
+            if 'callback_wait' in lower or 'codereceived' in lower:
+                return '官方 CLI 回调等待超时（未收到授权回调）；若授权页提示错误码 20033 或未在受邀公测白名单，说明本店尚未开通权限，非本机客户端故障；否则请核验原任务的授权结果。'
             return '官方 CLI 回报登录超时，请查看本机系统提示并核验原任务的授权结果。'
         if kind == 'permission':
-            return '官方授权权限不足，请核对本店开白。'
+            if sl.has_20033_error(text):
+                return '官方授权被服务端拒绝（错误码 20033：店铺未在京麦 CLI 受邀公测白名单内，非本机客户端故障）。' + sl.permission_hint()
+            return '官方授权权限不足，请核对本店开白。' + sl.permission_hint()
         if kind == 'network':
             return '官方授权网络暂不可用，请按当前阶段继续。'
         return f'官方授权尚未完成（退出码 {code}），请先核验本任务结果。'

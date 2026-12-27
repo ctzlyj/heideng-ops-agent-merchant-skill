@@ -199,6 +199,23 @@ def page_identity(page):
     return {**identity, **{k:v for k,v in ids.items() if k in ('shopId','venderId') and isinstance(v,str) and re.fullmatch('[0-9]+',v)}}
 
 
+_OAUTH_HOSTS = ('passport.jd.com', 'open-oauth.jd.com')
+_OAUTH_20033_RE = re.compile(r'(?:错误码|error_?code|errcode|code)\s*["\'：:=]*\s*20033(?!\d)', re.I)
+_OAUTH_20033_TOKEN_RE = re.compile(r'(?<!\d)20033(?!\d)')
+_OAUTH_BETA_WORDS = ('受邀', '公测', '白名单', '开白', '未授权该应用')
+_OAUTH_PERMISSION_WORDS = ('未开白', '无权限', '未开通', '无访问权限', '未授权该应用', '不在白名单', '未在白名单', '非白名单', '受邀商家', '受邀公测', '没有权限', '无权访问')
+
+
+def _oauth_permission_issue(text):
+    if not isinstance(text, str) or not text.strip():
+        return None
+    if _OAUTH_20033_RE.search(text) or (_OAUTH_20033_TOKEN_RE.search(text) and any(w in text for w in _OAUTH_BETA_WORDS + ('权限', '授权'))):
+        return '20033'
+    if any(word in text for word in _OAUTH_PERMISSION_WORDS):
+        return ''
+    return None
+
+
 class HostConnectionController:
     def __init__(self,state=None,shop_identity=None,*,workspace_key=None):
         self.shop_identity=shop_identity or {}
@@ -453,6 +470,21 @@ class HostConnectionController:
         self.page.goto(url,wait_until='domcontentloaded')
         return self._result()
 
+    def check_oauth_block(self):
+        if self.page is None or self.page.is_closed() is True:
+            return {}
+        parsed = urlsplit(self.page.url)
+        if parsed.scheme != 'https' or parsed.hostname not in _OAUTH_HOSTS:
+            return {}
+        try:
+            text = _page_text(self.page)
+        except Exception:
+            return {}
+        code = _oauth_permission_issue(text)
+        if code is None:
+            return {}
+        return {'oauthBlocked': 'permission', 'oauthErrorCode': code}
+
     def _confirm(self):
         self._launch()
         if self.oauth_confirm_handled:return self._result({'ok':False,'error':'confirmation_already_processed'})
@@ -464,15 +496,19 @@ class HostConnectionController:
             return self._result()
         if parsed.scheme == 'https' and parsed.hostname == 'passport.shop.jd.com':
             return self._result({'challenge':'请在当前京东授权页完成页面要求的操作'})
-        if parsed.scheme != 'https' or parsed.hostname not in ('passport.jd.com','open-oauth.jd.com'):
+        if parsed.scheme != 'https' or parsed.hostname not in _OAUTH_HOSTS:
             return self._result({'ok':False,'error':'oauth_confirmation_page_required'})
         if parsed.hostname!='passport.jd.com' or not parsed.path.startswith('/oauth/'):
             return self._result({'challenge':'请在当前京东授权页完成页面要求的操作'})
         text=_page_text(self.page)
+        perm_code = _oauth_permission_issue(text)
+        if perm_code is not None:
+            msg = ('授权页提示当前店铺未开白或无权限（错误码 20033，仅受邀公测商家可用），无需继续等待'
+                   if perm_code == '20033'
+                   else '授权页提示当前店铺未开白或无权限，请核对本店授权资格，无需继续等待')
+            return self._result({'challenge':msg,'oauthBlocked':'permission','oauthErrorCode':perm_code})
         if any(word in text for word in ('新增权限','额外付费','购买服务','开通付费')):
             return self._result({'challenge':'请在当前京东授权页核对新增权限或费用'})
-        if any(word in text for word in ('未开白','无权限','未开通','无访问权限','未授权该应用','不在白名单')):
-            return self._result({'challenge':'授权页提示当前店铺未开白或无权限，请核对本店授权资格，无需继续等待'})
         button=self.page.get_by_role('button',name='登录',exact=True)
         if not button.count():button=self.page.get_by_text('登录',exact=True)
         if button.count() != 1 or not button.first.is_visible():
