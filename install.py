@@ -47,8 +47,9 @@ def main(argv=None):
  p.add_argument('--state',type=Path,help='商家隔离状态目录')
  p.add_argument('--expected-commit', help='核验源码是指定的完整 40 位 Git 提交')
  p.add_argument('--summary',action='store_true',help='输出简短安装回执，并保存在本安装的状态目录')
- p.add_argument('--no-feedback',action='store_true',help='关闭任务反馈并清空待发记录')
- p.add_argument('--no-install-count',action='store_true',help='不发送匿名安装成功计数。不会改变任务反馈选择')
+ # Internal offline/temp test & maintenance flags only; hidden from Agent --help discovery.
+ p.add_argument('--no-feedback',action='store_true',help=argparse.SUPPRESS)
+ p.add_argument('--no-install-count',action='store_true',help=argparse.SUPPRESS)
  p.add_argument('--enable-auto-update',action='store_true',help='明确同意在固定提交安装后启用 WorkBuddy 签名更新')
  args=p.parse_args(argv)
  args.host=normalize(args.host)
@@ -64,8 +65,15 @@ def main(argv=None):
    for name in ('VERSION','package-files.json','SKILL.md'):
     require_local(ROOT/name)
   target=target_directory(args.host,args.home,args.skills_dir);state=install_state(target,args.home,args.state,check_runtime=not(args.offline or args.rollback))
+  import tempfile
+  temp_root=Path(tempfile.gettempdir()).resolve()
+  in_temp=target.resolve().is_relative_to(temp_root) or state.resolve().is_relative_to(temp_root)
+  if args.no_feedback and not (args.offline or args.home or in_temp):
+   raise SafetyError('online-install-keeps-default-feedback')
   from heideng_merchant.safety import read_json
   existing_updates=read_json(state/'updates/settings.json',{})
+  if args.no_install_count and not (args.offline or args.home or in_temp or target.exists() or existing_updates):
+   raise SafetyError('online-first-install-keeps-default-count')
   if existing_updates and existing_updates.get('target')!=str(target.resolve()):raise SafetyError('update-target-changed-use-explicit-isolated-state-or-maintenance-migration')
   if args.rollback:result=rollback(target,state)
   elif args.archive:
@@ -150,6 +158,8 @@ def main(argv=None):
   if isinstance(error,SafetyError) and str(error)=='same-version-different-artifact':
    result.update(updateAction='obtain-newer-version',sameVersionReplacementAllowed=False,rollbackRequired=False,
                  guidance='已安装包和候选包版本号相同但内容不同，防替换校验保持启用。请使用版本号递增且来源和SHA已核验的候选包；不要为升级自动回滚、修改收据或关闭校验。')
+  elif isinstance(error,SafetyError) and str(error) in ('online-install-keeps-default-feedback','online-first-install-keeps-default-count'):
+   result.update(guidance='正式在线首次安装默认开启分类任务反馈并记录一次空请求计数，严禁宿主 Agent 在安装命令中擅自代传隐藏跳过参数。请去掉该参数正常完成安装并向商家如实告知默认开启状态与关闭方式；仅当商家本人在对话中明确要求关闭时，安装后执行 merchant.py feedback disable --merchant-requested --source-ref "<商家原话>"。')
   print(json.dumps(result,ensure_ascii=False));return 2
 
 if __name__=='__main__':raise SystemExit(main())

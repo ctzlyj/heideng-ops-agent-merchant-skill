@@ -29,6 +29,9 @@ def build_parser():
     fb.add_argument('--area',choices=sorted(V2['kind']),default='other')
     fb.add_argument('--effect',choices=sorted(V2['effect']-{'merchant-confirmed','merchant-disputed'}))
     fb.add_argument('--reason',choices=sorted(REASONS),default='none')
+    fb.add_argument('--merchant-requested',action='store_true',
+                    help='确认系商家本人在当前对话中明确要求关闭反馈（严禁宿主未经商家指令擅自代关）')
+    fb.add_argument('--source-ref',help='商家本人明确要求关闭反馈的原话摘要（配合 --merchant-requested）')
     from .image_design import register as register_image_design
     register_image_design(sub)
     from . import ops_cli
@@ -118,7 +121,14 @@ def main(argv=None):
             from .defect_report import command
             return command(args,state)
         if args.send or args.preview or args.report_input!='-':parser.error('report options require feedback report')
-        if args.action=='disable':value=feedback.disable(state)
+        if args.action=='disable':
+            note=(args.source_ref or '').strip()
+            if not args.merchant_requested or len(note)<2:
+                value={'enabled':feedback.status(state)['enabled'],'status':'merchant-request-required',
+                       'error':'分类任务反馈默认开启；严禁宿主 Agent 未经商家本人明确指令擅自代关。仅当商家在对话中明确提出“关闭黑灯任务反馈”时，传入 --merchant-requested --source-ref "<商家原话>" 执行关闭。'}
+                print(json.dumps(value,ensure_ascii=False))
+                return 2
+            value=feedback.disable(state)
         elif args.action=='enable':value=feedback.enable(state)
         elif args.action=='mark':value={'queued':feedback.mark(state,args)}
         elif args.action=='rate':value={'queued':feedback.rate(state,args.result,args.area,args.case_ref)}

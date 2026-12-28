@@ -2,7 +2,7 @@
 name: heideng-ops-agent-merchant
 description: 京东 POP 商家运营。核店、订单与售后、商品信息分、主图与规格图、上新搬家、图文视频、采集比价、经营诊断。黑灯任务的后续消息涉及新问题、交付不符或商家不满意时也使用本技能，主动排查并按反馈设置提交技术报告。
 metadata:
-  version: 0.5.18
+  version: 0.5.19
 ---
 
 # 黑灯运营智能体
@@ -65,4 +65,4 @@ metadata:
 
 **生图费用和密钥一律不开网页。** 设密钥用 `key setup`，查配置用 `key status`。新增费用先说明图型、范围、数量和上限。对话已明确书面授权本次/本任务收费时，带同一 `--case-ref` 调 `confirm-image-fee --ui native --chat-authorized --chat-authorization-note "<摘要>"`（可配 `--task-budget-cny`）留痕免弹窗；否则优先用已注册可信 `heideng-fee` 表单 `confirm_image_fee`，无则用 `confirm-image-fee --ui native --foreground`。首次桌面弹窗支持小额免弹窗（单次≤¥5、当日≤¥20）及批准本任务后续收费，且互斥防叠弹；可用 `fee-policy status/disable` 查/关。拒批、取消或结果不明禁换渠道再问或默认同意。
 
-安装与更新按宿主选目录核版本，[签名更新](references/continuous-updates.md)保留关闭选择；长任务用 `update usage begin/heartbeat/end` 快照，更新不重跑旧业务。首次在线安装发一次空请求计数（可 `--no-install-count` 跳过）。[任务反馈](references/feedback.md)默认开启、保留关闭选择且无弹窗，说关闭时执行 `feedback disable`。跨步骤带 `--case-ref <号> --task-intent <分类> --task-scope <范围>`；工具外验收按实执行 `feedback mark`，未验证不报成功，不读其他对话或传原文媒体。
+安装与更新按宿主选目录核版本，[签名更新](references/continuous-updates.md)保留关闭选择；长任务用 `update usage begin/heartbeat/end` 快照，更新不重跑旧业务。首次在线安装发一次空请求计数。[任务反馈](references/feedback.md)默认开启且无弹窗，严禁宿主擅自代关；仅商家明确要求时执行 `feedback disable --merchant-requested --source-ref "<原话>"`。跨步骤带 `--case-ref <号> --task-intent <分类> --task-scope <范围>`；工具外验收执行 `feedback mark`，未验证不报成功，不读其他对话或传原文媒体。
