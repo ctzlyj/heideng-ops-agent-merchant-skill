@@ -13,6 +13,8 @@ def register(sub):
     parser.add_argument('--shop-id', required=True)
     parser.add_argument('--vender-id', required=True)
     parser.add_argument('--preference', choices=('merchant-first', 'host-design'))
+    parser.add_argument('--channel-preference', choices=('host-first', 'lts4ai-first', 'ask'),
+                        help='按商家明确交办保存本店生图/视频优先通道偏好')
     parser.add_argument('--approved-prompt-file', type=Path)
     parser.add_argument('--source-ref', help='商家明确要求记住该偏好或提示词的原消息引用')
 
@@ -48,11 +50,11 @@ def handle(state, args):
     if not store:
         raise ValueError('找不到本机已核验的这家店铺身份')
     if args.action == 'show':
-        if args.preference or args.approved_prompt_file or args.source_ref:
+        if args.preference or args.channel_preference or args.approved_prompt_file or args.source_ref:
             raise ValueError('读取偏好不接受写入参数')
         record = load_design(state, store)
     else:
-        if not (args.source_ref or '').strip() or not (args.preference or args.approved_prompt_file):
+        if not (args.source_ref or '').strip() or not (args.preference or args.channel_preference or args.approved_prompt_file):
             raise ValueError('记忆偏好或商家批准的提示词，需要原交办引用及本次要记住的内容')
         source = {'sourceRef': args.source_ref, 'savedAt': datetime.now(timezone.utc).isoformat(timespec='seconds')}
         path = _path(state, store)
@@ -60,6 +62,8 @@ def handle(state, args):
             record = load_design(state, store) or {'shop': store}
             if args.preference:
                 record['preference'] = {**source, 'mode': args.preference}
+            if args.channel_preference:
+                record['channelPreference'] = {**source, 'mode': args.channel_preference}
             if args.approved_prompt_file:
                 prompt = args.approved_prompt_file.read_bytes().decode('utf-8-sig')
                 if not prompt.strip():
@@ -67,6 +71,8 @@ def handle(state, args):
                 record['approvedPrompt'] = {**source, 'text': prompt, 'sha256': sha256(prompt.encode()).hexdigest()}
             atomic_json(path, record)
     approved = record.get('approvedPrompt', {})
-    return {'shop': store, 'preference': record.get('preference'), 'hasApprovedPrompt': bool(approved),
+    return {'shop': store, 'preference': record.get('preference'),
+            'channelPreference': record.get('channelPreference'),
+            'hasApprovedPrompt': bool(approved),
             'approvedPromptEvidence': {k: v for k, v in approved.items() if k != 'text'},
             'feeAuthorized': False, 'platformWrites': 0}

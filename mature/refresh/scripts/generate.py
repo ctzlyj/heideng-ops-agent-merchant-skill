@@ -29,8 +29,7 @@ from heideng_merchant.image_models import MODELS, model_for
 from heideng_merchant.creative_images import CreativeOrder, host_prompt
 from heideng_merchant.image_budget import ExistingImageIntent
 from heideng_merchant.refresh_selection import digest, import_sample, verify_frozen
-from heideng_merchant.safety import file_sha
-from heideng_merchant.safety import atomic_json, safe_join
+from heideng_merchant.safety import atomic_json, file_sha, is_linked, safe_join
 from heideng_merchant.state import FileLock
 LOCK = threading.RLock()
 def source_path(task, sources: Path) -> Path:
@@ -514,11 +513,24 @@ def main(argv):
     action.add_argument("--status", action="store_true", help="只读查看原批生成回执与剩余项")
     action.add_argument("--progress", action="store_true", help="只读汇总原任务进度、首张和错误类型，跳过成图文件哈希检查")
     action.add_argument("--recover-original", action="store_true", help="按原图位的操作号免费查单和取图，不发起生成")
+    action.add_argument("--adopt-host-images", type=Path,
+                        help="将宿主内置工具生成的本地图片（key->路径 JSON 或成图目录）免 Key 接入本任务账本与统一质检")
     action.add_argument("--set-concurrency", type=int, help="在原任务不重启的情况下更新后续并发目标")
     action.add_argument("--stop", action="store_true", help="暂停本批后续生图，保留已经派发的请求")
     action.add_argument("--resume-stop-id", help="明确恢复原批时指明原暂停回执编号")
+    parser.add_argument("--replace-host-images", action="store_true",
+                        help="配合 --adopt-host-images 替换此前同样由宿主内置生成的成图（不覆盖付费请求回执）")
     args = parser.parse_intermixed_args(argv[1:])
     run = args.run_dir.resolve()
+    if args.replace_host_images and args.adopt_host_images is None:
+        parser.error('--replace-host-images requires --adopt-host-images')
+    if args.adopt_host_images is not None:
+        if (args.operation_recovery or args.quote_only or args.concurrency is not None or args.max_concurrency is not None
+                or args.generation_id or args.image_prompts_file or args.design_brief_file or args.fee_approval_file):
+            parser.error('--adopt-host-images registers local host-generated files only and accepts no paid/quote flags')
+        with FileLock(run/'.state'/'refresh-generation.lock'):
+            return adopt_host_images(run, args.adopt_host_images, args.product_ids, args.unit,
+                                     replace=args.replace_host_images)
     if args.recover_original:
         if (args.operation_recovery or args.quote_only or args.concurrency is not None or args.max_concurrency is not None
                 or args.generation_id or args.image_prompts_file or args.design_brief_file or args.fee_approval_file):
@@ -845,6 +857,136 @@ def generate(run, args):
     if args.unit:
         print(json.dumps({'selectedUnits':sorted(chosen), 'selectedScopeOnly':True}, ensure_ascii=False))
     sample_comparison(run, plan)
+
+
+def adopt_host_images(run, adopt_source, product_ids, units, *, replace=False):
+    """Adopt host-generated local images into <run>/generated/ and ledger with zero paid calls."""
+    job = common.load_job(run)
+    plan = common.load_json(run / "plan-batch.json")
+    if not plan or not isinstance(plan.get("tasks"), dict):
+        raise ValueError("原图像计划缺失或不完整，请先运行 build_plan.py 与 download_sources.py")
+    verify_frozen(job, plan, run)
+    selected = job.get("mainSelection") or {}
+    if selected and set(product_ids) - {str(p["productId"]) for p in plan.get("products", [])}:
+        raise ValueError("请求超出冻结的主图商品范围")
+    tasks = common.plan_tasks(plan, product_ids)
+    if not tasks:
+        raise ValueError("未找到匹配的待处理商品图位")
+    if units and not set(units) <= tasks.keys():
+        raise ValueError("指定图位不在原计划内")
+    allowed_keys = set(units) if units else set(tasks)
+
+    src_arg = Path(adopt_source)
+    if is_linked(src_arg) or any(is_linked(p) for p in src_arg.parents):
+        raise ValueError("宿主成图路径不允许使用符号链接")
+    candidates = {}
+    if src_arg.is_dir():
+        exts = (".png", ".jpg", ".jpeg", ".webp")
+        for key in tasks:
+            if key not in allowed_keys:
+                continue
+            for ext in exts:
+                cand = src_arg / (key + ext)
+                if cand.is_file():
+                    candidates[key] = cand
+                    break
+        if units and set(units) - candidates.keys():
+            missing = sorted(set(units) - candidates.keys())
+            raise ValueError(f"成图目录缺少指定图位文件：{missing[:5]}")
+    elif src_arg.is_file():
+        raw_map = common.load_json(src_arg)
+        if not isinstance(raw_map, dict) or not raw_map:
+            raise ValueError("宿主成图映射文件须为非空 JSON 对象 {key: 文件路径}")
+        out_of_plan = sorted(set(raw_map) - set(plan["tasks"]))
+        if out_of_plan:
+            raise ValueError(f"宿主成图包含不在原计划内的图位：{out_of_plan[:5]}")
+        out_of_scope = sorted(set(raw_map) - tasks.keys())
+        if out_of_scope:
+            raise ValueError(f"宿主成图超出本次指定商品范围：{out_of_scope[:5]}")
+        for key, val in raw_map.items():
+            if units and key not in allowed_keys:
+                continue
+            if not isinstance(val, str) or not val.strip():
+                raise ValueError(f"图位 {key} 的成图路径无效")
+            p = Path(val.strip())
+            if not p.is_absolute():
+                rel_parent = (src_arg.parent / p)
+                p = rel_parent if rel_parent.is_file() else (run / p)
+            candidates[key] = p
+    else:
+        raise ValueError(f"宿主成图来源不存在：{src_arg}")
+
+    if not candidates:
+        raise ValueError("未找到任何与原计划图位匹配的宿主成图")
+
+    ledger_path = run / "internal-generation.json"
+    ledger = common.load_json(ledger_path) or {}
+    sources_dir = run / "sources"
+    (run / "generated").mkdir(parents=True, exist_ok=True)
+
+    staged_items = []
+    for key in [k for k in tasks if k in candidates]:
+        img_path = candidates[key]
+        if is_linked(img_path) or any(is_linked(p) for p in img_path.parents) or not img_path.is_file():
+            raise ValueError(f"图位 {key} 的宿主成图不可读或包含符号链接")
+        src_img = source_path(tasks[key], sources_dir)
+        source_sha = file_sha(src_img)
+        existing = ledger.get(key) or {}
+        if (existing.get("status") == "unknown" or existing.get("attempts", 0) > 0
+                or existing.get("reservationId") or existing.get("operationId")):
+            raise ValueError(f"图位 {key} 已有付费原请求回执，保留原账本，禁止覆盖")
+        raw = img_path.read_bytes()
+        with Image.open(io.BytesIO(raw)) as im:
+            fmt = im.format
+            im.load()
+            w, h = im.size
+        if fmt not in ("PNG", "JPEG", "WEBP") or w < 64 or h < 64:
+            raise ValueError(f"图位 {key} 的宿主成图格式或像素无效（需 PNG/JPEG/WEBP 且不小于 64x64）")
+        if existing.get("status") == "succeeded":
+            if existing.get("disposition") != "host-generated":
+                raise ValueError(f"图位 {key} 已有非宿主生成的原请求回执，保留原账本")
+            target_png = run / "generated" / (key + ".png")
+            if target_png.is_file() and img_path.resolve() == target_png.resolve() and file_sha(target_png) == existing.get("outputSha256"):
+                staged_items.append((key, None, existing))
+                continue
+            if not replace:
+                raise ValueError(f"图位 {key} 已有已接纳的宿主成图；确需替换请显式传 --replace-host-images")
+        staged_items.append((key, raw, {"sourceSha256": source_sha, "size": f"{w}x{h}"}))
+
+    adopted_keys = []
+    for key, raw, info in staged_items:
+        if raw is not None:
+            out_info = save_png(run, key, raw)
+            ledger[key] = {
+                "productId": tasks[key]["productId"],
+                "role": tasks[key].get("scope"),
+                "url": tasks[key].get("currentUrl"),
+                "sourceSha256": info["sourceSha256"],
+                "size": info["size"],
+                "status": "succeeded",
+                "disposition": "host-generated",
+                "provider": "host-builtin",
+                "fee": "free",
+                "attempts": 0,
+                **out_info,
+                "finishedAt": time.time(),
+            }
+            save_generation_ledger(ledger_path, ledger)
+        adopted_keys.append(key)
+
+    from heideng_merchant import feedback as fb
+    fb.write_note({"effect": "generated", "result": "completed", "fee": "free",
+                   "generated": len(adopted_keys), "evidence": "receipt"})
+    sample_comparison(run, plan)
+    receipt = {
+        "status": "adopted",
+        "adoptedCount": len(adopted_keys),
+        "keys": adopted_keys,
+        "paidCalls": False,
+        "fee": "free",
+        "nextStep": f"run --entry scripts/run_all.py image-refresh -- {run} --preupload-qa",
+    }
+    print(json.dumps(receipt, ensure_ascii=False), flush=True)
 
 
 def sample_comparison(run, plan):

@@ -2,7 +2,7 @@
 name: heideng-ops-agent-merchant
 description: 京东 POP 商家运营。核店、订单与售后、商品信息分、主图与规格图、上新搬家、图文视频、采集比价、经营诊断。黑灯任务的后续消息涉及新问题、交付不符或商家不满意时也使用本技能，主动排查并按反馈设置提交技术报告。
 metadata:
-  version: 0.5.17
+  version: 0.5.18
 ---
 
 # 黑灯运营智能体
@@ -53,7 +53,7 @@ metadata:
 
 ## 生图与视频
 
-新生图默认且只用 `gpt-image-2.6`。旧单按原记录恢复，不擅自换型号。用 `media images --size 1024x1024 --count 1` 查实时人民币价格。混合尺寸逐图核算，先扣除复用和本地处理，分开说明预计、授权上限和实际扣款。上游已开始处理的失败或超时也可能收费。见[图片计价](references/lts4ai-image.md)。
+宿主自判内置生图/视频能力（商品改图须支持原图参考）：匹配且未配 Key 或 ≤5 张时优先询问用内置（黑灯侧 ¥0、耗宿主额度，经 `--adopt-host-images` 或 `video-handoff` 统一质检，`image-design` 记偏好）。计费生图只用 `gpt-image-2.6`，旧单按原记录恢复。`media images --size 1024x1024 --count 1` 查人民币价；扣复用与本地处理，分列预计、上限和实扣，已受理的失败或超时也可能计费。见[图片计价](references/lts4ai-image.md)。
 
 普通 2.6 要求 4K 时先用 `media image-size --tier 4K --ratio 1:1` 查看实际画布，再把返回的像素传给 `media images --size <像素>` 和每个对应图位。跟随原图用 `--ratio Adaptive --reference <原图>`，客户指定像素优先。尺寸不符保留未验收原件，报告目标和实测像素，不拉伸、不本地放大、不擅自补单。详情见[画布与原单核验](references/lts4ai-image.md)。
 
@@ -63,6 +63,6 @@ metadata:
 
 ## 费用、更新与反馈
 
-**生图费用与密钥不开网页。** 设密钥用 `key setup`，查配置用 `key status`。新增费用先说明图型、范围、数量和上限。对话已明确书面授权本次/本任务收费时，带同一 `--case-ref` 调 `confirm-image-fee --ui native --chat-authorized --chat-authorization-note "<摘要>"`（可配 `--task-budget-cny`）留痕免弹窗；否则优先用已注册可信 `heideng-fee` 表单 `confirm_image_fee`，无则用 `confirm-image-fee --ui native --foreground`。首次桌面弹窗支持小额免弹窗（单次≤¥5、当日≤¥20）及批准本任务后续收费，且互斥防叠弹；可用 `fee-policy status/disable` 查/关。拒批、取消或结果不明禁换渠道再问或默认同意。
+**生图费用和密钥一律不开网页。** 设密钥用 `key setup`，查配置用 `key status`。新增费用先说明图型、范围、数量和上限。对话已明确书面授权本次/本任务收费时，带同一 `--case-ref` 调 `confirm-image-fee --ui native --chat-authorized --chat-authorization-note "<摘要>"`（可配 `--task-budget-cny`）留痕免弹窗；否则优先用已注册可信 `heideng-fee` 表单 `confirm_image_fee`，无则用 `confirm-image-fee --ui native --foreground`。首次桌面弹窗支持小额免弹窗（单次≤¥5、当日≤¥20）及批准本任务后续收费，且互斥防叠弹；可用 `fee-policy status/disable` 查/关。拒批、取消或结果不明禁换渠道再问或默认同意。
 
 安装与更新按宿主选目录核版本，[签名更新](references/continuous-updates.md)保留关闭选择；长任务用 `update usage begin/heartbeat/end` 快照，更新不重跑旧业务。首次在线安装发一次空请求计数（可 `--no-install-count` 跳过）。[任务反馈](references/feedback.md)默认开启、保留关闭选择且无弹窗，说关闭时执行 `feedback disable`。跨步骤带 `--case-ref <号> --task-intent <分类> --task-scope <范围>`；工具外验收按实执行 `feedback mark`，未验证不报成功，不读其他对话或传原文媒体。

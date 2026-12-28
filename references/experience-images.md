@@ -6,6 +6,20 @@
 
 ## 商家只要先看一张或继续已做好的图
 
+### 宿主自判内置生图能力与零 Key 接入（黑灯侧 ¥0）
+
+不同宿主 Agent 的工具差异很大，黑灯不写死宿主探测脚本，由**当前宿主 Agent 自行判断**本会话是否具备匹配的内置生图能力：
+
+1. **能力匹配硬门槛**：在售商品改图、换背景、换模特或补规格图，宿主内置生图工具**必须支持传入本地原图（及按需筛选的多角度参考图）进行参考编辑**；若内置工具仅支持纯文生图（Text-to-Image），只能用于纯背景底图或无特定实物的创意海报，**严禁用于重绘在售商品图**（防止货不对板与审核驳回）。
+2. **按 Key 状态与张数规模智能推荐**：
+   - 当宿主自判内置能力匹配时：若本机**尚未配置黑灯 LTS4AI Key**，或属于**单张打样 / 小批量（建议 ≤ 5 张）**，优先询问商家是否使用当前宿主内置生图能力完成（话术须准确说明为**“黑灯侧 ¥0、免配生图 Key，消耗当前宿主自身额度”**，不笼统称无限免费）。
+   - 若本机**已配置黑灯 Key** 且属于 **> 5 张批量刷新、严格 4K 画布映射或多参考图高并发任务**，默认推荐走黑灯 `gpt-image-2.6` 并发计费流水线（也可提议“先用宿主内置 ¥0 打 1 张样定方向，确认后大货走黑灯批量”）。
+   - 可用 `image-design show --shop-id <shopId> --vender-id <venderId>` 读取本店通道偏好；商家明确表态（如“以后优先用你自带生图”或“以后直接走黑灯批量不用再问”）时，用 `image-design remember --shop-id <shopId> --vender-id <venderId> --channel-preference host-first|lts4ai-first|ask --source-ref "<原话引用>"` 记住偏好，避免每次重复追问。
+3. **强制汇入同一套落盘与上传前质检护栏**：
+   - 宿主用内置工具出图前，仍须先运行 `build_plan.py` 与 `download_sources.py` 冻结计划并下载原图审视。
+   - 出图后，运行 `run --entry scripts/generate.py image-refresh -- <任务目录> --adopt-host-images <映射JSON或成图目录>`（JSON 格式为 `{"<图位key>": "<本地图片路径>"}`，支持 PNG/JPEG/WEBP 自动校验并转为标准 PNG 写入 `generated/`，记录 `disposition=host-generated, fee=free`，不覆盖任何已有付费请求回执；单图直传试发也可用 `pilot-main-image` / `replace-sku-images`）。
+   - 接纳后**必须执行同一套上传前质检** `run --entry scripts/run_all.py image-refresh -- <任务目录> --preupload-qa` 生成左原右新等比对照与 `comparisons/preupload-qa.json`，经核验与商家确认后再执行 `--bind-sample-sku` 或 `--publish-existing` 上传上线。
+
 先辨清商家要改的图位和允许改变的元素。只换背景时，查看本店原图，核对前景结构、卖点原文和版式。需要严格保留文字与商品像素时，`preview-overlay` 支持 `background: {file,keepMask}` 的本地分层合成；生成式编辑的结果以实际样张对照验收。首样交付左原右新及对应商品规格，注明提示词来自商家还是宿主。取图沿京麦正式返回的路径和原图下载入口，保留原始字节和哈希；显示用缩略图可能带平台叠印。
 
 建任务入口 `run image-refresh` 支持 `--main-selection per-link` 每商品一张代表首图，`all-groups` 每个现有公共/颜色/规格图组的首图，`sku` 指定 SKU，`remaining-colors` 原批次其余颜色组。商家要全图组时按回执核对全部组数、选中组数、物理图位及需做的不同素材；商家明确只要每商品一张时沿用原冻结范围。用 `--copy-batch-report` 承接实际搬家范围，`--max-images` 限定本次不同成图数，`--approved-sample` 复用已认可原样，`--approved-prompt-file` 沿用商家原话。报价按尚需新生成的图计算。颜色、款式、容量共用一张图时，分别说明不同图片数和受影响的物理图位数。
