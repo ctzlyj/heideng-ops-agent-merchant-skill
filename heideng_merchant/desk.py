@@ -262,7 +262,9 @@ def handle(args,state):
             pass
         return {'checked':0,'ok':0,'matched':0,'blocked':2}.get(status_name,1)
     except (OSError,TypeError,ArithmeticError,KeyError,ValueError,RecursionError,AttributeError) as exc:
-        if isinstance(exc,ValueError) and type(exc) is ValueError and re.fullmatch(
-                r'[一-龥，。；：、（）]{2,64}|official-read-unavailable|desk-request-limit',str(exc)):
-            raise SafetyError(str(exc)) from None
+        from .safety import redact
+        msg = str(exc)
+        if (isinstance(exc,ValueError) and type(exc) is ValueError and redact(msg) == msg
+                and re.fullmatch(r'[一-龥A-Za-z0-9_，。；：、（） \-–./]{2,96}|official-read-unavailable|desk-request-limit', msg)):
+            raise SafetyError(msg) from None
         raise SafetyError('经营查询受阻，请核对输入、日期和所选店铺的读取权限') from None

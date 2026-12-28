@@ -551,7 +551,7 @@ def ticket(args,epoch):
 def reason_for(error):
     text=str(error).lower()
     for code,terms in (
-        ('timeout',('timeout','超时')),('rate-limited',('429','rate-limit','限流')),
+        ('timeout',('timeout','超时','resource-busy')),('rate-limited',('429','rate-limit','限流')),
         ('authentication',('api key','api-key','密钥','认证','key-required','401')),
         ('quota',('额度','quota','余额')),('login',('login','captcha','扫码','验证码')),
         ('budget',('人民币上限','budget')),('quote-expired',('报价已过期',)),

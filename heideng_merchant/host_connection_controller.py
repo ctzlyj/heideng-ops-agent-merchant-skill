@@ -177,13 +177,28 @@ def page_identity(page):
           const elems = [...document.querySelectorAll(SELECTORS)]
             .filter(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible'
                 && (el.getAttribute('data-shop-name') || el.innerText.trim() || el.getAttribute('title')) === name);
-          if (!elems.length) return {};
-          const text = document.body.innerText;
+          const text = document.body.innerText || '';
           const fields = {};
-          for (const [key, attr, label] of [
-            ['shopId','data-shop-id',/当前店铺(?:ID|编号)\s*[:：]\s*(\d+)\b/gi],
-            ['venderId','data-vender-id',/当前(?:商家|商户)(?:ID|编号)\s*[:：]\s*(\d+)\b/gi]]) {
+          for (const [key, attr, testids, label] of [
+            ['shopId','data-shop-id',['shop-id','shopId','header-shop-id','side-shop-id'],/(?:^|\n|\s)(?:当前)?店铺\s*(?:ID|编号)\s*(?:[:：]|\n)\s*(\d+)\b/gi],
+            ['venderId','data-vender-id',['vender-id','venderId'],/(?:^|\n|\s)(?:当前)?(?:商家|商户)\s*(?:ID|编号)\s*(?:[:：]|\n)\s*(\d+)\b/gi]]) {
             const values = new Set(elems.map(el=>el.closest('['+attr+']')?.getAttribute(attr)).filter(v=>/^[0-9]+$/.test(v)));
+            for (const el of elems) {
+              const scope = el.closest('[class*="account"],[class*="shop-card"],[class*="shopCard"],[class*="shop-info"],[class*="shopInfo"],[class*="merchant"]') || el.parentElement;
+              if (scope) {
+                for (const node of scope.querySelectorAll('['+attr+'],'+testids.map(t=>'[data-testid="'+t+'"]').join(','))) {
+                  if (!node.getClientRects().length || getComputedStyle(node).visibility !== 'visible') continue;
+                  const raw = node.getAttribute(attr) || node.innerText || '';
+                  const m = raw.trim().match(/(?:^|\D)(\d{4,20})$/);
+                  if (m) values.add(m[1]);
+                }
+              }
+            }
+            for (const node of document.querySelectorAll('['+attr+']')) {
+              if (!node.getClientRects().length || getComputedStyle(node).visibility !== 'visible' || node.closest('[hidden],[aria-hidden=true]')) continue;
+              const v = (node.getAttribute(attr) || '').trim();
+              if (/^[0-9]+$/.test(v)) values.add(v);
+            }
             for (const match of text.matchAll(label)) values.add(match[1]);
             if (values.size > 1) return {ambiguous:true};
             if (values.size === 1) fields[key] = [...values][0];

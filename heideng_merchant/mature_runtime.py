@@ -52,6 +52,8 @@ def node_for_merchant(environment, minimum=24):
             return candidate
     if minimum == 18:
         raise SafetyError('node-18-or-newer-required-for-psd-template')
+    if minimum == 20:
+        raise SafetyError('node-20-or-newer-required-for-mature-diagnosis')
     raise SafetyError('node-24-or-newer-required-for-mature-diagnosis')
 
 def allowed_host(host):
@@ -311,7 +313,7 @@ def run(capability, arguments, *, state, entry=None, package_root=None):
         if isinstance(error, SafetyError) and str(error) == 'resource-busy':
             raise SafetyError(f'浏览器隔离依赖 {component} 需要准备，商家安装目录正由其他任务占用；保留原连接后继续。') from None
         raise SafetyError(f'浏览器隔离依赖 {component} 未就绪，标准运行环境修复未完成。'
-                          '请核对本机 Python、依赖下载网络和商家状态目录的写入权限。') from None
+                          '请核对本机 Python、依赖下载网络（可先用可达公共镜像在隔离环境补齐官方冻结依赖后重试）和商家状态目录的写入权限。') from None
     result = _run_with_lease(capability, arguments, state=state, entry=entry, package_root=package_root)
     if result in BROWSER_REPAIR_EXITS:
         raise SafetyError(f'浏览器隔离运行环境修复后仍无法加载 {BROWSER_REPAIR_EXITS[result]}，请检查该解释器与本机架构。')
@@ -347,7 +349,7 @@ def _run_with_lease(capability, arguments, *, state, entry=None, package_root=No
     if capability == 'shop-copy' and path.name == 'jd_product_pipeline.py':
         arguments = ['shop-copy', *arguments]
     if capability == 'diagnosis' and path.name == 'surewin_catalogue.py' and not any(v in ('--help','-h') for v in arguments):
-        environment['HEIDENG_NODE_EXECUTABLE'] = node_for_merchant(environment)
+        environment['HEIDENG_NODE_EXECUTABLE'] = node_for_merchant(environment, minimum=20)
     if capability=='collection':
         source_path('diagnosis',package_root=root)
         source_path('listing',package_root=root)
@@ -361,7 +363,8 @@ def _run_with_lease(capability, arguments, *, state, entry=None, package_root=No
             command = [str(runtime_python(state)), '-I', '-B', str(root/'scripts/mature_entry.py'), str(path), *arguments]
         elif path.suffix == '.cjs' or (capability=='diagnosis' and path.suffix=='.js') or (capability=='collection' and path.suffix=='.mjs'):
             if capability=='collection':source_path('diagnosis',package_root=root)
-            node = node_for_merchant(environment, minimum=18) if capability == 'psd-template' else node_for_merchant(environment)
+            node = (node_for_merchant(environment, minimum=18) if capability == 'psd-template'
+                    else node_for_merchant(environment, minimum=20 if capability == 'diagnosis' else 24))
             if capability=='diagnosis' and path.suffix=='.cjs' and official.ready() and arguments[:1] not in (['--help'],['help']) and '--dry-run' not in arguments:
                 checked_command([str(official.executable())])
             command=[node,str(path),*arguments]

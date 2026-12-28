@@ -54,11 +54,30 @@ class JdoError(RuntimeError):
     pass
 
 
+_ORDERED_IMAGE_CONTAINERS = ("WareSkuImg", "LongImg", "SkuMainImage", "SkuRectangleImage")
+
+
+def _check_ordered_image_positions(container: dict, scope_label: str) -> None:
+    code = str(container.get("componentCode") or "")
+    for idx, item in enumerate(container.get("value") or [], start=1):
+        if not isinstance(item, dict) or item.get("componentCode") != "img":
+            continue
+        orders = [p.get("value") for p in item.get("properties") or [] if isinstance(p, dict) and p.get("key") == "orderSort"]
+        if len(orders) != 1 or isinstance(orders[0], bool) or not re.fullmatch(r"[1-9][0-9]*", str(orders[0]).strip()):
+            raise JdoError(
+                f"编辑 Schema 的 {scope_label} ({code}) 第 {idx} 张图片缺少有效位置号 orderSort，"
+                "请按 1 起顺序回填各图槽 orderSort 后再提交"
+            )
+
+
 def validate_full_edit_schema(payload: dict, request_text: str, *, confirm_sku_rebuild: str = "",
-                              check_target_template: bool = False) -> list[dict]:
+                              check_target_template: bool = False, check_sku_rebuild: bool = True) -> list[dict]:
     schema = payload.get("schema")
     if isinstance(schema, str):
         schema = json.loads(schema)
+    for top in schema or []:
+        if isinstance(top, dict) and top.get("componentCode") in ("WareSkuImg", "LongImg"):
+            _check_ordered_image_positions(top, "商品图片")
     groups = [row for row in schema or [] if row.get("componentCode") == "SKUS"]
     if len(groups) != 1 or not groups[0].get("value"):
         raise JdoError("编辑 Schema 缺少唯一且非空的 SKU 集合")
@@ -88,9 +107,12 @@ def validate_full_edit_schema(payload: dict, request_text: str, *, confirm_sku_r
                     or not isinstance(mappings[0], (int, str)) or not str(mappings[0]).strip()):
                 raise JdoError(f"销售属性 {attribute['componentCode']} 的 mappingId 必须非空，"
                                "请用原销售属性的 attrValues 回填并核对颜色图组后再提交")
+        for img_code in ("SkuMainImage", "SkuRectangleImage"):
+            if img_code in fields:
+                _check_ordered_image_positions(fields[img_code], f"SKU {sid or ''}".strip())
     if check_target_template and target_category_requires_sku_rebuild(payload["productApplyDTO"]):
         missing_identity = True
-    if missing_identity:
+    if check_sku_rebuild and missing_identity:
         scope = json.dumps(require_verified_jdo_store(), ensure_ascii=False, sort_keys=True)
         fingerprint = hashlib.sha256((scope + "\n" + request_text).encode("utf-8")).hexdigest()
         if confirm_sku_rebuild != fingerprint:
@@ -1510,6 +1532,10 @@ def command_build_payload(args: argparse.Namespace) -> int:
 
 
 def command_validate_jd(args: argparse.Namespace) -> int:
+    request_text = args.body.read_bytes().decode("utf-8")
+    payload = json.loads(request_text)
+    if (payload.get("productApplyDTO") or {}).get("productId"):
+        validate_full_edit_schema(payload, request_text, check_target_template=False, check_sku_rebuild=False)
     response = run_jdo_large(
         url="/rest/sp-product/v0/product-schemas/validations",
         method="POST",

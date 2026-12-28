@@ -159,6 +159,8 @@ def error_summary(error):
             kind='retryable-environment';message='当前环境或网络暂不可用，Agent先诊断，再从原任务恢复。'
     elif any(word in text for word in ('network','timeout','unavailable','unreachable','httpsconnectionpool','connectionerror','urlerror','ssl','certificate','max retries')):
         kind='retryable-environment';message='当前环境暂时不可用，Agent先诊断，再从原任务恢复。'
+    elif 'resource-busy' in text:
+        kind='retryable-environment';message='商家状态目录或任务锁正由其他进程占用，请待在途任务结束后重试。'
     elif any(word in text for word in ('login_required','needs_auth','扫码','验证码','captcha','confirmation_scope','budget','费用','授权范围')):
         kind='merchant-decision';message='需要商家完成本人登录验证或确认新增范围/费用；原任务已保留。'
     else:

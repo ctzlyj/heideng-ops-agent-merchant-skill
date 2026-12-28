@@ -7,6 +7,25 @@ from .safety import SafetyError, clean_environment, file_sha, read_json, safe_jo
 from .state import FileLock
 
 REQUIREMENT = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*(?:\[[A-Za-z0-9_.-]+(?:,[A-Za-z0-9_.-]+)*\])?(?:[<>=!~]=?[A-Za-z0-9.*]+(?:,[<>=!~]=?[A-Za-z0-9.*]+)*)?')
+DEFAULT_PYPI_INDEXES = (
+    'https://pypi.org/simple',
+    'https://pypi.tuna.tsinghua.edu.cn/simple',
+    'https://mirrors.aliyun.com/pypi/simple',
+    'https://mirrors.cloud.tencent.com/pypi/simple',
+)
+_RETRYABLE_PIP_STDERR = (
+    'timed out', 'timeout', 'connection', 'ssl', 'certificate', 'retries', 'proxy',
+    'network', 'unreachable', 'http', '403', '404', '500', '502', '503', '504',
+    'could not fetch', 'no matching distribution', 'name or service not known', 'getaddrinfo',
+)
+
+
+def _pip_retryable_failure(result):
+    stderr = getattr(result, 'stderr', None)
+    if not isinstance(stderr, str) or not stderr.strip():
+        return False
+    lowered = stderr.lower()
+    return any(token in lowered for token in _RETRYABLE_PIP_STDERR)
 
 # Reserved child exits used only before starting a new local browser job. The
 # outer dispatcher can then release its install lease to repair this runtime.
@@ -222,9 +241,21 @@ def prepare_runtime(state, package_root, optional=None):
                 raise SafetyError('merchant-pip-bootstrap-failed')
         elif pip_check.returncode:
             raise SafetyError('merchant-pip-probe-failed')
-        command = [str(interpreter), '-I', '-m', 'pip', '--isolated', '--no-input', '--disable-pip-version-check', 'install', '--index-url', 'https://pypi.org/simple', '--only-binary=:all:', '--no-cache-dir', '--retries', '2', '--timeout', '30', *repair, *requirements]
-        result = _setup_process(command, environment, 900, 'public-dependency-install')
-        if result.returncode:
+        succeeded_index = None
+        for index in DEFAULT_PYPI_INDEXES:
+            command = [str(interpreter), '-I', '-m', 'pip', '--isolated', '--no-input', '--disable-pip-version-check', 'install', '--index-url', index, '--only-binary=:all:', '--no-cache-dir', '--retries', '2', '--timeout', '30', *repair, *requirements]
+            try:
+                result = _setup_process(command, environment, 900, 'public-dependency-install')
+            except SafetyError as error:
+                if str(error) == 'merchant-public-dependency-install-timeout':
+                    continue
+                raise
+            if result.returncode == 0:
+                succeeded_index = index
+                break
+            if not _pip_retryable_failure(result):
+                raise SafetyError('merchant-public-dependency-install-failed')
+        if succeeded_index is None:
             raise SafetyError('merchant-public-dependency-install-failed')
         # Pip exit alone does not prove the isolated source dependencies import.
         names = sorted({re.split(r'[\[<>=!~]', value, maxsplit=1)[0] for value in requirements})
@@ -237,4 +268,4 @@ def prepare_runtime(state, package_root, optional=None):
         check = _setup_process([str(interpreter), '-I', '-c', probe, inputs], environment, deadline, 'dependency-import')
         if check.returncode:
             raise SafetyError('merchant-isolated-dependency-import-failed')
-    return {'status':'prepared','interpreter':str(interpreter),'independent':True,'index':'https://pypi.org/simple','businessOrPaidCalls':False,'dependencyScope':{'cutout':'core-plus-cutout','connection-browser':'connection-browser'}.get(optional,'core-only')}
+    return {'status':'prepared','interpreter':str(interpreter),'independent':True,'index':succeeded_index,'businessOrPaidCalls':False,'dependencyScope':{'cutout':'core-plus-cutout','connection-browser':'connection-browser'}.get(optional,'core-only')}
