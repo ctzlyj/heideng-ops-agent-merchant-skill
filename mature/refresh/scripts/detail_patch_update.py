@@ -92,6 +92,14 @@ def build_detail_patch_payload(detail: dict[str, Any], url_map: dict[str, str]) 
     return body, summary
 
 
+def _mobile_desc_disabled(detail: dict[str, Any]) -> bool:
+    desc = (detail.get("productInfo") or {}).get("productDetailDesc") or {}
+    if not isinstance(desc, dict):
+        return False
+    flag = desc.get("mobileDescUseFlag")
+    return flag is not None and str(flag).strip().lower() in {"0", "false"}
+
+
 def verify_detail_patch(before: dict[str, Any], after: dict[str, Any], url_map: dict[str, str]) -> list[str]:
     import _common as common
 
@@ -103,9 +111,11 @@ def verify_detail_patch(before: dict[str, Any], after: dict[str, Any], url_map: 
             continue
         after_html = after_htmls.get(field) or ""
         if not after_html:
+            if field == "mobileDesc" and _mobile_desc_disabled(before):
+                continue
             problems.append("%s disappeared" % field)
             continue
-        expected_urls = [url_map.get(common.clean_url(url), common.clean_url(url))
+        expected_urls = [common.clean_url(url_map.get(common.clean_url(url), url))
                          for url in common.detail_src_urls(before_html)]
         actual_urls = [common.clean_url(url) for url in common.detail_src_urls(after_html)]
         if len(expected_urls) != len(actual_urls):

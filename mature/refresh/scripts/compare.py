@@ -106,20 +106,49 @@ def detail_row(label, before_path, after_path):
             (target_w, max(1, round(after_image.height * target_w / after_image.width))), RESAMPLE
         ) if after_image.width != target_w else after_image
     dim_note = f"（原 {orig_before[0]}×{orig_before[1]} → 新 {orig_after[0]}×{orig_after[1]}）"
-    return label + " " + dim_note, before_image, after_image
+    return label + " " + dim_note, before_image, after_image, orig_before, orig_after
 
 
-def build_detail_compare(run, product, comparisons, font, font_note):
+def _slot_stage(after_path, key, pid, verification, uploads):
+    check = verification.get(str(pid)) or {}
+    receipt = uploads.get(key) or {}
+    stage = "本地样张"
+    if receipt.get("status") == "succeeded" and receipt.get("sha256") == file_sha(after_path):
+        stage = "有上传回执"
+        proof = (check.get("verifiedAssets") or {}).get(key) or {}
+        if (check.get("ok") and proof.get("sha256") == receipt["sha256"]
+                and proof.get("imgUrl") == common.clean_url(receipt["imgUrl"])):
+            stage = "编辑详情已核对"
+    return stage
+
+
+def build_detail_compare(run, product, comparisons, font, font_note, *, verification=None, uploads=None, return_slots=False):
     pid = int(product["productId"])
+    title = str(product.get("title") or "")
     rows = []
+    slot_meta = []
+    verification = verification or {}
+    uploads = uploads or {}
     for index, image in enumerate(product.get("detailImages") or [], 1):
         before_path = run / "sources" / ((image.get("sourceKey") or common.image_key(image["currentUrl"])) + ".img")
         after_path = run / "generated" / (image["key"] + ".png")
         if not before_path.exists() or not after_path.exists():
             continue
-        rows.append(detail_row("详情页 %d" % index, before_path, after_path))
+        label, before_disp, after_disp, orig_before, orig_after = detail_row("详情页 %d" % index, before_path, after_path)
+        rows.append((label, before_disp, after_disp))
+        slot_meta.append({
+            "productId": pid,
+            "title": title,
+            "key": image["key"],
+            "group": "detail",
+            "slotType": "detail",
+            "position": index,
+            "stage": _slot_stage(after_path, image["key"], pid, verification, uploads),
+            "beforeSize": [orig_before[0], orig_before[1]],
+            "afterSize": [orig_after[0], orig_after[1]],
+        })
     if not rows:
-        return None
+        return (None, []) if return_slots else None
     row_height = max(max(before.height, after.height) for _, before, after in rows)
     cell_width = max(max(before.width, after.width) for _, before, after in rows)
     canvas_w = MARGIN * 2 + cell_width * 2 + GAP
@@ -128,7 +157,7 @@ def build_detail_compare(run, product, comparisons, font, font_note):
     draw = ImageDraw.Draw(canvas)
     draw.text(
         (MARGIN, 14),
-        "%d %s（详情页换新 左前右后）" % (pid, product["title"][:34]),
+        "%d %s（详情页换新 左前右后）" % (pid, title[:34]),
         fill="black",
         font=font,
     )
@@ -153,7 +182,9 @@ def build_detail_compare(run, product, comparisons, font, font_note):
     out = comparisons / ("%d-detail-compare.png" % pid)
     canvas.save(out, "PNG")
     print("built", out, canvas.size, flush=True)
-    return out
+    for item in slot_meta:
+        item["compareSheet"] = str(out)
+    return (out, slot_meta) if return_slots else out
 
 
 def validate_plan_product(product):
@@ -204,6 +235,7 @@ def main(argv):
     uploads = common.load_json(run / "uploads.json") or {}
 
     overview_rows = []
+    compared_products = set()
     qa_slots = []
     built_sheets = []
     overview_files = []
@@ -226,15 +258,7 @@ def main(argv):
             after_path = generated / (key + ".png")
             if not before_path.exists() or not after_path.exists():
                 continue
-            check = verification.get(str(pid)) or {}
-            receipt = uploads.get(key) or {}
-            stage = "本地样张"
-            if receipt.get("status") == "succeeded" and receipt.get("sha256") == file_sha(after_path):
-                stage = "有上传回执"
-                proof = (check.get("verifiedAssets") or {}).get(key) or {}
-                if (check.get("ok") and proof.get("sha256") == receipt["sha256"]
-                        and proof.get("imgUrl") == common.clean_url(receipt["imgUrl"])):
-                    stage = "编辑详情已核对"
+            stage = _slot_stage(after_path, key, pid, verification, uploads)
             with Image.open(before_path) as before_img:
                 before_image = before_img.convert("RGB")
             with Image.open(after_path) as after_img:
@@ -266,11 +290,19 @@ def main(argv):
             if args.sample:
                 break
         if product.get("detailImages") and not args.sample:
-            build_detail_compare(run, product, comparisons, font, font_note)
+            detail_sheet, detail_slots = build_detail_compare(
+                run, product, comparisons, font, font_note,
+                verification=verification, uploads=uploads, return_slots=True,
+            )
+            if detail_sheet is not None:
+                built_sheets.append(str(detail_sheet))
+                qa_slots.extend(detail_slots)
+                compared_products.add(pid)
         if not rows:
             if not product.get("detailImages"):
                 print("skip", pid, "no local before/after pair", flush=True)
             continue
+        compared_products.add(pid)
 
         row_height = max(max(before.height, after.height) for _, before, after in rows)
         cell_width = max(max(before.width, after.width) for _, before, after in rows)
@@ -393,7 +425,7 @@ def main(argv):
         qa_payload = {
             "schemaVersion": 1,
             "shopName": identity["shopName"],
-            "comparedProducts": len(overview_rows),
+            "comparedProducts": len(compared_products),
             "comparedSlots": len(qa_slots),
             "comparisonSheets": built_sheets,
             "overviewFiles": overview_files,
@@ -401,7 +433,7 @@ def main(argv):
             "slots": qa_slots,
         }
         common.save_json(qa_path, qa_payload)
-        print("qa checklist saved:", qa_path, "products=%d slots=%d" % (len(overview_rows), len(qa_slots)), flush=True)
+        print("qa checklist saved:", qa_path, "products=%d slots=%d" % (len(compared_products), len(qa_slots)), flush=True)
 
 
 if __name__ == "__main__":

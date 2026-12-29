@@ -392,15 +392,46 @@ def ensure_jdo_runtime() -> Path:
     return JDO_RUNTIME
 
 
+_BODY_FILE_SUPPORT: dict[tuple[str, int, int], bool] = {}
+
+
+def _supports_body_file(executable: Path) -> bool:
+    try:
+        stat = executable.stat()
+    except OSError:
+        return False
+    cache_key = (str(executable.resolve()), int(stat.st_mtime_ns), int(stat.st_size))
+    cached = _BODY_FILE_SUPPORT.get(cache_key)
+    if cached is not None:
+        return cached
+    try:
+        completed = subprocess.run(
+            [str(executable), "invoke", "--help"],
+            cwd=ROOT,
+            capture_output=True,
+            check=False,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    help_text = ((completed.stdout or b"") + b"\n" + (completed.stderr or b"")).decode("utf-8", errors="replace")
+    supported = completed.returncode == 0 and "--body-file" in help_text
+    _BODY_FILE_SUPPORT[cache_key] = supported
+    return supported
+
+
 def _invoke_with_official_cli(
-    *, url: str, method: str, body: str | None, skill_id: str, params: dict[str, Any] | None, yes: bool, profile: str,
+    *, url: str, method: str, body: str | None = None, body_file: Path | None = None,
+    skill_id: str, params: dict[str, Any] | None, yes: bool, profile: str,
 ) -> dict[str, Any]:
     executable = Path(os.environ.get("JDO_CLI_PATH", str(JDO_CLI)))
     arguments = ["invoke", "--skill-id", skill_id, "--url", url, "--method", method.upper(), "--profile", profile,
                  "--request-identity", "vender", "--timeout", "180"]
     if params is not None:
         arguments += ["--params", json.dumps(params, ensure_ascii=False, separators=(",", ":"))]
-    if body is not None:
+    if body_file is not None:
+        arguments += ["--body-file", str(Path(body_file).resolve())]
+    elif body is not None:
         arguments += ["--body", body]
     if yes:
         arguments.append("--yes")
@@ -438,6 +469,27 @@ def run_jdo_large(
             before_full_edit_submit()
         return _invoke_with_official_cli(
             url=url, method=method, body=body_text, skill_id=skill_id, params=params, yes=yes, profile=profile)
+    executable = Path(os.environ.get("JDO_CLI_PATH", str(JDO_CLI)))
+    if _supports_body_file(executable):
+        if before_full_edit_submit:
+            before_full_edit_submit()
+        temp_body_path: Path | None = None
+        try:
+            effective_path = Path(body_path) if body_path is not None else None
+            if effective_path is None:
+                import tempfile
+                fd, raw_name = tempfile.mkstemp(prefix="jdo-body-", suffix=".json")
+                os.close(fd)
+                temp_body_path = Path(raw_name)
+                temp_body_path.write_text(body_text or "", encoding="utf-8")
+                effective_path = temp_body_path
+            return _invoke_with_official_cli(
+                url=url, method=method, body_file=effective_path, skill_id=skill_id,
+                params=params, yes=yes, profile=profile,
+            )
+        finally:
+            if temp_body_path is not None:
+                temp_body_path.unlink(missing_ok=True)
     python312 = probe.find_bridge_python()
     if not python312:
         raise JdoError(probe.bridge_status(exe=Path(os.environ.get("JDO_CLI_PATH", str(JDO_CLI))), python=None, runtime_ok=None)["userMessage"])

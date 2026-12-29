@@ -26,11 +26,12 @@ class FileLock:
   require_local(self.path,parents=True)
   self.path.parent.mkdir(parents=True,exist_ok=True)
   if is_linked(self.path):raise SafetyError('linked-lock')
-  self.stream=self.path.open('a+b')
-  if self.path.stat().st_size==0:self.stream.write(b'0');self.stream.flush()
   deadline=time.monotonic()+self.timeout
   while True:
    try:
+    if self.stream is None:
+     self.stream=self.path.open('a+b')
+     if self.path.stat().st_size==0:self.stream.write(b'0');self.stream.flush()
     self.stream.seek(0)
     if os.name=='nt':
      self._windows_lock()
@@ -38,8 +39,13 @@ class FileLock:
      import fcntl
      fcntl.flock(self.stream.fileno(),(fcntl.LOCK_SH if self.shared else fcntl.LOCK_EX)|fcntl.LOCK_NB)
     self.acquired=True;self.owner_thread=threading.get_ident();return self
-   except OSError:
-    if time.monotonic()>=deadline:self.stream.close();raise SafetyError('resource-busy') from None
+   except OSError as exc:
+    if time.monotonic()>=deadline:
+     if self.stream is not None:
+      self.stream.close();self.stream=None
+     if isinstance(exc,PermissionError) and getattr(exc,'winerror',None) not in (5,32,33):
+      raise
+     raise SafetyError('resource-busy') from None
     time.sleep(.025)
  def __exit__(self,*args):
   self.stream.seek(0)
@@ -48,7 +54,7 @@ class FileLock:
   else:
    import fcntl
    fcntl.flock(self.stream.fileno(),fcntl.LOCK_UN)
-  self.stream.close();self.acquired=False;self.owner_thread=None
+  self.stream.close();self.stream=None;self.acquired=False;self.owner_thread=None
 
 def merchant_home(home=None):
  if home:return Path(home).resolve()/'.heideng-merchant'

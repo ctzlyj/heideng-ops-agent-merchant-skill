@@ -45,6 +45,10 @@ class SourceAccessDenied(MoverError):
     pass
 
 
+class SourceNotFound(MoverError):
+    pass
+
+
 def now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -415,6 +419,8 @@ class HttpClient:
             except requests.RequestException as exc:
                 if exc.response is not None and exc.response.status_code in {401, 403}:
                     raise SourceAccessDenied("来源接口要求登录或权限，停止重试和浏览器回退") from exc
+                if exc.response is not None and exc.response.status_code in {404, 410}:
+                    raise SourceNotFound(f"来源接口返回 HTTP {exc.response.status_code}：{url}") from exc
                 last_error = exc
                 if attempt + 1 < self.retries:
                     time.sleep(2 ** attempt)
@@ -499,7 +505,11 @@ def save_png(content: bytes, destination: Path, *, square: bool) -> None:
         raise MoverError(f"转换后图片仍达到3MB：{destination}")
 
 
-def collect_source(url: str, client: HttpClient, max_workers: int = 8) -> dict[str, Any]:
+def collect_source(
+    url: str, client: HttpClient, max_workers: int = 8, *, detail_fallback: str = "none",
+) -> dict[str, Any]:
+    if detail_fallback not in {"none", "main-images"}:
+        raise ValueError(f"不支持的详情图兜底模式：{detail_fallback}")
     input_sku = source_sku_from_url(url)
     canonical_url = f"https://item.jd.com/{input_sku}.html"
     first = parse_mobile_page(client.get_text(f"https://item.m.jd.com/product/{input_sku}.html"))
@@ -541,7 +551,22 @@ def collect_source(url: str, client: HttpClient, max_workers: int = 8) -> dict[s
     pop_pid = str(product.get("popPid") or product.get("realSpuId") or "")
     if not pop_pid:
         raise MoverError("源商品缺少popPid，无法采集详情")
-    detail_urls = parse_detail_urls(client.get_text(f"https://d.3.cn/desc/{pop_pid}"))
+    main_image_urls = [jd_image_url(str(path), square=True) for path in item.get("image") or []]
+    variant_image_urls = [
+        jd_image_url(str(variant.get("imagePath") or product.get("imageurl") or ""), square=True)
+        for variant in variants
+        if str(variant.get("imagePath") or product.get("imageurl") or "").strip()
+    ]
+    detail_source_status = "ok"
+    try:
+        detail_urls = parse_detail_urls(client.get_text(f"https://d.3.cn/desc/{pop_pid}"))
+    except SourceNotFound:
+        if detail_fallback == "main-images":
+            detail_urls = list(dict.fromkeys([*main_image_urls, *variant_image_urls]))
+            detail_source_status = "fallback-main-images"
+        else:
+            detail_urls = []
+            detail_source_status = "unavailable-http-404"
     video_id = str(first.get("mainVideoId") or "")
     video = None
     if video_id:
@@ -585,8 +610,9 @@ def collect_source(url: str, client: HttpClient, max_workers: int = 8) -> dict[s
         "sourceBrandId": int(product.get("brandId") or -1),
         "sourceBrandName": str(item.get("brandName") or ""),
         "saleProperties": sale_prop,
-        "mainImageUrls": [jd_image_url(str(path), square=True) for path in item.get("image") or []],
+        "mainImageUrls": main_image_urls,
         "detailImageUrls": detail_urls,
+        "detailSourceStatus": detail_source_status,
         "videoUrl": video["downloadUrl"] if video else "",
         "video": video,
         "variants": [
@@ -1103,10 +1129,10 @@ def build_audit_workbook(
 
 def collect_to_folder(
     url: str, output_root: Path, rules_path: Path,
-    reference_path: Path, style_start: int,
+    reference_path: Path, style_start: int, *, detail_fallback: str = "none",
 ) -> dict[str, Any]:
     client = HttpClient()
-    source = collect_source(url, client)
+    source = collect_source(url, client, detail_fallback=detail_fallback)
     folder = materialize(source, output_root, client)
     source = read_json(folder / "manifest.json")
     listing = build_listing(source, folder, read_json(rules_path), read_json(reference_path), style_start)
@@ -1142,9 +1168,13 @@ def main() -> int:
     collect.add_argument("--rules", type=Path, default=DEFAULT_RULES)
     collect.add_argument("--reference", type=Path, default=DEFAULT_REFERENCE)
     collect.add_argument("--style-start", type=int, default=10000)
+    collect.add_argument("--detail-fallback", choices=("none", "main-images"), default="none")
     args = parser.parse_args()
     try:
-        result = collect_to_folder(args.url, args.output, args.rules, args.reference, args.style_start)
+        result = collect_to_folder(
+            args.url, args.output, args.rules, args.reference, args.style_start,
+            detail_fallback=args.detail_fallback,
+        )
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (MoverError, OSError, ValueError, requests.RequestException) as exc:

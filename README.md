@@ -1,4 +1,4 @@
-# 黑灯运营智能体 0.5.21 · 通用商家版
+# 黑灯运营智能体 0.5.22 · 通用商家版
 
 黑灯提供京东 POP 业务规则、案例、官方操作目录和可调用的本地 CLI。当前 Agent 负责理解意图与选择工具。目录之外可继续使用已获授权的原生工具、新接口和自定义工作流。无需更换模型，不要求一套固定的执行顺序。
 
@@ -22,6 +22,8 @@
 先核对当前宿主实际加载的目录。若宿主已发现共享安装，请复用，不要在多个搜索目录重复注册同一技能。新安装各自管理本地状态，保留已有店铺授权的归属。无法自动发现技能的 Agent 可直接读取 SKILL.md 或调用[本地 JSON 接口](references/agent-api.md)。只读发现不需要生图密钥。真实业务需要相应的店铺授权及运行环境。
 
 ## 多商品补图与费用确认
+
+0.5.22 修复每日反馈排查发现的并发锁、大请求桥接、详情图采集/质检/回读与单图报价问题：① `heideng_merchant/state.py` 的 `FileLock.__enter__` 将锁文件打开与初始字节写入纳入超时重试循环，兼容 Windows 多线程并发（如 `upload.py`）触发的瞬时文件共享冲突（`WinError 5/32/33` / `PermissionError`）；② `jdo_listing_mvp.run_jdo_large` 在大请求发送前先探测当前官方 `jdo-cli` 是否支持 `--body-file`，支持时直接走原生 `--body-file` 路径，仅在旧版 CLI 不支持时回退 Python 3.12 桥接；③ `jd_product_mover` 对 `d.3.cn` 返回 HTTP 404/410 不再退避重试崩溃，记录 `detailSourceStatus` 并支持 `--detail-fallback main-images` 去重主图/款式图兜底；④ `mature/refresh/scripts/compare.py --qa-checklist` 将纯详情刷新商品与详情对照图位纳入 `comparisons/preupload-qa.json` 统计；⑤ `mature/refresh/scripts/detail_patch_update.py` 的 `verify_detail_patch` 在 `mobileDescUseFlag=0` 且申请单回读省略 `mobileDesc` 时不再误报消失，并规范化绝对图片地址比对；⑥ `mature/refresh/scripts/generate.py` 允许在尚无批次报价文件时使用 `--unit <key> --quote-only` 生成单图只读报价，并在 `references/shop-catalog.md`、`references/execution-policy.md`、`references/experience-connection.md` 补充 `GET.sp-product.v0.skus` 按 `productIdList` 分页防漏及已登录持久浏览器默认无头静默运行红线。
 
 0.5.21 加固默认分类任务反馈与状态诊断：① `install.py` 收紧非临时目录安装保护，仅当目标目录与状态目录同时位于系统临时目录时才允许内部隔离测试跳过默认反馈或首次安装计数，堵住通过离线参数或自定义主目录绕过默认反馈门禁的路径；② `heideng_merchant/feedback.py` 与 `install.py` 在路径比对时统一按平台规范化大小写（修复 Windows 盘符大小写不一致导致已安装目录无法触发默认反馈初始化的问题）；③ `feedback status`、`status` 与安装回执新增 `reason` 诊断字段，明确区分 `enabled`、`not-installed-via-installer`（直接克隆或复制源码而未走安装器）、`state-target-mismatch`（目录与状态未配对）、`host-excluded` 与 `merchant-disabled`，并在 `references/feedback.md` 补充排障说明。
 

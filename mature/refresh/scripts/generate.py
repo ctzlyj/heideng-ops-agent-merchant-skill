@@ -736,8 +736,9 @@ def generate(run, args):
         context['mainSelectionSha256'] = selection_sha
         context['designSha256'] = hashlib.sha256(json.dumps(designs, sort_keys=True).encode()).hexdigest()
     reused = {k: ledger[k]['reusedSample'] for k in tasks if (ledger.get(k) or {}).get('reusedSample')}
+    preserve_quote = bool(args.unit and ((run / "image-quote.json").is_file() or not args.quote_only))
     order = CreativeOrder(run, context, designs, pending, args.fee_approval_file,
-                          reused=reused, models=job.get("imageModels") or (MODELS[0],), preserve_quote=bool(args.unit))
+                          reused=reused, models=job.get("imageModels") or (MODELS[0],), preserve_quote=preserve_quote)
     if args.quote_only:
         print(json.dumps(order.quote, ensure_ascii=False))
         return

@@ -21,12 +21,12 @@
       "upstreamCommit": "be1875306b8c838ae6a26c46001a8f2e6175d2f7",
       "upstreamPath": "scripts/jdo_listing_mvp.py",
       "upstreamSha256": "5cbd66bee9d16cb555f054620eb984c836c5eba3b0b0219a70003329a7d7f20b",
-      "sha256": "e609da9cbd5f0f79731c42c3746280b615f20448f0d4a001d6d19d266396c547",
+      "sha256": "cb4c842ff2fd4191e203cf264d1892a6ae13cbd0b3522b2936c2d8a3b8de5b92",
       "adapted": true
     },
     "scripts/jd_product_mover.py": {
       "upstreamSha256": "31f462335937282c47234fbbddc5baa12713f0668a63b38c09eafd60da3c5318",
-      "sha256": "441762e1d1237f2d5cfbd102dee4f1626f2afc19b9f70556bc1dc136cb55b0e0",
+      "sha256": "02bf840fb6dd013de2723a783e720833309a2f0cf7e3942ce478161164212070",
       "adapted": true
     },
     "scripts/jd_product_pipeline.py": {

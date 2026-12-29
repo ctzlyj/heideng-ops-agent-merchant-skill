@@ -20,3 +20,5 @@ python -I -B scripts/merchant.py --state <本安装状态目录> desk applicatio
 - `applications` 必须提供 `applyIds`，可附同样长度的 `productIds` 按顺序核对，例如 `{"profile":"demo-pop","shopId":"101","venderId":"202","applyIds":["501"],"productIds":["301"]}`。分别核对原申请、商品与规格。审核计算状态 2 仅表示申请审核阶段通过，仍须另核违规数、在架清单与买家端显示。
 
 每份清单最多 10 个不重复的正整数编号，使用字符串可保留精度。显式空清单会被拒绝。取数范围内按每页 100 条核对明细，每个明细查询最多 10 页，每个动作最多 40 次业务读取，另计入口核店。遇缺页、重复、总数变动、字段缺失或范围冲突，查看 `gaps` 及对应指纹，必要时拆小范围复核。结果只含匿名指纹及核查数据，`checked` 仅表示本次范围核验完成，`empty` 为无匹配对象，`partial` 为缺证。三个动作均不写平台或调用生图。
+
+调用官方 `GET.sp-product.v0.skus` 做全店 SKU 盘点时，不得在未传 `productIdList` 的情况下直接跨页翻页（实测跨页排序不稳定，累计条数看似等于 `paginationData.totalItems` 但仍会出现跨页重复与静默漏 SKU）。超过 1 页的全店盘点应先拉全店商品再按 `productIdList` 分批查询 SKU，并核对去重后 SKU 数等于 `paginationData.totalItems` 与按状态分桶之和；不一致时标为 `partial`，禁止静默交付。
