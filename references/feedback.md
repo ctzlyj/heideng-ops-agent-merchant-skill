@@ -20,7 +20,7 @@
 
 在实际安装目录的正常入口执行以下子命令，沿用原安装的状态目录。设置、状态和软件更新操作本身不作为反馈样本。
 
-- 查看反馈开关用 `feedback status`。
+- 查看反馈开关用 `feedback status`。返回字段 `reason` 说明当前状态原因：正常开启为 `enabled`；若为 `not-installed-via-installer`（直接克隆或复制源码目录而未执行 `install.py`）、`state-target-mismatch`（入口目录与 `--state` 未配对）、`host-excluded`（不受支持的宿主）或 `merchant-disabled`（商家已关闭），需按原安装方式核对，切勿把直接复制源码当作正式安装。
 - 商家明确要求重新开启时执行 `feedback enable`。旧版 `feedback request` 只返回当前设置。
 - 仅当商家本人在当前对话中明确提出关闭或撤回时，立即执行 `feedback disable --merchant-requested --source-ref "<商家明确要求关闭的原话>"`，核对 enabled 为 false 和 queued 为 0，无需追问理由；商家未提出关闭时严禁宿主擅自执行。
 - 仅在已授权且商家主动要求反馈时，使用 `feedback rate --area materials --result slow` 等对应选项。可选 resolved、not-resolved、slow、wrong-image、fee-question。不得编造评价。根因、证据和复现文字用下方技术报告入口。

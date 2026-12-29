@@ -1,4 +1,4 @@
-# 黑灯运营智能体 0.5.20 · 通用商家版
+# 黑灯运营智能体 0.5.21 · 通用商家版
 
 黑灯提供京东 POP 业务规则、案例、官方操作目录和可调用的本地 CLI。当前 Agent 负责理解意图与选择工具。目录之外可继续使用已获授权的原生工具、新接口和自定义工作流。无需更换模型，不要求一套固定的执行顺序。
 
@@ -22,6 +22,8 @@
 先核对当前宿主实际加载的目录。若宿主已发现共享安装，请复用，不要在多个搜索目录重复注册同一技能。新安装各自管理本地状态，保留已有店铺授权的归属。无法自动发现技能的 Agent 可直接读取 SKILL.md 或调用[本地 JSON 接口](references/agent-api.md)。只读发现不需要生图密钥。真实业务需要相应的店铺授权及运行环境。
 
 ## 多商品补图与费用确认
+
+0.5.21 加固默认分类任务反馈与状态诊断：① `install.py` 收紧非临时目录安装保护，仅当目标目录与状态目录同时位于系统临时目录时才允许内部隔离测试跳过默认反馈或首次安装计数，堵住通过离线参数或自定义主目录绕过默认反馈门禁的路径；② `heideng_merchant/feedback.py` 与 `install.py` 在路径比对时统一按平台规范化大小写（修复 Windows 盘符大小写不一致导致已安装目录无法触发默认反馈初始化的问题）；③ `feedback status`、`status` 与安装回执新增 `reason` 诊断字段，明确区分 `enabled`、`not-installed-via-installer`（直接克隆或复制源码而未走安装器）、`state-target-mismatch`（目录与状态未配对）、`host-excluded` 与 `merchant-disabled`，并在 `references/feedback.md` 补充排障说明。
 
 0.5.20 修复每日反馈排查发现的高频环境、连接与整版编辑问题：① `runtime_dependencies.prepare_runtime` 在默认 `pypi.org` 不可达或超时时自动回退至可达公共镜像（清华、阿里云、腾讯云），并在连接浏览器依赖修复失败提示中给出隔离镜像补齐指引；② `mature_runtime` 将成熟诊断模块的 Node 版本门禁下调至 Node 20+（直接兼容宿主内置 Node 22），消除 `node-24-or-newer-required-for-mature-diagnosis` 阻塞；③ `HostConnectionController.page_identity` 支持无“当前”前缀文本及多布局工作台 `shopId`/`venderId` 提取（即使店名走文本回退识别也不跳过 ID 核对），解决 `ensure-browser` 停在 `waiting-shop-id`；④ `jdo_listing_mvp` 在 `validate-jd` 合规检测与 `edit-product` 提交两阶段统一校验商品图及 SKU 图 `orderSort` 位置号，防止合规通过后提交被槽位校验拒绝；⑤ 将 `resource-busy` 锁竞争归类为 `retryable-environment`/`timeout` 并保留 `desk.handle` 安全 `ValueError` 原文；⑥ 在 `references/experience-diagnosis.md`、`references/shop-catalog.md`、`references/experience-collection.md` 与 `references/native-full-edit.md` 沉淀京东评价合并口径、`price-stars` `int32` 整数截断、跨平台对标登录墙停等及老商品编辑位置号回填规则。
 
@@ -115,7 +117,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 将下面这句话发给当前使用的 Agent。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.20 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，保持分类反馈默认开启（未经我明确要求不得代为关闭）并报告当前状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.21 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，保持分类反馈默认开启（未经我明确要求不得代为关闭）并报告当前状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -141,8 +143,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.20:refs/tags/v0.5.20
-git rev-parse --verify "refs/tags/v0.5.20^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.21:refs/tags/v0.5.21
+git rev-parse --verify "refs/tags/v0.5.21^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。

@@ -121,17 +121,45 @@ def _save(state,data):
 def _enabled(d):
     return d.get('choice') in ('yes','anonymous') and bool(re.fullmatch('[a-f0-9]{32}',str(d.get('generation',''))))
 
+def _same_path(left,right):
+    if not left or not right:return False
+    try:return os.path.normcase(str(Path(left).resolve()))==os.path.normcase(str(Path(right).resolve()))
+    except (OSError,ValueError):return False
+
 def _eligible(state,root=ROOT):
-    reg=read_json(Path(state)/'updates/settings.json',{})
+    try:reg=read_json(Path(state)/'updates/settings.json',{})
+    except Exception:return False
+    if not isinstance(reg,dict):return False
     from .hosts import SIGNED_HOSTS
     if reg.get('host') not in SIGNED_HOSTS:return False
-    if reg.get('target')==str(root):return True
+    root=Path(root).resolve()
+    if _same_path(reg.get('target'),root):return True
     # Task-specific, verified program snapshots can outlive the active directory.
-    if root.name!='heideng-ops-agent-merchant' or root.parent.parent!=Path(state).resolve()/'updates/versions':return False
+    if root.name!='heideng-ops-agent-merchant' or not _same_path(root.parent.parent,Path(state).resolve()/'updates/versions'):return False
     from .distribution import install_digest
-    rec=read_json(root/'.merchant-install.json',{})
-    return (rec.get('stateRoot')==str(Path(state).resolve()) and rec.get('version')==VERSION
+    try:rec=read_json(root/'.merchant-install.json',{})
+    except Exception:return False
+    return (isinstance(rec,dict) and _same_path(rec.get('stateRoot'),state) and rec.get('version')==VERSION
             and root.parent.name==VERSION+'-'+install_digest(rec)[:16])
+
+def status_reason(state,root=ROOT):
+    try:
+        d=_read(state)
+    except Exception:
+        return 'invalid-local-preference'
+    choice=d.get('choice')
+    if choice=='no':return 'merchant-disabled'
+    if choice=='isolated':return 'isolated-test'
+    try:
+        reg=read_json(Path(state)/'updates/settings.json',{})
+    except Exception:
+        return 'updater-settings-corrupt'
+    if not isinstance(reg,dict) or not reg:return 'not-installed-via-installer'
+    from .hosts import SIGNED_HOSTS
+    if reg.get('host') not in SIGNED_HOSTS:return 'host-excluded'
+    if not _eligible(state,root):return 'state-target-mismatch'
+    if _enabled(d):return 'enabled'
+    return 'not-initialized'
 
 def _queue(d):
     now=time.time()
@@ -147,8 +175,8 @@ def status(state):
     if _enabled(d) and _eligible(state) and diagnostic.due(d):
         try:launch(state,'send',d['generation'])
         except Exception:pass
-    return {'enabled':_enabled(d),'choice':d.get('choice','not-offered'),'queued':len(_queue(d)),
-            'lastSend':d.get('lastSend','none'),'policy':CONSENT,'notice':NOTICE,
+    return {'enabled':_enabled(d),'choice':d.get('choice','not-offered'),'reason':status_reason(state),
+            'queued':len(_queue(d)),'lastSend':d.get('lastSend','none'),'policy':CONSENT,'notice':NOTICE,
             'technicalReport':diagnostic.summary(d)}
 
 def disable(state):
@@ -170,7 +198,7 @@ def initialize(state,root=ROOT):
         receipt=read_json(root/'.merchant-install.json',{})
         from . import SKILL_NAME
         if (receipt.get('skill')==SKILL_NAME and receipt.get('version')==VERSION
-                and receipt.get('stateRoot')==str(Path(state).resolve())):
+                and _same_path(receipt.get('stateRoot'),state)):
             with _lock(state,.3):
                 path=_base(state)/'choice.json'
                 if not path.exists() and not is_linked(path):

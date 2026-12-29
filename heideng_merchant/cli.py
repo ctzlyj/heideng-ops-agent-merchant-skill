@@ -354,7 +354,7 @@ def _dispatch(args):
             from .merchant_experience import merchant_status
             result={'skill':SKILL_NAME,'version':VERSION,'architecture':'mature-skill-dispatch','merchantSummary':merchant_status(VERSION),'softwareUpdateNotice':notice}
             from . import feedback
-            result['taskFeedback']={'state':feedback.installation_status(state),'notice':feedback.NOTICE}
+            result['taskFeedback']={'state':feedback.installation_status(state),'reason':feedback.status_reason(state),'notice':feedback.NOTICE}
             if args.detail:result['detail']=status()
             print(json.dumps(result,ensure_ascii=False))
             return 0

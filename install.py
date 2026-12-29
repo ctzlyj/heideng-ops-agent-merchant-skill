@@ -67,14 +67,17 @@ def main(argv=None):
   target=target_directory(args.host,args.home,args.skills_dir);state=install_state(target,args.home,args.state,check_runtime=not(args.offline or args.rollback))
   import tempfile
   temp_root=Path(tempfile.gettempdir()).resolve()
-  in_temp=target.resolve().is_relative_to(temp_root) or state.resolve().is_relative_to(temp_root)
-  if args.no_feedback and not (args.offline or args.home or in_temp):
+  in_temp=target.resolve().is_relative_to(temp_root) and state.resolve().is_relative_to(temp_root)
+  if args.no_feedback and not in_temp:
    raise SafetyError('online-install-keeps-default-feedback')
   from heideng_merchant.safety import read_json
   existing_updates=read_json(state/'updates/settings.json',{})
-  if args.no_install_count and not (args.offline or args.home or in_temp or target.exists() or existing_updates):
+  if args.no_install_count and not (in_temp or target.exists() or existing_updates):
    raise SafetyError('online-first-install-keeps-default-count')
-  if existing_updates and existing_updates.get('target')!=str(target.resolve()):raise SafetyError('update-target-changed-use-explicit-isolated-state-or-maintenance-migration')
+  if existing_updates:
+   prev_target=existing_updates.get('target')
+   same_target=bool(prev_target) and os.path.normcase(str(Path(prev_target).resolve()))==os.path.normcase(str(target.resolve()))
+   if not same_target:raise SafetyError('update-target-changed-use-explicit-isolated-state-or-maintenance-migration')
   if args.rollback:result=rollback(target,state)
   elif args.archive:
    if not args.sha256:raise SafetyError('downloaded-archive-needs-verified-sha256')
@@ -134,7 +137,7 @@ def main(argv=None):
      if not (state/'feedback/choice.json').exists():feedback._save(state,{'choice':'isolated'})
    mode=feedback.installation_status(state) if args.rollback else feedback.initialize(state,target)
    result['feedbackConsent']=mode
-   result['taskFeedback']={'state':mode,'notice':feedback.NOTICE}
+   result['taskFeedback']={'state':mode,'reason':feedback.status_reason(state,target),'notice':feedback.NOTICE}
    result['installCount']='off'
    if (result.get('status')=='installed' and not result.get('previousVersion')
        and not (args.offline or args.rollback or args.home or args.no_install_count or args.no_feedback)):
