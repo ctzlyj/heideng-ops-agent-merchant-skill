@@ -1,4 +1,4 @@
-# 黑灯运营智能体 0.5.24 · 通用商家版
+# 黑灯运营智能体 0.5.25 · 通用商家版
 
 黑灯提供京东 POP 业务规则、案例、官方操作目录和可调用的本地 CLI。当前 Agent 负责理解意图与选择工具。目录之外可继续使用已获授权的原生工具、新接口和自定义工作流。无需更换模型，不要求一套固定的执行顺序。
 
@@ -22,6 +22,8 @@
 先核对当前宿主实际加载的目录。若宿主已发现共享安装，请复用，不要在多个搜索目录重复注册同一技能。新安装各自管理本地状态，保留已有店铺授权的归属。无法自动发现技能的 Agent 可直接读取 SKILL.md 或调用[本地 JSON 接口](references/agent-api.md)。只读发现不需要生图密钥。真实业务需要相应的店铺授权及运行环境。
 
 ## 多商品补图与费用确认
+
+0.5.25 按 4 家真店线上 DOM 抓包精确校准 `heideng_merchant/decoration_dom.py` 的 7 处智铺路径与选择器：① 列表入口校准为京麦主站 `https://shop.jd.com/jdm/smartshop/list?platform=m&tab=home`（及 `platform=pc`），通过 `page.on("response")` 拦截 `FuseDecoratePageService.indexPageData` 解析 `data.data.hideTabPlatform` 并兼容 `.jd-switch` 同步开关；② M 站两步预热校准为同源 `shop.m.jd.com/?shopId=<id>` 等 3 秒后进 `/shop/home?shopId=<id>`，内层滚动改为自定义标签选择器 `taro-scroll-view-core`；③ 右侧楼层抽屉改为 `.cd-icons-quiNav` 唤出、`dd[data-module-floorid]` 内 `i[data-type=set|remove]` 操作、点含“隐藏” `label` 去底边距、单层 `.cd-btn-ok.J_btnOK` 即时保存并从 `window._ModuleBarV2.state.floorDatas.floors` 回读持久化；④ 左侧模块拖拽校准为 `.J_dragItem[data-tpl-id]`（热区 `349378`/轮播 `392367`/智能商品 `349500`），图库校准为 `.J_openImgCenter`（轮播增帧 `.J_addImgBtn`）、`input.J_fileUpload` 与可见 `.J_modalOverlay` 内 `.J_sourceList li`；⑤ 补齐 `.cd-link-tool` 商品详情搜 SKU 勾 `input.cd-simulink-radio` 及智能商品手动录入 `textarea.J_sku-textarea` → `.J_my-confirm-ok` 闭环；⑥ 独立 1920 PC 端改为 `.cd-module-form-wrap.show` 居中模态面板、店招切“热区”页签及 `input[type=file][data-action=_replaseImg]` 直接 `set_input_files` 原位换图；⑦ 官方预览改为 `iframe[src*="preview/m"]` 子帧内去虚拟 `.png` 滚动，并补齐编辑器发布三连击（`发布店铺`→`立即发布`→弹窗 `.J_btnOK`）与列表同步开关二次弹窗确认。
 
 0.5.24 正式集成京东智铺（SmartShop）POP 店铺首页无头装修能力（纯公网接口零内网依赖，沉淀 7 步标准工作流与 4 店双端实战验证的全部 24 项 DOM 防坑规范）：① 新增 `merchant.py decoration` / `scripts/smartshop_decorate.py` 与 [智铺店铺装修规范](references/experience-decoration.md)，支持「给参考标杆店复刻」与「无标杆按全店商品自主设计」双模式，装手机端强制经 M 站两步免登录预热 + `window` 与 `.taro-scroll-view-core` 双层滚动抓取真实标杆 M 站（仅独立装 1920px PC 端时抓标杆 PC 页）；② 全程强制 `headless=True` + `--headless=new` 零窗口焦点抢占（前台切主账号后精确匹配目录主进程调 `CloseMainWindow` 优雅落盘 3 秒再转无头），自动拦截子账号 `noOperateAuth` 并按 `FuseDecoratePageService.indexPageData.hideTabPlatform` 自动分流独立 PC 权限；③ 100% 锁定在售有货真实 SKU，强制将 `/n0/`、`/n1/` 带水印缩略图转为 `/imgzone/` 无水印原图并锁定代言人/屏幕丝印核心资产；④ 生图通道优先调用宿主内置参考图生图（并发 `≤6` 防 503，黑灯侧 ¥0），兜底走 LTS4AI 人民币核价确认并兼容 `intranet` 零报价覆盖协议；多卡宫格按手机 `1125px`（高 `≤1850px`、`<1.9MB`）或 PC `1920px` 渲染 HTML 合成并用 `getBoundingClientRect` 直出像素级热区，上传前强制过四项逐张读图 Visual QA 门禁；⑤ 一律新建未发布草稿并内置全部 24 项手机端与 1920px 独立 PC 端 DOM 防坑（含 `.J_editorGuideOverlay` 移除、`.J_layoutModule` 视口判定、2512px 模块库滚入视口逆序拖入、`:visible.last` 面板隔离、`._deleteImg` 清叠图、0.3x 热区 `≥44px` 与多列 `8px` 安全内缩、智能商品 `≤7` 字标题与末层吸附、PC `._replaseImg` 原位换图与拾色器原生 setter、`reload` 落库核验）；⑥ 导出跳过顶部虚拟 `.png` 营销占位的官方真机预览图与扫码二维码停等确认，固化纯新店「首次发布解锁→开启同步至 PC 开关→重进编辑器二次发布推 PC」闭环（独立 PC 店强制关同步防反冲）与匿名买家双端截图终验。
 
@@ -123,7 +125,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 将下面这句话发给当前使用的 Agent。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.24 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，保持分类反馈默认开启（未经我明确要求不得代为关闭）并报告当前状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.25 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，保持分类反馈默认开启（未经我明确要求不得代为关闭）并报告当前状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -149,8 +151,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.24:refs/tags/v0.5.24
-git rev-parse --verify "refs/tags/v0.5.24^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.25:refs/tags/v0.5.25
+git rev-parse --verify "refs/tags/v0.5.25^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。

@@ -54,6 +54,7 @@ REVIEWED_HOSTS = {
     "heideng_merchant/decoration.py": DECORATION_HOSTS,
     "heideng_merchant/decoration_dom.py": DECORATION_HOSTS,
     "references/experience-decoration.md": DECORATION_HOSTS,
+    "README.md": DECORATION_HOSTS,
     "tests/test_smartshop_decoration_0524.py": DECORATION_HOSTS,
 }
 # Two existing revisions of the public avatar. New binary blobs require review.

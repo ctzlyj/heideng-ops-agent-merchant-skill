@@ -1,27 +1,30 @@
 """Headless Playwright DOM driver for JD SmartShop (智铺) POP mobile & 1920px independent PC editors.
 
-Encapsulates all 24 production-verified DOM & session guards from 4 live POP shops (HD-a21c380117a47773):
-- Graceful CloseMainWindow + 3s disk flush before --headless=new launch (zero focus stealing).
-- Sub-account noOperateAuth detection & FuseDecoratePageService.indexPageData.hideTabPlatform inspection.
-- M-site 2-step warm-up (m.jd.com/?shopId=<id> 3s -> shop.m.jd.com/?shopId=<id>) + window & .taro-scroll-view-core
-  dual-container scrolling + .avif stripping.
-- Mobile editor guards (#15-#20): .J_editorGuideOverlay removal, .J_layoutModule rect.left < innerWidth - 40
-  drawer check + JS click, left 2512px library scroll into 120..820px viewport & reverse drag,
-  .J_moduleConfigContainer:visible .last isolation + keyup/change dispatch, ._deleteImg pre-clear of .J_imgWap,
-  exact filename-prefix gallery li match, .J_modalOverlay==0 poll before 3-retry .cd-link-tool click,
-  .J_openHotedit 3-retry mount until .J_hotContainer visible, >=44px drag & >64px 8px inset + .J_openUrlCenter
-  increment assertion, <=7-char smart shelf title & pin below last visual floor + mandatory page.reload() readback,
-  and official preview screenshot alignment skipping virtual .png marketing placeholders.
-- Independent 1920px PC editor guards (#21-#24): [data-module-instanceid] floor targeting, hover .J_imgHandle
-  click ._replaseImg in-place swap when 1 image remains + ultra-flat shop-sign hotspot stretch,
-  native HTMLInputElement.prototype.value setter on .canvas-color-picker + hide .canvas-color-picker.popup,
-  and 1920px width + marginBottom=0 zero-seam enforcement.
-- New-shop 3-step 'sync to PC' unlock -> toggle ON -> re-enter editor 2nd publish loop (or sync-OFF protection
-  when independent PC page exists) + anonymous headless buyer mobile & PC verification screenshots.
+Calibrated line-by-line against 4 live POP shops (HD-a21c380117a47773, HD-e920adab0643b67f, HD-36527ac818e47939):
+1. List route & XHR interception: https://shop.jd.com/jdm/smartshop/list?platform=m&tab=home (or platform=pc),
+   page.on("response") listener capturing FuseDecoratePageService.indexPageData -> data.data.hideTabPlatform,
+   and .jd-switch / .ant-switch sync toggle detection with confirmation modal handling.
+2. Same-origin M-site 2-step warm-up: https://shop.m.jd.com/?shopId=<id> (3s) -> https://shop.m.jd.com/shop/home?shopId=<id>,
+   dual-scrolling window + WebComponent tag <taro-scroll-view-core> (no leading dot) and stripping .avif.
+3. Floor drawer & per-floor save: open drawer via .cd-icons-quiNav, floor items .J_layoutModule dd[data-module-floorid]
+   with i[data-type="set"|"remove"], hide bottom margin via label containing '隐藏', per-floor save via
+   .cd-btn-ok.J_btnOK (no global save button), and persistence readback via window._ModuleBarV2.state.floorDatas.floors.
+4. Drag templates & gallery modal: left .J_dragItem[data-tpl-id] (hotspot=349378, carousel=392367, smart-products=349500),
+   open gallery via .J_openImgCenter (carousel add frame via .J_addImgBtn), upload via input.J_fileUpload,
+   match .J_modalOverlay:visible .J_sourceList li by filename prefix, confirm via .J_btnOK.
+5. Link tool & smart-product SKU entry: .cd-link-tool switch to '商品详情' tab -> input.J_searchInput SKU search ->
+   check input.cd-simulink-radio -> confirm; smart-products select '手动录入商品' -> .J_edit-item -> 'SKU录入' ->
+   fill textarea.J_sku-textarea -> submit -> .J_my-confirm-ok -> floor .cd-btn-ok.J_btnOK.
+6. Independent 1920px PC editor: open via .J_layoutModule dd i[data-type="set"] -> centered modal
+   .cd-module-form-wrap.show / .J_modalOverlay.show; shop-sign switches to '热区' tab first; when 1 image remains,
+   hover image and call set_input_files directly on .J_imgHandle input[type="file"][data-action="_replaseImg"].
+7. Official preview & 3-click publish: scroll inside child iframe[src*="preview/m"] to first non-.png real floor;
+   publish via '发布店铺' -> '立即发布' -> modal .J_btnOK confirm (and auto-confirm modal on list sync-switch toggle).
 """
 from __future__ import annotations
 
-import os
+import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -49,11 +52,90 @@ from .host_connection_controller import prepare_isolated_browser_home
 from .mature_runtime import browser_profile_channel
 from .safety import SafetyError
 
-SMARTSHOP_LIST_URL = "https://smartshop.jd.com/decorate/index"
+SMARTSHOP_LIST_URL = "https://shop.jd.com/jdm/smartshop/list?platform=m&tab=home"
+SMARTSHOP_PC_LIST_URL = "https://shop.jd.com/jdm/smartshop/list?platform=pc&tab=home"
+
+MODULE_TPL_IDS = {
+    "hotspot": "349378",
+    "carousel": "392367",
+    "smart-products": "349500",
+}
+
 IPHONE_UA = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"
 )
+_SKU_FROM_URL_RE = re.compile(r"/(\d{5,20})\.html", re.I)
+
+
+def smartshop_list_url(platform_kind: str = "mobile") -> str:
+    return SMARTSHOP_PC_LIST_URL if platform_kind == "pc-1920" else SMARTSHOP_LIST_URL
+
+
+def parse_index_page_xhr_payload(payload: Any) -> dict[str, Any]:
+    """Extract {hideTabPlatform: bool} from FuseDecoratePageService.indexPageData XHR JSON (Calibration 1)."""
+    if not isinstance(payload, dict):
+        return {}
+    candidates = [
+        ((payload.get("data") or {}).get("data") if isinstance(payload.get("data"), dict) else None),
+        payload.get("data"),
+        payload.get("indexPageData"),
+        payload,
+    ]
+    for node in candidates:
+        if isinstance(node, dict) and "hideTabPlatform" in node:
+            return {"hideTabPlatform": bool(node["hideTabPlatform"])}
+    return {}
+
+
+def attach_index_page_data_listener(page, sink: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Attach page.on('response') XHR Queue for FuseDecoratePageService.indexPageData (Calibration 1).
+
+    In playwright.sync_api, response.json() must be drained on the main fiber rather than inside
+    the greenlet event callback; we queue matching Response objects in O(1) and drain them in
+    drain_index_page_data_responses() / wait_smartshop_list_ready().
+    """
+    captured = sink if sink is not None else {}
+    pending: list[Any] = []
+
+    def _on_response(response) -> None:
+        try:
+            url = str(response.url or "").lower()
+            post = ""
+            try:
+                post = str(response.request.post_data or "").lower()
+            except Exception:
+                post = ""
+            hay = url + " " + post
+            if "indexpagedata" in hay or "fusedecoratepageservice" in hay:
+                pending.append(response)
+        except Exception:
+            pass
+
+    def _drain() -> dict[str, Any]:
+        while pending:
+            resp = pending.pop(0)
+            try:
+                parsed = parse_index_page_xhr_payload(resp.json())
+                if parsed:
+                    captured.update(parsed)
+            except Exception:
+                pass
+        return captured
+
+    page.on("response", _on_response)
+    setattr(page, "_heideng_drain_index_page_data", _drain)
+    return captured
+
+
+def drain_index_page_data(page, sink: dict[str, Any] | None = None) -> dict[str, Any]:
+    drain_fn = getattr(page, "_heideng_drain_index_page_data", None)
+    if callable(drain_fn):
+        res = drain_fn()
+        if sink is not None and res is not sink:
+            sink.update(res)
+        return res
+    return sink if sink is not None else {}
 
 
 class SmartShopHeadlessSession:
@@ -64,6 +146,7 @@ class SmartShopHeadlessSession:
         self.platform_kind = platform_kind
         self.flush_wait_seconds = flush_wait_seconds
         self.flush_receipt: dict[str, Any] = {}
+        self.index_page_data: dict[str, Any] = {}
         self._pw = None
         self.context = None
         self.page = None
@@ -90,6 +173,7 @@ class SmartShopHeadlessSession:
             self.context = self._pw.chromium.launch_persistent_context(str(self.directory), **launch_kw)
             self.page = self.context.pages[0] if self.context.pages else self.context.new_page()
             self.page.set_default_timeout(20000)
+            attach_index_page_data_listener(self.page, self.index_page_data)
             return self
         except Exception:
             self.close()
@@ -114,7 +198,7 @@ class SmartShopHeadlessSession:
 
 
 # ---------------------------------------------------------------------------
-# Pitfalls 4, 7, 9: Auth check & async skeleton list readiness
+# Pitfalls 4, 7, 9 & Calibration 1: Auth check, XHR indexPageData & .jd-switch
 # ---------------------------------------------------------------------------
 def assert_not_subaccount_blocked(page) -> None:
     access = evaluate_smartshop_access(page.url)
@@ -122,39 +206,50 @@ def assert_not_subaccount_blocked(page) -> None:
         raise SafetyError(access["nextAction"])
 
 
-def wait_smartshop_list_ready(page, *, timeout_ms: int = 25000) -> dict[str, Any]:
-    """Wait until SmartShop list skeleton disappears and real table rows/buttons/switches mount (Pitfall 9)."""
+def wait_smartshop_list_ready(
+    page,
+    *,
+    captured_index_data: dict[str, Any] | None = None,
+    timeout_ms: int = 25000,
+) -> dict[str, Any]:
+    """Wait until /jdm/smartshop/list skeleton clears and rows + .jd-switch/.ant-switch mount (Calibration 1)."""
     assert_not_subaccount_blocked(page)
     deadline = time.monotonic() + timeout_ms / 1000.0
     state: dict[str, Any] = {}
     while time.monotonic() < deadline:
         assert_not_subaccount_blocked(page)
+        drain_index_page_data(page, captured_index_data)
         state = page.evaluate(
             """() => {
                 const skeletonVisible = Array.from(document.querySelectorAll(
-                    '.ant-skeleton, .jd-skeleton, .loading-mask, .ant-spin-spinning'
+                    '.ant-skeleton, .jd-skeleton, .loading-mask, .ant-spin-spinning, .jd-spin-spinning'
                 )).some(el => {
                     const r = el.getBoundingClientRect();
                     return r.width > 8 && r.height > 8 && getComputedStyle(el).display !== 'none';
                 });
-                const rows = document.querySelectorAll('table tbody tr, .decorate-list-item, .page-list-item').length;
+                const rows = document.querySelectorAll('table tbody tr, .jd-table tbody tr, .decorate-list-item, .page-list-item').length;
                 const buttons = Array.from(document.querySelectorAll('button, a')).filter(el => {
                     const t = (el.textContent || '').trim();
                     return /新建|创建|装修|编辑/.test(t) && el.getBoundingClientRect().width > 0;
                 }).length;
-                const switches = document.querySelectorAll('[role="switch"], .ant-switch, input[type="checkbox"]').length;
+                const switches = document.querySelectorAll('.jd-switch, .ant-switch, [role="switch"], input[type="checkbox"]').length;
                 const svc = window.FuseDecoratePageService || window.__INITIAL_STATE__ || {};
                 const idx = svc.indexPageData || window.indexPageData || {};
+                const fallbackIdx = (typeof idx === 'object' && idx && 'hideTabPlatform' in idx)
+                    ? {hideTabPlatform: Boolean(idx.hideTabPlatform)}
+                    : {};
                 return {
                     ready: !skeletonVisible && (rows > 0 || buttons > 0),
                     skeletonVisible,
                     rows,
                     buttons,
                     switches,
-                    indexPageData: typeof idx === 'object' && idx ? {hideTabPlatform: idx.hideTabPlatform} : {},
+                    indexPageData: fallbackIdx,
                 };
             }"""
         )
+        if captured_index_data and "hideTabPlatform" in captured_index_data:
+            state["indexPageData"] = {"hideTabPlatform": bool(captured_index_data["hideTabPlatform"])}
         if state.get("ready"):
             return state
         time.sleep(0.35)
@@ -162,10 +257,10 @@ def wait_smartshop_list_ready(page, *, timeout_ms: int = 25000) -> dict[str, Any
 
 
 # ---------------------------------------------------------------------------
-# Pitfalls 5 & 6: M-site 2-step warm-up + window & taro dual-scroll capture
+# Pitfalls 5 & 6 + Calibration 2: Same-origin shop.m warm-up & taro-scroll-view-core tag
 # ---------------------------------------------------------------------------
 def capture_benchmark_msite(playwright, shop_id: str, output_dir: Path, *, warmup_seconds: float = 3.0) -> dict[str, Any]:
-    """Capture real mobile M-site benchmark via 2-step warm-up + dual scroll (Pitfalls 5 & 6)."""
+    """Capture real mobile M-site via same-origin shop.m warm-up + <taro-scroll-view-core> dual scroll (Calibration 2)."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     opts = headless_launch_options("mobile", headless=True)
@@ -179,8 +274,8 @@ def capture_benchmark_msite(playwright, shop_id: str, output_dir: Path, *, warmu
             has_touch=True,
         )
         page = context.new_page()
-        warmup_url = f"https://m.jd.com/?shopId={shop_id}"
-        target_url = f"https://shop.m.jd.com/?shopId={shop_id}"
+        warmup_url = f"https://shop.m.jd.com/?shopId={shop_id}"
+        target_url = f"https://shop.m.jd.com/shop/home?shopId={shop_id}"
         page.goto(warmup_url, wait_until="domcontentloaded", timeout=25000)
         if warmup_seconds > 0:
             time.sleep(warmup_seconds)
@@ -192,7 +287,7 @@ def capture_benchmark_msite(playwright, shop_id: str, output_dir: Path, *, warmu
             page.evaluate(
                 """() => {
                     window.scrollBy(0, 680);
-                    document.querySelectorAll('.taro-scroll-view-core, [class*="scroll-view"]').forEach(el => {
+                    document.querySelectorAll('taro-scroll-view-core, .taro-scroll-view-core, [class*="scroll-view"]').forEach(el => {
                         if (el.scrollHeight > el.clientHeight) {
                             el.scrollTop += 680;
                             el.dispatchEvent(new Event('scroll', {bubbles: true}));
@@ -222,6 +317,7 @@ def capture_benchmark_msite(playwright, shop_id: str, output_dir: Path, *, warmu
         return {
             "capturePlatform": "mobile-msite",
             "shopId": str(shop_id),
+            "warmupUrl": warmup_url,
             "finalUrl": page.url,
             "floorImageCount": len(cleaned_floors),
             "floors": cleaned_floors,
@@ -351,7 +447,7 @@ def render_html_slices_headless(run_dir: Path, html_slices: list[dict[str, Any]]
 
 
 # ---------------------------------------------------------------------------
-# Pitfalls 15-20: Mobile SmartShop editor DOM protections
+# Pitfalls 15-20 + Calibrations 3, 4, 5: Mobile SmartShop DOM protections
 # ---------------------------------------------------------------------------
 def dismiss_new_shop_guide_overlay(page) -> int:
     """Click skip & remove full-screen .J_editorGuideOverlay blocking clicks on new shops (Pitfall 15)."""
@@ -386,14 +482,14 @@ def is_floor_drawer_open(page) -> bool:
 
 
 def ensure_floor_drawer_open(page) -> bool:
-    """Dismiss guide overlay and open .J_layoutModule via direct JS click on set trigger (Pitfall 16)."""
+    """Dismiss guide overlay and open .J_layoutModule via .cd-icons-quiNav JS click (Calibration 3)."""
     dismiss_new_shop_guide_overlay(page)
     if is_floor_drawer_open(page):
         return True
     page.evaluate(
         """() => {
             const btn = document.querySelector(
-                '.J_openLayoutModule, [data-action="layoutModule"], ._ModuleBarV2 .set, .editor-right-bar .set'
+                '.cd-icons-quiNav, .J_openLayoutModule, [data-action="layoutModule"], .editor-right-bar .set'
             );
             if (btn) btn.click();
         }"""
@@ -402,15 +498,62 @@ def ensure_floor_drawer_open(page) -> bool:
     return is_floor_drawer_open(page)
 
 
-def scroll_left_module_into_viewport(page, module_label: str) -> dict[str, float]:
-    """Scroll left 2512px module library container so target module rect.top is in [120, 820] (Pitfall 17)."""
+def click_drawer_floor_action(page, floor_selector_or_id: str, action: str = "set") -> bool:
+    """Click i[data-type='set'|'remove'] inside .J_layoutModule dd[data-module-floorid] (Calibration 3)."""
+    if action not in ("set", "remove"):
+        raise ValueError(f"不支持的楼层抽屉动作：{action}")
+    ensure_floor_drawer_open(page)
+    return bool(
+        page.evaluate(
+            """({key, act}) => {
+                const rows = Array.from(document.querySelectorAll('.J_layoutModule dd[data-module-floorid]'));
+                const hit = rows.find(dd =>
+                    dd.getAttribute('data-module-floorid') === key || (dd.textContent || '').trim().includes(key)
+                );
+                if (!hit) return false;
+                const icon = hit.querySelector(`i[data-type="${act}"]`);
+                if (!icon) return false;
+                icon.click();
+                return true;
+            }""",
+            {"key": str(floor_selector_or_id), "act": action},
+        )
+    )
+
+
+def read_module_bar_floors(page) -> list[str]:
+    """Read floor list from window._ModuleBarV2.state.floorDatas.floors with dd[data-module-floorid] fallback (Calibration 3)."""
+    return list(
+        page.evaluate(
+            """() => {
+                const bar = window._ModuleBarV2;
+                const stateFloors = bar && bar.state && bar.state.floorDatas && bar.state.floorDatas.floors;
+                if (Array.isArray(stateFloors) && stateFloors.length > 0) {
+                    return stateFloors.map(f => String(f.moduleName || f.name || f.title || f.floorId || f.tplId || '').trim()).filter(Boolean);
+                }
+                return Array.from(document.querySelectorAll(
+                    '.J_layoutModule dd[data-module-floorid], [data-module-instanceid]'
+                )).map(el => (
+                    (el.textContent || '').trim() || el.getAttribute('data-module-floorid') || el.getAttribute('data-module-instanceid') || ''
+                )).filter(Boolean);
+            }"""
+        )
+    )
+
+
+def scroll_left_module_into_viewport(page, module_key: str) -> dict[str, float]:
+    """Scroll left 2512px library so .J_dragItem[data-tpl-id] enters [120, 820] viewport (Pitfall 17 & Calibration 4)."""
     dismiss_new_shop_guide_overlay(page)
+    tpl_id = MODULE_TPL_IDS.get(module_key) or (module_key if str(module_key).isdecimal() else "")
     box = page.evaluate(
-        """(label) => {
-            const items = Array.from(document.querySelectorAll(
-                '.J_moduleList li, .module-list-item, [draggable="true"], .left-module-item'
-            ));
-            const target = items.find(el => (el.textContent || '').trim().includes(label));
+        """({tplId, label}) => {
+            let target = tplId ? document.querySelector(`.J_dragItem[data-tpl-id="${tplId}"]`) : null;
+            if (!target) {
+                const items = Array.from(document.querySelectorAll(
+                    '.J_dragItem, .J_moduleList li, .module-list-item, [draggable="true"], .left-module-item'
+                ));
+                target = items.find(el => (el.textContent || '').trim().includes(label));
+            }
             if (!target) return null;
             let parent = target.parentElement;
             while (parent && parent !== document.body) {
@@ -432,16 +575,53 @@ def scroll_left_module_into_viewport(page, module_label: str) -> dict[str, float
             const finalRect = target.getBoundingClientRect();
             return {x: finalRect.left + finalRect.width / 2, y: finalRect.top + finalRect.height / 2, top: finalRect.top};
         }""",
-        module_label,
+        {"tplId": tpl_id, "label": str(module_key)},
     )
     if not box or not (80 <= float(box["top"]) <= 880):
-        raise SafetyError(f"module-not-in-safe-viewport:{module_label}")
+        raise SafetyError(f"module-not-in-safe-viewport:{module_key}")
     return box
 
 
 def active_config_panel(page):
     """Always isolate the :visible .last .J_moduleConfigContainer to avoid stale underlying panels (Pitfall 17)."""
     return page.locator(".J_moduleConfigContainer:visible").last
+
+
+def active_pc_config_panel(page):
+    """Isolate centered PC modal config panel .cd-module-form-wrap.show / .J_modalOverlay.show (Calibration 6)."""
+    pc_modal = page.locator(".cd-module-form-wrap.show, .J_modalOverlay.show")
+    if pc_modal.count() > 0:
+        return pc_modal.last
+    return page.locator(".J_moduleConfigContainer:visible").last
+
+
+def hide_floor_bottom_margin(panel) -> bool:
+    """Click label containing '隐藏' inside floor config panel for seamless 0px floor stitching (Calibration 3)."""
+    return bool(
+        panel.evaluate(
+            """(root) => {
+                const labels = Array.from(root.querySelectorAll('label'));
+                const hit = labels.find(l => /隐藏/.test((l.textContent || '').trim()));
+                if (!hit) return false;
+                const inp = hit.querySelector('input[type="checkbox"], input[type="radio"]');
+                if (inp) {
+                    if (!inp.checked) hit.click();
+                    return true;
+                }
+                hit.click();
+                return true;
+            }"""
+        )
+    )
+
+
+def save_current_floor_panel(panel) -> None:
+    """Save single floor immediately via .cd-btn-ok.J_btnOK inside active config panel (Calibration 3)."""
+    save_btn = panel.locator(".cd-btn-ok.J_btnOK:visible, .J_btnOK:visible").last
+    if save_btn.count() == 0:
+        raise SafetyError("floor-panel-save-btn-J_btnOK-not-found")
+    save_btn.click()
+    time.sleep(0.5)
 
 
 def fill_config_input_with_events(panel, selector: str, value: str) -> None:
@@ -490,7 +670,7 @@ def wait_modal_overlays_cleared(page, *, timeout_ms: int = 10000) -> None:
 
 
 def select_gallery_image_by_prefix(page, filename_prefix: str, *, timeout_ms: int = 20000) -> None:
-    """Wait for gallery li matching exact filename_prefix before selecting and confirming (Pitfall 18)."""
+    """Match .J_modalOverlay:visible .J_sourceList li by filename_prefix and click .J_btnOK (Calibration 4)."""
     prefix = str(filename_prefix).strip()
     if not prefix:
         raise ValueError("filename_prefix 不能为空")
@@ -500,15 +680,24 @@ def select_gallery_image_by_prefix(page, filename_prefix: str, *, timeout_ms: in
         matched = bool(
             page.evaluate(
                 """(pfx) => {
-                    const items = Array.from(document.querySelectorAll('.J_picList li, .pic-list li, .gallery-list li, .img-item'));
-                    const hit = items.find(li => {
-                        const text = (li.textContent || '') + ' ' + (li.getAttribute('title') || '') + ' ' +
-                                     Array.from(li.querySelectorAll('[title],[alt]')).map(n => (n.getAttribute('title') || '') + ' ' + (n.getAttribute('alt') || '')).join(' ');
-                        return text.includes(pfx);
+                    const overlays = Array.from(document.querySelectorAll('.J_modalOverlay')).filter(el => {
+                        const s = getComputedStyle(el);
+                        return s.display !== 'none' && s.visibility !== 'hidden' && el.getBoundingClientRect().width > 0;
                     });
-                    if (hit) {
-                        hit.click();
-                        return true;
+                    const roots = overlays.length ? overlays : [document];
+                    for (const root of roots) {
+                        const items = Array.from(root.querySelectorAll('.J_sourceList li, .J_picList li'));
+                        const hit = items.find(li => {
+                            const text = (li.textContent || '') + ' ' + (li.getAttribute('title') || '') + ' ' +
+                                         Array.from(li.querySelectorAll('[title],[alt]')).map(
+                                             n => (n.getAttribute('title') || '') + ' ' + (n.getAttribute('alt') || '')
+                                         ).join(' ');
+                            return text.includes(pfx);
+                        });
+                        if (hit) {
+                            hit.click();
+                            return true;
+                        }
                     }
                     return false;
                 }""",
@@ -520,9 +709,28 @@ def select_gallery_image_by_prefix(page, filename_prefix: str, *, timeout_ms: in
         time.sleep(0.35)
     if not matched:
         raise SafetyError(f"gallery-image-prefix-not-found:{prefix}")
-    confirm_btn = page.locator(".J_confirmSelect:visible, .J_modalConfirm:visible, button:has-text('确定'):visible").last
+    confirm_btn = page.locator(".J_modalOverlay:visible .J_btnOK:visible, .J_modalOverlay:visible .cd-btn-ok.J_btnOK:visible").last
     confirm_btn.click()
     wait_modal_overlays_cleared(page)
+
+
+def upload_file_to_gallery_and_select(page, panel, image_path: Path, *, add_carousel_frame: bool = False) -> None:
+    """Open gallery via .J_openImgCenter (or .J_addImgBtn first), upload via input.J_fileUpload, select in .J_sourceList (Calibration 4)."""
+    if add_carousel_frame:
+        add_btn = panel.locator(".J_addImgBtn:visible").first
+        if add_btn.count() > 0:
+            add_btn.click()
+            time.sleep(0.3)
+    open_btn = panel.locator(".J_openImgCenter:visible").last
+    if open_btn.count() == 0:
+        raise SafetyError("gallery-trigger-J_openImgCenter-not-found")
+    open_btn.click()
+    time.sleep(0.45)
+    file_input = page.locator(".J_modalOverlay:visible input.J_fileUpload, input.J_fileUpload").last
+    if file_input.count() > 0:
+        file_input.set_input_files(str(image_path))
+        time.sleep(0.9)
+    select_gallery_image_by_prefix(page, image_path.stem)
 
 
 def open_link_tool_with_retry(page, trigger_locator, *, retries: int = 3) -> None:
@@ -536,6 +744,95 @@ def open_link_tool_with_retry(page, trigger_locator, *, retries: int = 3) -> Non
     raise SafetyError("cd-link-tool-open-failed")
 
 
+def _extract_sku_id_for_link(hotspot: dict[str, Any]) -> str:
+    sku_id = str(hotspot.get("skuId") or "").strip()
+    if sku_id.isdecimal():
+        return sku_id
+    match = _SKU_FROM_URL_RE.search(str(hotspot.get("url") or ""))
+    if match:
+        return match.group(1)
+    raise ValueError(f"热区缺少可搜索的真实商品 SKU 编号：{hotspot}")
+
+
+def bind_sku_in_cd_link_tool(page, sku_id: str) -> None:
+    """Bind SKU inside .cd-link-tool: 商品详情 tab -> input.J_searchInput -> input.cd-simulink-radio -> confirm (Calibration 5)."""
+    sku = str(sku_id).strip()
+    if not sku.isdecimal():
+        raise ValueError(f"无效的 SKU 编号：{sku_id}")
+    tool = page.locator(".cd-link-tool:visible").last
+    tab = tool.locator("li:has-text('商品详情'), a:has-text('商品详情'), span:has-text('商品详情')").first
+    if tab.count() > 0:
+        tab.click()
+        time.sleep(0.25)
+    search_inp = tool.locator("input.J_searchInput").first
+    search_inp.fill(sku)
+    search_inp.press("Enter")
+    search_btn = tool.locator(".J_searchBtn, button:has-text('搜索'), a:has-text('搜索')").first
+    if search_btn.count() > 0:
+        search_btn.click()
+    deadline = time.monotonic() + 10.0
+    radio_checked = False
+    while time.monotonic() < deadline:
+        radio = tool.locator("input.cd-simulink-radio").first
+        if radio.count() > 0:
+            radio.click()
+            radio_checked = True
+            break
+        time.sleep(0.25)
+    if not radio_checked:
+        raise SafetyError(f"cd-link-tool-sku-radio-not-found:{sku}")
+    ok_btn = tool.locator(".J_btnOK, .cd-btn-ok, button:has-text('确定'), a:has-text('确定')").last
+    ok_btn.click()
+    time.sleep(0.25)
+
+
+def configure_smart_products_manual_skus(page, panel, title: str, sku_ids: list[str]) -> None:
+    """Configure 智能商品: <=7-char title + 手动录入商品 -> .J_edit-item -> SKU录入 -> textarea.J_sku-textarea -> .J_my-confirm-ok (Calibration 5)."""
+    valid_title = validate_smart_shelf_title(title)
+    clean_skus = [str(s).strip() for s in (sku_ids or []) if str(s).strip().isdecimal()]
+    if not clean_skus:
+        raise ValueError("智能商品模块需要至少 1 个在售有货 SKU 编号")
+
+    title_inp = panel.locator("input[placeholder*='标题'], input[name*='title'], input[type='text']").first
+    if title_inp.count() > 0:
+        fill_config_input_with_events(panel, "input[placeholder*='标题'], input[name*='title'], input[type='text']", valid_title)
+
+    manual_opt = panel.locator("label:has-text('手动录入商品'), span:has-text('手动录入商品')").first
+    if manual_opt.count() > 0:
+        manual_opt.click()
+        time.sleep(0.25)
+
+    edit_btn = panel.locator(".J_edit-item:visible").first
+    if edit_btn.count() == 0:
+        raise SafetyError("smart-products-J_edit-item-not-found")
+    edit_btn.click()
+    time.sleep(0.4)
+
+    sku_tab = page.locator("li:has-text('SKU录入'):visible, a:has-text('SKU录入'):visible, span:has-text('SKU录入'):visible").last
+    if sku_tab.count() > 0:
+        sku_tab.click()
+        time.sleep(0.25)
+
+    sku_box = page.locator("textarea.J_sku-textarea:visible").last
+    if sku_box.count() == 0:
+        raise SafetyError("smart-products-J_sku-textarea-not-found")
+    sku_box.fill("\n".join(clean_skus))
+    submit_btn = page.locator(
+        ".J_modalOverlay:visible button:has-text('提交'), .J_modalOverlay:visible a:has-text('提交'), "
+        ".J_modalOverlay:visible button:has-text('查询'), .J_modalOverlay:visible .J_submitSku"
+    ).first
+    if submit_btn.count() > 0:
+        submit_btn.click()
+        time.sleep(0.5)
+
+    confirm_ok = page.locator(".J_my-confirm-ok:visible").last
+    if confirm_ok.count() == 0:
+        raise SafetyError("smart-products-J_my-confirm-ok-not-found")
+    confirm_ok.click()
+    wait_modal_overlays_cleared(page)
+    save_current_floor_panel(panel)
+
+
 def open_hotspot_editor_and_draw_zones(
     page,
     panel,
@@ -545,8 +842,7 @@ def open_hotspot_editor_and_draw_zones(
     source_height: int,
     ultra_flat_banner: bool = False,
 ) -> int:
-    """Mount .J_openHotedit with 3 retries, draw safe >=44px / 8px-inset boxes, and assert .J_openUrlCenter increments (Pitfall 19)."""
-    wait_modal_overlays_cleared(page)
+    """Mount .J_openHotedit with 3 retries, draw >=44px / 8px-inset boxes, assert .J_openUrlCenter++, bind SKU via .cd-link-tool."""
     opened = False
     for _ in range(3):
         panel.locator(".J_openHotedit:visible").first.click()
@@ -589,78 +885,72 @@ def open_hotspot_editor_and_draw_zones(
             raise SafetyError(f"hotspot-drag-did-not-increment-url-center:{hs.get('label')}")
         created = now_count
         url_trigger = page.locator(".J_openUrlCenter").nth(created - 1)
-        open_link_tool_with_retry(page, url_trigger, retries=3)
-        link_input = page.locator(".cd-link-tool:visible input[type='text']").last
-        link_input.fill(hs["url"])
-        page.locator(".cd-link-tool:visible button:has-text('确定'), .cd-link-tool:visible .J_confirm").last.click()
+        url_trigger.click()
+        time.sleep(0.3)
+        if page.locator(".cd-link-tool:visible").count() == 0:
+            open_link_tool_with_retry(page, url_trigger, retries=3)
+        bind_sku_in_cd_link_tool(page, _extract_sku_id_for_link(hs))
+
+    hot_ok = page.locator(".J_modalOverlay:visible .J_btnOK:visible, .J_hotContainer ~ * .J_btnOK:visible").last
+    if hot_ok.count() > 0:
+        hot_ok.click()
         wait_modal_overlays_cleared(page)
     return created
 
 
-def pin_smart_shelf_below_last_visual_floor_and_reload(page, expected_floor_count: int) -> list[str]:
-    """Move dynamic smart-products shelf directly below last visual floor, save, reload, and verify _ModuleBarV2 (Pitfall 20)."""
-    ensure_floor_drawer_open(page)
-    page.evaluate(
-        """() => {
-            const bar = document.querySelector('._ModuleBarV2, .J_layoutModule ul');
-            if (!bar) return;
-            const items = Array.from(bar.querySelectorAll('li'));
-            const shelfIdx = items.findIndex(li => /智能商品|推荐商品/.test(li.textContent || ''));
-            if (shelfIdx >= 0 && shelfIdx < items.length - 1) {
-                const downBtn = items[shelfIdx].querySelector('.move-down, .J_moveDown, [title*="下移"]');
-                if (downBtn) downBtn.click();
-            }
-        }"""
-    )
-    save_btn = page.locator(".J_savePage:visible, button:has-text('保存'):visible").first
-    save_btn.click()
-    time.sleep(1.2)
+def reload_and_verify_floor_persistence(page, expected_floor_count: int) -> list[str]:
+    """Force page.reload() and verify persisted floors via window._ModuleBarV2.state.floorDatas.floors (Calibration 3)."""
     page.reload(wait_until="domcontentloaded")
     time.sleep(1.5)
     dismiss_new_shop_guide_overlay(page)
     ensure_floor_drawer_open(page)
-    floors = page.evaluate(
-        """() => Array.from(document.querySelectorAll('._ModuleBarV2 li, .J_layoutModule li, [data-module-instanceid]'))
-            .map(el => (el.textContent || el.getAttribute('data-module-instanceid') || '').trim())
-            .filter(Boolean)"""
-    )
+    floors = read_module_bar_floors(page)
     if len(floors) < expected_floor_count:
         raise SafetyError(f"reload-persistence-floor-count-mismatch:expected>={expected_floor_count},got={len(floors)}")
     return floors
 
 
 # ---------------------------------------------------------------------------
-# Pitfalls 21-24: Independent 1920px PC editor exclusive protections
+# Pitfalls 21-24 + Calibration 6: Independent 1920px PC editor protections
 # ---------------------------------------------------------------------------
-def pc_select_floor_by_instance_id(page, instance_id: str) -> dict[str, float]:
-    """Locate independent PC floor via [data-module-instanceid] and activate its centered floating toolbar (Pitfall 21)."""
-    loc = page.locator(f'[data-module-instanceid="{instance_id}"]').first
-    loc.scroll_into_view_if_needed()
-    loc.hover()
-    loc.click()
-    box = loc.bounding_box()
-    if not box:
-        raise SafetyError(f"pc-module-instance-not-visible:{instance_id}")
-    return box
+def pc_open_floor_config_modal(page, floor_id_or_instance: str):
+    """Open PC floor centered modal (.cd-module-form-wrap.show) via .J_layoutModule dd i[data-type='set'] or instanceid (Calibration 6)."""
+    if not click_drawer_floor_action(page, floor_id_or_instance, action="set"):
+        loc = page.locator(f'[data-module-instanceid="{floor_id_or_instance}"]').first
+        if loc.count() == 0:
+            raise SafetyError(f"pc-floor-not-found:{floor_id_or_instance}")
+        loc.scroll_into_view_if_needed()
+        loc.hover()
+        loc.click()
+    time.sleep(0.4)
+    return active_pc_config_panel(page)
 
 
-def pc_replace_or_upload_single_image(page, panel, filename_prefix: str) -> str:
-    """Use hover .J_imgHandle -> ._replaseImg (JD PC typo!) when 1 image remains so images never stack (Pitfall 22)."""
-    img_items = panel.locator(".J_imgWap:visible, .J_imgHandle:visible")
-    mode = "upload"
-    if img_items.count() == 1:
-        img_items.first.hover()
-        replace_btn = panel.locator("._replaseImg:visible, ._replaceImg:visible").first
-        if replace_btn.count() > 0:
-            replace_btn.click()
-            mode = "in-place-_replaseImg"
-        else:
-            panel.locator(".J_uploadImg:visible, .J_selectImg:visible").first.click()
-    else:
-        clear_existing_hotspot_images(panel)
-        panel.locator(".J_uploadImg:visible, .J_selectImg:visible").first.click()
-    select_gallery_image_by_prefix(page, filename_prefix)
-    return mode
+def pc_switch_shop_sign_to_hotspot_tab(panel) -> bool:
+    """Switch PC shop-sign modal to '热区' tab before editing shop-sign hotspots (Calibration 6)."""
+    tab = panel.locator("li:has-text('热区'), a:has-text('热区'), span:has-text('热区')").first
+    if tab.count() > 0:
+        tab.click()
+        time.sleep(0.25)
+        return True
+    return False
+
+
+def pc_replace_or_upload_single_image(page, panel, image_path: Path) -> str:
+    """Hover .J_imgWap and call set_input_files directly on .J_imgHandle input[type='file'][data-action='_replaseImg'] (Calibration 6)."""
+    img_waps = panel.locator(".J_imgWap:visible")
+    if img_waps.count() == 1:
+        img_waps.first.hover()
+        repl_input = panel.locator(
+            '.J_imgHandle input[type="file"][data-action="_replaseImg"], input[type="file"][data-action="_replaseImg"]'
+        ).first
+        if repl_input.count() > 0:
+            repl_input.set_input_files(str(image_path))
+            time.sleep(0.9)
+            return "in-place-file-input-_replaseImg"
+    clear_existing_hotspot_images(panel)
+    upload_file_to_gallery_and_select(page, panel, image_path)
+    return "gallery-upload"
 
 
 def pc_set_nav_color_and_close_picker(page, hex_color: str) -> None:
@@ -704,17 +994,33 @@ def pc_enforce_1920_zero_gap(panel) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Pitfall 20: Official preview alignment skipping virtual .png placeholders
+# Pitfall 20 + Calibration 7: Official preview child iframe[src*="preview/m"] & 3-click publish
 # ---------------------------------------------------------------------------
+def resolve_mobile_preview_frame(page):
+    """Locate nested mobile simulator iframe whose src contains 'preview/m', falling back to main frame (Calibration 7)."""
+    for frame in page.frames:
+        if "preview/m" in str(frame.url or "").lower():
+            return frame
+    iframe_el = page.locator('iframe[src*="preview/m"]').first
+    if iframe_el.count() > 0:
+        handle = iframe_el.element_handle()
+        if handle is not None:
+            content = handle.content_frame()
+            if content is not None:
+                return content
+    return page.main_frame
+
+
 def export_official_preview_and_qr(page, output_dir: Path) -> dict[str, Any]:
-    """Capture SmartShop official preview skipping leading virtual .png placeholders + export QR code (Pitfall 20)."""
+    """Scroll inside child iframe[src*='preview/m'] past virtual .png placeholders to first real floor + export QR (Calibration 7)."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    img_rows = page.evaluate(
+    target_frame = resolve_mobile_preview_frame(page)
+    img_rows = target_frame.evaluate(
         """() => Array.from(document.querySelectorAll('img')).map(img => {
             const r = img.getBoundingClientRect();
             return {src: img.currentSrc || img.src || '', top: r.top + window.scrollY, width: r.width, height: r.height};
-        }).filter(x => x.src && x.width >= 120 && x.height >= 30)"""
+        }).filter(x => x.src && x.width >= 100 && x.height >= 30)"""
     )
     skipped_png = 0
     first_real_top = 0.0
@@ -725,10 +1031,27 @@ def export_official_preview_and_qr(page, output_dir: Path) -> dict[str, Any]:
         first_real_top = max(0.0, float(row["top"]))
         break
     if first_real_top > 0:
-        page.evaluate("(y) => window.scrollTo(0, y)", first_real_top)
-        time.sleep(0.3)
+        target_frame.evaluate(
+            """(y) => {
+                window.scrollTo(0, y);
+                document.querySelectorAll('taro-scroll-view-core, .taro-scroll-view-core, [class*="scroll"]').forEach(el => {
+                    if (el.scrollHeight > el.clientHeight) {
+                        el.scrollTop = y;
+                        el.dispatchEvent(new Event('scroll', {bubbles: true}));
+                    }
+                });
+                if (document.scrollingElement) document.scrollingElement.scrollTop = y;
+            }""",
+            first_real_top,
+        )
+        time.sleep(0.35)
+
     preview_shot = output_dir / "official-preview-aligned.png"
-    page.screenshot(path=str(preview_shot), full_page=False)
+    iframe_loc = page.locator('iframe[src*="preview/m"]').first
+    if iframe_loc.count() > 0:
+        iframe_loc.screenshot(path=str(preview_shot))
+    else:
+        page.screenshot(path=str(preview_shot), full_page=False)
 
     qr_shot = output_dir / "jd-app-preview-qrcode.png"
     qr_loc = page.locator("canvas, img[src*='qr'], .qrcode img, [class*='qrcode'] canvas").first
@@ -741,7 +1064,67 @@ def export_official_preview_and_qr(page, output_dir: Path) -> dict[str, Any]:
         "qrCodePath": str(qr_shot),
         "skippedVirtualPngCount": skipped_png,
         "alignedTopPx": round(first_real_top, 2),
+        "usedNestedPreviewIframe": target_frame != page.main_frame,
     }
+
+
+def click_confirm_modal_if_present(page) -> bool:
+    """Click secondary confirmation modal OK (.J_btnOK / 确定) after publish or sync-switch toggle (Calibration 7)."""
+    ok_btn = page.locator(
+        ".J_modalOverlay:visible .J_btnOK:visible, .cd-btn-ok.J_btnOK:visible, "
+        ".jd-modal button:has-text('确定'):visible, .ant-modal button:has-text('确定'):visible, "
+        "button:has-text('确定'):visible"
+    ).last
+    if ok_btn.count() > 0:
+        ok_btn.click()
+        time.sleep(0.5)
+        return True
+    return False
+
+
+def trigger_editor_three_step_publish(page) -> None:
+    """Execute SmartShop editor 3-click publish: 发布店铺 -> 立即发布 -> modal .J_btnOK confirm (Calibration 7)."""
+    dismiss_new_shop_guide_overlay(page)
+    step1 = page.locator("button:has-text('发布店铺'):visible, a:has-text('发布店铺'):visible, span:has-text('发布店铺'):visible").first
+    if step1.count() > 0:
+        step1.click()
+        time.sleep(0.35)
+    step2 = page.locator(
+        ".J_publishNow:visible, .J_publishPage:visible, li:has-text('立即发布'):visible, "
+        "a:has-text('立即发布'):visible, button:has-text('立即发布'):visible"
+    ).first
+    if step2.count() == 0:
+        raise SafetyError("editor-publish-now-button-not-found")
+    step2.click()
+    time.sleep(0.45)
+    click_confirm_modal_if_present(page)
+    time.sleep(1.5)
+
+
+def set_list_sync_to_pc_switch(page, *, enabled: bool, captured_index_data: dict[str, Any] | None = None) -> bool:
+    """Toggle .jd-switch / .ant-switch on /jdm/smartshop/list and auto-confirm secondary popup modal (Calibrations 1 & 7)."""
+    wait_smartshop_list_ready(page, captured_index_data=captured_index_data)
+    toggled = bool(
+        page.evaluate(
+            """(wantOn) => {
+                const sw = document.querySelector('.jd-switch, .ant-switch, [role="switch"]');
+                if (!sw) return false;
+                const isOff = sw.hasAttribute('disabled') || sw.classList.contains('jd-switch-disabled') || sw.classList.contains('ant-switch-disabled');
+                if (isOff) return false;
+                const isChecked = sw.classList.contains('jd-switch-checked') || sw.classList.contains('ant-switch-checked') || sw.getAttribute('aria-checked') === 'true';
+                if (Boolean(isChecked) !== Boolean(wantOn)) {
+                    sw.click();
+                    return true;
+                }
+                return false;
+            }""",
+            bool(enabled),
+        )
+    )
+    if toggled:
+        time.sleep(0.4)
+        click_confirm_modal_if_present(page)
+    return toggled
 
 
 # ---------------------------------------------------------------------------
@@ -759,13 +1142,14 @@ def run_headless_probe(
 
     receipt: dict[str, Any] = {"ok": True, "targetPlatform": target_platform}
     if profile_dir is not None:
+        list_url = smartshop_list_url(target_platform)
         with SmartShopHeadlessSession(profile_dir, platform_kind=target_platform) as sess:
             receipt["flushReceipt"] = sess.flush_receipt
-            sess.page.goto(SMARTSHOP_LIST_URL, wait_until="domcontentloaded", timeout=25000)
+            sess.page.goto(list_url, wait_until="domcontentloaded", timeout=25000)
             access_pre = evaluate_smartshop_access(sess.page.url, explicit_pc_choice=pc_choice)
             if not access_pre["ok"]:
                 return {**receipt, **access_pre}
-            list_state = wait_smartshop_list_ready(sess.page)
+            list_state = wait_smartshop_list_ready(sess.page, captured_index_data=sess.index_page_data)
             access = evaluate_smartshop_access(sess.page.url, list_state.get("indexPageData"), explicit_pc_choice=pc_choice)
             receipt["listState"] = list_state
             receipt["access"] = access
@@ -796,18 +1180,23 @@ def run_headless_probe(
     return receipt
 
 
-def create_new_unpublished_draft(page, draft_title: str) -> str:
-    """Always create a brand-new unpublished draft on SmartShop list page; never overwrite active live page."""
-    wait_smartshop_list_ready(page)
+def create_new_unpublished_draft(page, draft_title: str, *, captured_index_data: dict[str, Any] | None = None) -> str:
+    """Always create a brand-new unpublished draft on /jdm/smartshop/list; never overwrite active live page."""
+    wait_smartshop_list_ready(page, captured_index_data=captured_index_data)
     new_btn = page.locator("button:has-text('新建页面'):visible, button:has-text('新建'):visible, a:has-text('新建页面'):visible").first
     if new_btn.count() == 0:
         raise SafetyError("smartshop-new-draft-button-not-found")
     with page.context.expect_page(timeout=8000) as maybe_popup:
         new_btn.click()
-        title_inp = page.locator("input[placeholder*='页面名称']:visible, .ant-modal input[type='text']:visible").first
+        title_inp = page.locator(
+            "input[placeholder*='页面名称']:visible, .jd-modal input[type='text']:visible, .ant-modal input[type='text']:visible"
+        ).first
         if title_inp.count() > 0:
             title_inp.fill(draft_title)
-            page.locator(".ant-modal button:has-text('确定'):visible, button:has-text('立即创建'):visible").last.click()
+            page.locator(
+                ".jd-modal button:has-text('确定'):visible, .ant-modal button:has-text('确定'):visible, "
+                "button:has-text('立即创建'):visible, .J_btnOK:visible"
+            ).last.click()
     try:
         editor_page = maybe_popup.value
         editor_page.wait_for_load_state("domcontentloaded", timeout=20000)
@@ -817,30 +1206,15 @@ def create_new_unpublished_draft(page, draft_title: str) -> str:
         return page.url
 
 
-def upload_file_to_gallery_and_select(page, panel, image_path: Path) -> None:
-    """Upload local verified slice into SmartShop gallery and select by exact filename stem (Pitfall 18)."""
-    upload_trigger = panel.locator(".J_uploadImg:visible, .J_selectImg:visible, button:has-text('选择图片'):visible").first
-    if upload_trigger.count() > 0:
-        upload_trigger.click()
-        time.sleep(0.4)
-    file_input = page.locator("input[type='file']").last
-    if file_input.count() > 0:
-        file_input.set_input_files(str(image_path))
-        time.sleep(0.8)
-    select_gallery_image_by_prefix(page, image_path.stem)
-
-
 def assemble_mobile_floors(page, floors: list[dict[str, Any]], slices_by_id: dict[str, dict[str, Any]]) -> None:
-    """Assemble mobile floors in reverse order with all #15-#20 DOM guards."""
+    """Assemble mobile floors in reverse order using calibrated .J_dragItem[data-tpl-id] & .cd-btn-ok.J_btnOK."""
     dismiss_new_shop_guide_overlay(page)
     visual_floors = [f for f in floors if f.get("moduleType") != "smart-products"]
     shelf_floors = [f for f in floors if f.get("moduleType") == "smart-products"]
 
-    # Pitfall 17: reverse-order drag of visual modules so top floor ends at index 0
     for floor in reversed(visual_floors):
         mod_type = floor.get("moduleType") or "hotspot"
-        label = "轮播" if mod_type == "carousel" else "热区"
-        box = scroll_left_module_into_viewport(page, label)
+        box = scroll_left_module_into_viewport(page, mod_type)
         page.mouse.move(box["x"], box["y"])
         page.mouse.down()
         page.mouse.move(720, 360, steps=8)
@@ -852,22 +1226,18 @@ def assemble_mobile_floors(page, floors: list[dict[str, Any]], slices_by_id: dic
             name_inp = panel.locator("input[placeholder*='模块名称'], input[name*='name']")
             if name_inp.count() > 0:
                 fill_config_input_with_events(panel, "input[placeholder*='模块名称'], input[name*='name']", floor["role"][:12])
-        # Hide bottom margin for seamless 0px floor stitching
-        panel.evaluate(
-            """(root) => {
-                root.querySelectorAll('input[type="checkbox"], .ant-checkbox-input').forEach(cb => {
-                    const txt = ((cb.closest('label, .config-row') || {}).textContent || '');
-                    if (/隐藏下边距|无边距|无缝/.test(txt) && !cb.checked) cb.click();
-                });
-            }"""
-        )
-        slice_id = str(floor.get("sliceId") or "")
-        if slice_id and slice_id in slices_by_id:
-            sinfo = slices_by_id[slice_id]
+        hide_floor_bottom_margin(panel)
+
+        slice_ids = floor.get("sliceIds") or ([floor["sliceId"]] if floor.get("sliceId") else [])
+        for idx, raw_sid in enumerate(slice_ids):
+            sid = str(raw_sid)
+            if sid not in slices_by_id:
+                continue
+            sinfo = slices_by_id[sid]
             spath = Path(sinfo["path"])
-            if mod_type == "hotspot":
+            if mod_type == "hotspot" and idx == 0:
                 clear_existing_hotspot_images(panel)
-            upload_file_to_gallery_and_select(page, panel, spath)
+            upload_file_to_gallery_and_select(page, panel, spath, add_carousel_frame=(mod_type == "carousel" and idx > 0))
             hotspots = sinfo.get("hotspots") or floor.get("hotspots") or []
             if mod_type == "hotspot" and hotspots:
                 open_hotspot_editor_and_draw_zones(
@@ -877,57 +1247,64 @@ def assemble_mobile_floors(page, floors: list[dict[str, Any]], slices_by_id: dic
                     source_width=int(sinfo.get("width") or MOBILE_SLICE_WIDTH),
                     source_height=int(sinfo.get("height") or 800),
                 )
+            elif mod_type == "carousel" and hotspots:
+                link_trig = panel.locator(".J_openUrlCenter:visible, .J_linkBtn:visible").last
+                if link_trig.count() > 0:
+                    open_link_tool_with_retry(page, link_trig, retries=3)
+                    bind_sku_in_cd_link_tool(page, _extract_sku_id_for_link(hotspots[0]))
+        save_current_floor_panel(panel)
 
     for shelf in shelf_floors:
-        title = validate_smart_shelf_title(shelf.get("title") or "本店热销精选")
-        box = scroll_left_module_into_viewport(page, "智能商品")
+        box = scroll_left_module_into_viewport(page, "smart-products")
         page.mouse.move(box["x"], box["y"])
         page.mouse.down()
         page.mouse.move(720, 680, steps=8)
         page.mouse.up()
         time.sleep(0.5)
         panel = active_config_panel(page)
-        title_inp = panel.locator("input[placeholder*='标题'], input[type='text']")
-        if title_inp.count() > 0:
-            fill_config_input_with_events(panel, "input[placeholder*='标题'], input[type='text']", title)
+        configure_smart_products_manual_skus(
+            page,
+            panel,
+            shelf.get("title") or "本店热销精选",
+            shelf.get("skuIds") or [],
+        )
 
 
 def assemble_pc_1920_floors(page, floors: list[dict[str, Any]], slices_by_id: dict[str, dict[str, Any]], *, nav_color: str | None = None) -> None:
-    """Assemble 1920px independent PC floors with all #21-#24 DOM guards."""
+    """Assemble 1920px independent PC floors via .cd-module-form-wrap.show & input[data-action='_replaseImg'] (Calibration 6)."""
     dismiss_new_shop_guide_overlay(page)
     if nav_color:
         pc_set_nav_color_and_close_picker(page, nav_color)
     for floor in floors:
-        inst_id = str(floor.get("instanceId") or "").strip()
-        if inst_id:
-            pc_select_floor_by_instance_id(page, inst_id)
-        panel = active_config_panel(page)
+        target_key = str(floor.get("floorId") or floor.get("instanceId") or "").strip()
+        panel = pc_open_floor_config_modal(page, target_key) if target_key else active_pc_config_panel(page)
         pc_enforce_1920_zero_gap(panel)
         slice_id = str(floor.get("sliceId") or "")
         if slice_id and slice_id in slices_by_id:
             sinfo = slices_by_id[slice_id]
             spath = Path(sinfo["path"])
-            file_input = page.locator("input[type='file']").last
-            if file_input.count() > 0:
-                file_input.set_input_files(str(spath))
-                time.sleep(0.8)
-            pc_replace_or_upload_single_image(page, panel, spath.stem)
+            pc_replace_or_upload_single_image(page, panel, spath)
             hotspots = sinfo.get("hotspots") or floor.get("hotspots") or []
             s_height = int(sinfo.get("height") or 600)
+            is_shop_sign = bool(floor.get("isShopSign") or s_height <= 160)
             if hotspots:
+                if is_shop_sign:
+                    pc_switch_shop_sign_to_hotspot_tab(panel)
                 open_hotspot_editor_and_draw_zones(
                     page,
                     panel,
                     hotspots,
                     source_width=int(sinfo.get("width") or PC_SLICE_WIDTH),
                     source_height=s_height,
-                    ultra_flat_banner=(s_height <= 160),
+                    ultra_flat_banner=is_shop_sign,
                 )
+        save_current_floor_panel(panel)
 
 
 def build_unpublished_draft_headless(*, run_dir: Path, profile_dir: Path, spec: dict[str, Any]) -> dict[str, Any]:
-    """Create brand-new unpublished draft, apply all 24 DOM guards, reload-verify, and create preview gate."""
+    """Create brand-new unpublished draft, apply all 24 calibrated DOM guards, reload-verify, and create preview gate."""
     platform_kind = str(spec.get("platform") or "mobile")
+    list_url = smartshop_list_url(platform_kind)
     shop = dict(spec.get("shop") or {})
     draft_title = str(spec.get("draftTitle") or f"黑灯智铺草稿-{int(time.time())}")
     out_dir = Path(run_dir) / "preview"
@@ -938,9 +1315,9 @@ def build_unpublished_draft_headless(*, run_dir: Path, profile_dir: Path, spec: 
         page = sess.page
         editor_url = str(spec.get("editorUrl") or "").strip()
         if not editor_url:
-            page.goto(SMARTSHOP_LIST_URL, wait_until="domcontentloaded", timeout=25000)
+            page.goto(list_url, wait_until="domcontentloaded", timeout=25000)
             assert_not_subaccount_blocked(page)
-            editor_url = create_new_unpublished_draft(page, draft_title)
+            editor_url = create_new_unpublished_draft(page, draft_title, captured_index_data=sess.index_page_data)
         page.goto(editor_url, wait_until="domcontentloaded", timeout=25000)
         assert_not_subaccount_blocked(page)
         floors = spec.get("floors") or []
@@ -948,11 +1325,16 @@ def build_unpublished_draft_headless(*, run_dir: Path, profile_dir: Path, spec: 
             assemble_pc_1920_floors(page, floors, slices_by_id, nav_color=spec.get("navColor"))
         else:
             assemble_mobile_floors(page, floors, slices_by_id)
-        reloaded = pin_smart_shelf_below_last_visual_floor_and_reload(page, expected_floor_count=max(1, len(floors)))
+        reloaded = reload_and_verify_floor_persistence(page, expected_floor_count=max(1, len(floors)))
+
+        preview_url = str(spec.get("previewUrl") or "").strip()
+        if preview_url:
+            page.goto(preview_url, wait_until="domcontentloaded", timeout=25000)
+            time.sleep(1.0)
         preview = export_official_preview_and_qr(page, out_dir)
 
-        page.goto(SMARTSHOP_LIST_URL, wait_until="domcontentloaded", timeout=25000)
-        wait_smartshop_list_ready(page)
+        page.goto(list_url, wait_until="domcontentloaded", timeout=25000)
+        wait_smartshop_list_ready(page, captured_index_data=sess.index_page_data)
         list_shot = out_dir / "unpublished-draft-list.png"
         page.screenshot(path=str(list_shot))
 
@@ -1004,23 +1386,28 @@ def publish_and_verify_dual_end_headless(
     want_sync_to_pc: bool,
     source_ref: str,
 ) -> dict[str, Any]:
-    """Execute confirmed headless publish + new-shop 3-step PC sync loop + anonymous buyer dual-end verification."""
+    """Execute confirmed 3-click headless publish + new-shop PC sync loop (with modal confirm) + buyer dual-end verify."""
     from playwright.sync_api import sync_playwright
 
     platform_kind = str(gate.get("platform") or "mobile")
+    list_url = smartshop_list_url(platform_kind)
     shop = dict(gate.get("shop") or {})
     shop_id = str(shop.get("shopId") or "")
     executed_steps: list[str] = []
 
     with SmartShopHeadlessSession(profile_dir, platform_kind=platform_kind) as sess:
         page = sess.page
-        page.goto(SMARTSHOP_LIST_URL, wait_until="domcontentloaded", timeout=25000)
-        wait_smartshop_list_ready(page)
+        page.goto(list_url, wait_until="domcontentloaded", timeout=25000)
+        wait_smartshop_list_ready(page, captured_index_data=sess.index_page_data)
         switch_disabled = bool(
             page.evaluate(
                 """() => {
-                    const sw = document.querySelector('[role="switch"], .ant-switch');
-                    return sw ? (sw.hasAttribute('disabled') || sw.classList.contains('ant-switch-disabled')) : false;
+                    const sw = document.querySelector('.jd-switch, .ant-switch, [role="switch"]');
+                    return sw ? (
+                        sw.hasAttribute('disabled') ||
+                        sw.classList.contains('jd-switch-disabled') ||
+                        sw.classList.contains('ant-switch-disabled')
+                    ) : false;
                 }"""
             )
         )
@@ -1032,44 +1419,26 @@ def publish_and_verify_dual_end_headless(
         )
         for step_name in sync_plan["steps"]:
             if "enable_sync_to_pc_switch" in step_name or "ensure_sync_to_pc_switch_on" in step_name:
-                page.goto(SMARTSHOP_LIST_URL, wait_until="domcontentloaded", timeout=25000)
-                wait_smartshop_list_ready(page)
-                page.evaluate(
-                    """() => {
-                        const sw = document.querySelector('[role="switch"], .ant-switch');
-                        if (sw && !sw.classList.contains('ant-switch-checked') && sw.getAttribute('aria-checked') !== 'true') {
-                            sw.click();
-                        }
-                    }"""
-                )
+                page.goto(list_url, wait_until="domcontentloaded", timeout=25000)
+                set_list_sync_to_pc_switch(page, enabled=True, captured_index_data=sess.index_page_data)
             elif "switch_off" in step_name:
-                page.goto(SMARTSHOP_LIST_URL, wait_until="domcontentloaded", timeout=25000)
-                wait_smartshop_list_ready(page)
-                page.evaluate(
-                    """() => {
-                        const sw = document.querySelector('[role="switch"], .ant-switch');
-                        if (sw && (sw.classList.contains('ant-switch-checked') || sw.getAttribute('aria-checked') === 'true')) {
-                            sw.click();
-                        }
-                    }"""
-                )
+                page.goto(list_url, wait_until="domcontentloaded", timeout=25000)
+                set_list_sync_to_pc_switch(page, enabled=False, captured_index_data=sess.index_page_data)
             elif "publish" in step_name:
                 editor_url = str(gate.get("editorUrl") or "").strip()
                 if editor_url:
                     page.goto(editor_url, wait_until="domcontentloaded", timeout=25000)
                 else:
-                    page.goto(SMARTSHOP_LIST_URL, wait_until="domcontentloaded", timeout=25000)
-                    wait_smartshop_list_ready(page)
-                    row_edit = page.locator(f"tr:has-text('{gate['draftTitle']}') a:has-text('装修'), tr:has-text('{gate['draftTitle']}') button:has-text('编辑')").first
+                    page.goto(list_url, wait_until="domcontentloaded", timeout=25000)
+                    wait_smartshop_list_ready(page, captured_index_data=sess.index_page_data)
+                    row_edit = page.locator(
+                        f"tr:has-text('{gate['draftTitle']}') a:has-text('装修'), "
+                        f"tr:has-text('{gate['draftTitle']}') button:has-text('编辑')"
+                    ).first
                     if row_edit.count() > 0:
                         row_edit.click()
                         page.wait_for_load_state("domcontentloaded", timeout=20000)
-                dismiss_new_shop_guide_overlay(page)
-                pub_btn = page.locator(".J_publishPage:visible, button:has-text('立即发布'):visible, button:has-text('发布'):visible").first
-                if pub_btn.count() == 0:
-                    raise SafetyError(f"publish-button-not-found:{step_name}")
-                pub_btn.click()
-                time.sleep(1.8)
+                trigger_editor_three_step_publish(page)
             executed_steps.append(step_name)
 
     buyer_verification = {}
