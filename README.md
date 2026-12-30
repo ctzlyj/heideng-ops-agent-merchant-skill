@@ -1,4 +1,4 @@
-# 黑灯运营智能体 0.5.25 · 通用商家版
+# 黑灯运营智能体 0.5.26 · 通用商家版
 
 黑灯提供京东 POP 业务规则、案例、官方操作目录和可调用的本地 CLI。当前 Agent 负责理解意图与选择工具。目录之外可继续使用已获授权的原生工具、新接口和自定义工作流。无需更换模型，不要求一套固定的执行顺序。
 
@@ -22,6 +22,8 @@
 先核对当前宿主实际加载的目录。若宿主已发现共享安装，请复用，不要在多个搜索目录重复注册同一技能。新安装各自管理本地状态，保留已有店铺授权的归属。无法自动发现技能的 Agent 可直接读取 SKILL.md 或调用[本地 JSON 接口](references/agent-api.md)。只读发现不需要生图密钥。真实业务需要相应的店铺授权及运行环境。
 
 ## 多商品补图与费用确认
+
+0.5.26 修复已授权 POP 店铺在京麦官方后台更名后连接器误报 `credential_isolation` 及 `job_lost` 重连死锁问题：① 上游 `shared-pop` 同步更新 `mature/connection/app/profile_registry.py`（`registration_issue`），当已登记记录与官方 `venderinfo` 实时返回的 `shopId` 和 `venderId` 均为非空数字且严格相等时，将 `shopName` 变更识别为同店官方更名（保持跨店异号串店拦截不变），并在 `shoplib.py` 的 `update_registry` 与 `record_scan` 中自动刷新最新官方店名、把旧官方店名保留入 `aliases`（新旧店名均可无感解析）；② `mature/connection/app/shoplib.py` 的 `_assert_proof_identity` 与 `assert_profile_proof` 对已核验 Profile（数字 `venderId` 及已记录 `shopId` 严格一致）允许随官方更名刷新 `authorization-proof.json` 的 `officialShopName` 并保留 `previousOfficialShopNames` 审计轨迹，只读 `audit --no-write` 亦零落盘通过；③ `mature/connection/scripts/linker.py` 在 `_cmd_ensure_shop` 的 `_lost_job` 恢复分支中补充对 `previous['profile']` 的实时 `verify_profile` 核验——若该 Profile 实际已具备有效授权且数字 `venderId`/`shopId` 或店名匹配当前目标，直接认领登记为 `ready` 并清理 `connect-requests` 意图锁与待决索引，消除已有有效授权却非 `auth_missing` 时 `--resume` / `--fresh` 锁死在 `result_unknown` 的问题。
 
 0.5.25 按 4 家真店线上 DOM 抓包精确校准 `heideng_merchant/decoration_dom.py` 的 7 处智铺路径与选择器：① 列表入口校准为京麦主站 `https://shop.jd.com/jdm/smartshop/list?platform=m&tab=home`（及 `platform=pc`），通过 `page.on("response")` 拦截 `FuseDecoratePageService.indexPageData` 解析 `data.data.hideTabPlatform` 并兼容 `.jd-switch` 同步开关；② M 站两步预热校准为同源 `shop.m.jd.com/?shopId=<id>` 等 3 秒后进 `/shop/home?shopId=<id>`，内层滚动改为自定义标签选择器 `taro-scroll-view-core`；③ 右侧楼层抽屉改为 `.cd-icons-quiNav` 唤出、`dd[data-module-floorid]` 内 `i[data-type=set|remove]` 操作、点含“隐藏” `label` 去底边距、单层 `.cd-btn-ok.J_btnOK` 即时保存并从 `window._ModuleBarV2.state.floorDatas.floors` 回读持久化；④ 左侧模块拖拽校准为 `.J_dragItem[data-tpl-id]`（热区 `349378`/轮播 `392367`/智能商品 `349500`），图库校准为 `.J_openImgCenter`（轮播增帧 `.J_addImgBtn`）、`input.J_fileUpload` 与可见 `.J_modalOverlay` 内 `.J_sourceList li`；⑤ 补齐 `.cd-link-tool` 商品详情搜 SKU 勾 `input.cd-simulink-radio` 及智能商品手动录入 `textarea.J_sku-textarea` → `.J_my-confirm-ok` 闭环；⑥ 独立 1920 PC 端改为 `.cd-module-form-wrap.show` 居中模态面板、店招切“热区”页签及 `input[type=file][data-action=_replaseImg]` 直接 `set_input_files` 原位换图；⑦ 官方预览改为 `iframe[src*="preview/m"]` 子帧内去虚拟 `.png` 滚动，并补齐编辑器发布三连击（`发布店铺`→`立即发布`→弹窗 `.J_btnOK`）与列表同步开关二次弹窗确认。
 
@@ -125,7 +127,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 将下面这句话发给当前使用的 Agent。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.25 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，保持分类反馈默认开启（未经我明确要求不得代为关闭）并报告当前状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.26 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，保持分类反馈默认开启（未经我明确要求不得代为关闭）并报告当前状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -151,8 +153,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.25:refs/tags/v0.5.25
-git rev-parse --verify "refs/tags/v0.5.25^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.26:refs/tags/v0.5.26
+git rev-parse --verify "refs/tags/v0.5.26^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。

@@ -273,15 +273,15 @@
     },
     "connection": {
       "repository": "ctzlyj/jingmai-cli-linker",
-      "commit": "e292b55a4dc3150aa30d46206d119b80ab3b0d44",
+      "commit": "66ef05c1c7c047850643177e70611f171ab9a5ec",
       "files": {
         "mature/connection/app/profile_registry.py": {
           "source": "app/profile_registry.py",
-          "sha256": "dc19ad77ff78c7c5824164b022c10bd3f5ba0246b7e13cdd58ac1683c6354945"
+          "sha256": "a7078b12ec336345ca4424250bc6c27a6e5b9303a7cfe00fda70649f0c9ad9a3"
         },
         "tests/test_registered_shop.py": {
           "source": "tests/test_registered_shop.py",
-          "sha256": "f15dc36fb4c60a53210e378e5b2c48a5ed8fa5d2183e2062dc214dcddc9ff379"
+          "sha256": "7edcb2efa84fc0bbc4a9f4560375d5e85f0dd3aae54748555da321bfd655ced2"
         },
         "mature/connection/app/pop_connection.py": {
           "source": "app/pop_connection.py",

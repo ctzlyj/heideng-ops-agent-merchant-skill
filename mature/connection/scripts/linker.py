@@ -536,6 +536,92 @@ def _prove_verified_empty_callback(pending):
     return no_evidence() and unbound() and _connector_job_absent(pending) and _cli_idle()
 
 
+def _settle_lost_pending(pending, outcome='verified-profile-reconciled'):
+    pop_connection.finish_pending(sl.linker_home(), pending)
+    job = pending.get('jobId')
+    if job:
+        current = pop_connection.pending_for(sl, job)
+        if current and not current.get('released'):
+            pop_connection._save(
+                pop_connection._job_record(sl.linker_home(), job),
+                dict(current, released=True, processRunning=False, outcome=outcome),
+            )
+        sl.clear_pending(job)
+
+
+def _claim_lost_profile(pending, query):
+    prev_prof = pending.get('profile')
+    if not isinstance(prev_prof, str) or prev_prof == 'default' or not sl.PROFILE_RE.fullmatch(prev_prof):
+        return None
+    if not (sl.profiles_dir() / f'{prev_prof}.json').is_file():
+        return None
+    try:
+        live_id = sl.verify_profile(prev_prof)
+    except sl.VerifyError:
+        return None
+    vid = str(live_id.get('venderId') or '')
+    sid = str(live_id.get('shopId') or '')
+    sname = (live_id.get('shopName') or '').strip()
+    if not (vid and vid.isascii() and vid.isdigit() and sid and sid.isascii() and sid.isdigit() and sname):
+        return None
+    if pending.get('venderId') and str(pending['venderId']) != vid:
+        return None
+    if pending.get('shopId') and str(pending['shopId']) != sid:
+        return None
+    if pending.get('confirmedShopName') and sname != pending['confirmedShopName']:
+        return None
+    q = (query or '').strip()
+    if q.isdigit():
+        target_ok = q in (vid, sid)
+    else:
+        target_ok = bool(
+            (pending.get('venderId') and str(pending['venderId']) == vid)
+            or (pending.get('shopId') and str(pending['shopId']) == sid)
+            or sl.name_matches(q, [sname])
+            or (pending.get('shopName') and q == (pending.get('query') or '').strip()
+                and sl.name_matches(pending['shopName'], [sname]))
+        )
+    if not target_ok:
+        return None
+    try:
+        proof = sl._proof_data()['profiles'].get(prev_prof)
+        if proof is not None:
+            if proof.get('status') == 'rejected':
+                return None
+            if proof.get('status') != 'verified' and proof.get('slotVerified') is not True:
+                from server import LoginJob, recover_owned_auth_slot
+                job_id = pending.get('jobId')
+                recovered = bool(job_id) and recover_owned_auth_slot(prev_prof, job_id)
+                if not recovered and job_id and proof.get('jobId') == job_id:
+                    login = LoginJob(prev_prof, proof.get('shopName') or '', proof.get('venderId') or '', defer_registry=True)
+                    login.proof_job_id = job_id
+                    login.require_exact_shop_name = proof.get('exactShopName') is True
+                    metadata = login._owned_status()
+                    if metadata is None or not login._owned_login_receipt(metadata):
+                        return None
+                    login._apply_owned_slot(live_id, metadata['tokenCredentialAccount'])
+        from heideng_merchant.mature_runtime import merchant_profile_directory
+        directory = merchant_profile_directory(pending.get('browserProfileDir'))
+        channel = pending.get('browserChannel')
+        extra = (
+            {'browserProfileDir': str(directory), 'browserChannel': channel}
+            if (directory and channel in ('chrome', 'msedge', 'chromium'))
+            else None
+        )
+        sl.update_registry(prev_prof, live_id, extra=extra)
+    except Exception:
+        return None
+    remember_shop(prev_prof, query, pending.get('shopName') or '', live_id)
+    entry = sl.load_registry()['profiles'].get(prev_prof, {})
+    _settle_lost_pending(pending)
+    return {
+        'ok': True,
+        'status': 'ready',
+        **sl._public(prev_prof, live_id, entry),
+        'browserShortcut': entry.get('browserShortcut', ''),
+    }
+
+
 def _release_if_empty(pending):
     if pop_connection.release_lost(sl,pending,lambda:_prove_empty(pending)):
         sl.clear_pending(pending['jobId'])
@@ -562,6 +648,10 @@ def _cmd_ensure_shop(a, wait_timeout=None):
                 and getattr(a,'resume',False) and not getattr(a,'fresh',False) and not getattr(a,'no_auth',False)
                 and not getattr(a,'confirmed_shop_name',None) and pending.get('authorizationRequestId')
                 and pending.get('outcome') not in ('callback_unknown','native_receipt_pending')):
+            if _lost_job(pending):
+                claimed = _claim_lost_profile(pending, a.shop)
+                if claimed is not None:
+                    return claimed
             if _release_if_empty(pending):
                 return dict(ok=True,status='released',stage='reconciled',profile=original,jobId=job_id,
                             retryAllowed=True,message='已核实原授权未完成且没有在途进程，旧请求已收尾。可继续同店连接。')
@@ -598,7 +688,19 @@ def _cmd_ensure_shop(a, wait_timeout=None):
             if checked.get('status')=='ready':
                 result=pop_connection.explicit_profile(sl,checked,requested,a.shop)
                 pop_connection.settle_ready(sl,result,a.shop,requested)
+                if result.get('status')=='ready':
+                    if result.get('profile')==previous.get('profile'):
+                        _settle_lost_pending(previous)
+                    elif not _release_if_empty(previous):
+                        claimed=_claim_lost_profile(previous,a.shop)
+                        if (claimed and str(claimed.get('venderId') or '')==str(result.get('venderId') or '')
+                                and str(claimed.get('shopId') or '')==str(result.get('shopId') or '')):
+                            _settle_lost_pending(previous)
                 return result
+            claimed=_claim_lost_profile(previous,a.shop)
+            if claimed is not None:
+                pop_connection.settle_ready(sl,claimed,a.shop,requested)
+                return claimed
             if not _release_if_empty(previous):
                 return dict(ok=False,status='paused',errorKind='result_unknown',jobId=previous.get('jobId'),
                             profile=previous.get('profile'),retryAllowed=False,

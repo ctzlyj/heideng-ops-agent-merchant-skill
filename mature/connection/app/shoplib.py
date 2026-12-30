@@ -22,7 +22,7 @@ import unicodedata
 from contextlib import contextmanager
 from contextvars import ContextVar
 from redaction import safe_text
-from profile_registry import registration_issue
+from profile_registry import registration_issue, same_official_ids
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -494,16 +494,37 @@ def assert_registered_identity(profile, identity):
             raise VerifyError('credential_isolation', issue)
 
 
+def _verified_proof_same_ids(proof, identity) -> bool:
+    if not isinstance(proof, dict) or not isinstance(identity, dict):
+        return False
+    if proof.get('status') != 'verified' or proof.get('slotVerified') is not True:
+        return False
+    vid = str(identity.get('venderId') or '')
+    sid = str(identity.get('shopId') or '')
+    p_vid = str(proof.get('venderId') or '')
+    p_sid = str(proof.get('shopId') or '')
+    if not (vid and vid.isascii() and vid.isdigit() and vid == p_vid
+            and sid and sid.isascii() and sid.isdigit()):
+        return False
+    if p_sid:
+        return p_sid.isascii() and p_sid.isdigit() and sid == p_sid
+    return True
+
+
 def _assert_proof_identity(proof, identity):
     shop_id = str(identity.get('shopId') or '')
     name = identity.get('shopName') or ''
+    same_verified_shop = _verified_proof_same_ids(proof, identity)
+    name_mismatch = False if same_verified_shop else (
+        (proof.get('officialShopName') and name != proof['officialShopName']) or
+        (proof.get('exactShopName') and name != proof.get('shopName')) or
+        (proof.get('shopName') and not name_matches(proof['shopName'], [name]))
+    )
     if (proof.get('status') == 'rejected' or proof.get('slotVerified') is not True or
             not shop_id.isascii() or not shop_id.isdigit() or not name or
             str(identity.get('venderId') or '') != proof.get('venderId') or
             (proof.get('shopId') and shop_id != str(proof['shopId'])) or
-            (proof.get('officialShopName') and name != proof['officialShopName']) or
-            (proof.get('exactShopName') and name != proof.get('shopName')) or
-            (proof.get('shopName') and not name_matches(proof['shopName'], [name]))):
+            name_mismatch):
         raise VerifyError('credential_isolation', '当前官方核店的商家 ID、店铺 ID 或店名与原授权证明不符。')
 
 
@@ -512,11 +533,17 @@ def assert_profile_proof(profile, identity, *, persist=True):
     proof = _proof_data()['profiles'].get(profile)
     if proof is None:
         return
+    if proof.get('status') != 'verified' and registry_path().exists():
+        registered = (read_json(registry_path()) or {}).get('profiles', {}).get(profile)
+        if (isinstance(registered, dict) and (registered.get('lastVerifiedAt') or registered.get('shopId'))
+                and registered.get('shopName') and str(registered['shopName']) != str(identity.get('shopName') or '')):
+            raise VerifyError('credential_isolation', '官方核店与原 Profile 的已登记身份不一致。')
     _check_profile_default(profile, proof)
     _assert_proof_identity(proof, identity)
     if proof.get('status') == 'verified' and proof.get('shopId') and proof.get('officialShopName'):
-        return
-    if not proof.get('shopId') and proof.get('nativeCompleted'):
+        if not persist or proof.get('officialShopName') == identity.get('shopName'):
+            return
+    if not proof.get('shopId') and proof.get('nativeCompleted') and proof.get('status') != 'verified':
         # A crash can leave just the native receipt and numeric slot on disk.
         # Both confirmations must come from this original profile before completing it.
         repeated = verify_profile(profile)
@@ -532,7 +559,14 @@ def assert_profile_proof(profile, identity, *, persist=True):
         if not current or current.get('jobId') != proof.get('jobId'):
             raise VerifyError('credential_isolation', '核验期间原授权任务已变化。')
         _assert_proof_identity(current, identity)
-        current.update(status='verified', shopId=str(identity['shopId']), officialShopName=identity['shopName'])
+        prev_official = (current.get('officialShopName') or '').strip()
+        new_official = identity['shopName']
+        if prev_official and prev_official != new_official:
+            history = list(current.get('previousOfficialShopNames') or [])
+            if prev_official not in history:
+                history.append(prev_official)
+            current['previousOfficialShopNames'] = history
+        current.update(status='verified', shopId=str(identity['shopId']), officialShopName=new_official)
         write_json(linker_home() / 'authorization-proof.json', data)
 
 
@@ -722,14 +756,31 @@ def save_registry(reg: dict) -> None:
     write_json(registry_path(), reg)
 
 
+def _apply_official_identity(entry: dict, ident: dict) -> None:
+    old_name = (entry.get("shopName") or "").strip()
+    new_name = (ident.get("shopName") or "").strip()
+    if old_name and new_name and old_name != new_name and same_official_ids(entry, ident):
+        aliases = [a for a in (entry.get("aliases") or []) if a and a != new_name]
+        if old_name not in aliases:
+            aliases.append(old_name)
+        entry["aliases"] = sorted(set(aliases))
+    elif new_name and entry.get("aliases"):
+        cleaned = sorted({a for a in entry["aliases"] if a and a != new_name})
+        if cleaned:
+            entry["aliases"] = cleaned
+        else:
+            entry.pop("aliases", None)
+    entry["shopName"] = new_name or entry.get("shopName", "")
+    entry["venderId"] = str(ident.get("venderId") or entry.get("venderId", ""))
+    entry["shopId"] = str(ident.get("shopId") or entry.get("shopId", ""))
+    entry["companyName"] = ident.get("companyName") or entry.get("companyName", "")
+
+
 def update_registry(profile: str, identity: dict, *, status: str = "ok", extra=None) -> None:
     assert_profile_proof(profile, identity)
     reg = load_registry()
     entry = reg["profiles"].setdefault(profile, {})
-    entry["shopName"] = identity.get("shopName") or entry.get("shopName", "")
-    entry["venderId"] = str(identity.get("venderId") or entry.get("venderId", ""))
-    entry["shopId"] = str(identity.get("shopId") or entry.get("shopId", ""))
-    entry["companyName"] = identity.get("companyName") or entry.get("companyName", "")
+    _apply_official_identity(entry, identity)
     entry["lastVerifiedAt"] = int(time.time() * 1000)
     entry.setdefault("linkedAt", entry["lastVerifiedAt"])
     entry["status"] = status
@@ -896,8 +947,10 @@ def _public(profile, identity, entry=None):
     }
 
 
-def scan_profiles(profiles, verify=verify_profile, workers: int = 6, *, persist=True):
+def scan_profiles(profiles, verify=None, workers: int = 6, *, persist=True):
     """并行实时只读校验；返回 {profile: {'identity':..} | {'error':kind,'message':..}}。"""
+    if verify is None:
+        verify = verify_profile
     results = {}
 
     def one(name):
@@ -923,10 +976,7 @@ def record_scan(results: dict) -> None:
         entry = reg["profiles"].setdefault(name, {})
         if "identity" in res:
             ident = res["identity"]
-            entry["shopName"] = ident.get("shopName") or entry.get("shopName", "")
-            entry["venderId"] = str(ident.get("venderId") or entry.get("venderId", ""))
-            entry["shopId"] = str(ident.get("shopId") or entry.get("shopId", ""))
-            entry["companyName"] = ident.get("companyName") or entry.get("companyName", "")
+            _apply_official_identity(entry, ident)
             entry["lastVerifiedAt"] = now
             entry["status"] = "ok"
             entry.pop("errorKind", None)
@@ -971,7 +1021,9 @@ def _only_unconnected_attempts(group, view, query, pending, records, verify):
     return True
 
 
-def resolve(query: str, verify=verify_profile, live_scan: bool = True) -> dict:
+def resolve(query: str, verify=None, live_scan: bool = True) -> dict:
+    if verify is None:
+        verify = verify_profile
     q = (query or "").strip()
     if not q:
         return _result("error", error="缺少店名或店铺 ID", query=q)
@@ -1081,7 +1133,9 @@ def resolve(query: str, verify=verify_profile, live_scan: bool = True) -> dict:
 
 # ---------------------------------------------------------------- audit
 
-def audit(verify=verify_profile, apply_aliases: bool = True) -> dict:
+def audit(verify=None, apply_aliases: bool = True) -> dict:
+    if verify is None:
+        verify = verify_profile
     names = list_disk_profiles()
     results = scan_profiles(names, verify, persist=apply_aliases)
     if apply_aliases:
