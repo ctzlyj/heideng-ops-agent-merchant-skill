@@ -197,11 +197,41 @@ class SmartShopHeadlessSession:
         self.close()
 
 
+def _launch_anonymous_headless_browser(playwright, platform_kind: str = "mobile"):
+    """Launch anonymous --headless=new Chromium with system Chrome/Edge channel fallback."""
+    opts = headless_launch_options(platform_kind, headless=True)
+    last_exc: Exception | None = None
+    for channel in ("chrome", "msedge", None):
+        kw: dict[str, Any] = {"headless": True, "args": opts["args"]}
+        if channel:
+            kw["channel"] = channel
+        try:
+            return playwright.chromium.launch(**kw)
+        except Exception as exc:
+            last_exc = exc
+            continue
+    if last_exc is not None:
+        raise last_exc
+    raise SafetyError("headless-browser-launch-failed")
+
+
 # ---------------------------------------------------------------------------
 # Pitfalls 4, 7, 9 & Calibration 1: Auth check, XHR indexPageData & .jd-switch
 # ---------------------------------------------------------------------------
+def _page_body_text_snippet(page) -> str:
+    try:
+        return str(page.evaluate("() => ((document.body && document.body.innerText) || '').slice(0, 1200)") or "")
+    except Exception:
+        return ""
+
+
+def probe_editor_write_permission(page) -> dict[str, Any]:
+    """Check both URL (noOperateAuth) and visible editor permission-denied banners."""
+    return evaluate_smartshop_access(page.url, page_text=_page_body_text_snippet(page))
+
+
 def assert_not_subaccount_blocked(page) -> None:
-    access = evaluate_smartshop_access(page.url)
+    access = probe_editor_write_permission(page)
     if not access["ok"]:
         raise SafetyError(access["nextAction"])
 
@@ -211,8 +241,9 @@ def wait_smartshop_list_ready(
     *,
     captured_index_data: dict[str, Any] | None = None,
     timeout_ms: int = 25000,
+    index_data_grace_ms: int = 2000,
 ) -> dict[str, Any]:
-    """Wait until /jdm/smartshop/list skeleton clears and rows + .jd-switch/.ant-switch mount (Calibration 1)."""
+    """Wait until /jdm/smartshop/list micro-frontend mounts real new-page button or rows+switches, ignoring outer Jingmai shell nav."""
     assert_not_subaccount_blocked(page)
     deadline = time.monotonic() + timeout_ms / 1000.0
     state: dict[str, Any] = {}
@@ -228,9 +259,10 @@ def wait_smartshop_list_ready(
                     return r.width > 8 && r.height > 8 && getComputedStyle(el).display !== 'none';
                 });
                 const rows = document.querySelectorAll('table tbody tr, .jd-table tbody tr, .decorate-list-item, .page-list-item').length;
-                const buttons = Array.from(document.querySelectorAll('button, a')).filter(el => {
+                const newPageButtons = Array.from(document.querySelectorAll('button, a')).filter(el => {
                     const t = (el.textContent || '').trim();
-                    return /新建|创建|装修|编辑/.test(t) && el.getBoundingClientRect().width > 0;
+                    const r = el.getBoundingClientRect();
+                    return /新建页面|创建页面|新建首页|新建草稿/.test(t) && r.width > 0 && r.height > 0;
                 }).length;
                 const switches = document.querySelectorAll('.jd-switch, .ant-switch, [role="switch"], input[type="checkbox"]').length;
                 const svc = window.FuseDecoratePageService || window.__INITIAL_STATE__ || {};
@@ -239,10 +271,11 @@ def wait_smartshop_list_ready(
                     ? {hideTabPlatform: Boolean(idx.hideTabPlatform)}
                     : {};
                 return {
-                    ready: !skeletonVisible && (rows > 0 || buttons > 0),
+                    ready: !skeletonVisible && (newPageButtons > 0 || (rows > 0 && switches > 0)),
                     skeletonVisible,
                     rows,
-                    buttons,
+                    buttons: newPageButtons,
+                    newPageButtons,
                     switches,
                     indexPageData: fallbackIdx,
                 };
@@ -251,6 +284,14 @@ def wait_smartshop_list_ready(
         if captured_index_data and "hideTabPlatform" in captured_index_data:
             state["indexPageData"] = {"hideTabPlatform": bool(captured_index_data["hideTabPlatform"])}
         if state.get("ready"):
+            if captured_index_data is not None and "hideTabPlatform" not in state.get("indexPageData", {}):
+                grace_end = min(deadline, time.monotonic() + max(0.0, index_data_grace_ms / 1000.0))
+                while time.monotonic() < grace_end:
+                    drain_index_page_data(page, captured_index_data)
+                    if "hideTabPlatform" in captured_index_data:
+                        state["indexPageData"] = {"hideTabPlatform": bool(captured_index_data["hideTabPlatform"])}
+                        break
+                    time.sleep(0.2)
             return state
         time.sleep(0.35)
     raise SafetyError("smartshop-list-skeleton-timeout")
@@ -263,8 +304,7 @@ def capture_benchmark_msite(playwright, shop_id: str, output_dir: Path, *, warmu
     """Capture real mobile M-site via same-origin shop.m warm-up + <taro-scroll-view-core> dual scroll (Calibration 2)."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    opts = headless_launch_options("mobile", headless=True)
-    browser = playwright.chromium.launch(headless=True, args=opts["args"])
+    browser = _launch_anonymous_headless_browser(playwright, "mobile")
     try:
         context = browser.new_context(
             user_agent=IPHONE_UA,
@@ -331,8 +371,7 @@ def capture_benchmark_pc(playwright, shop_id: str, output_dir: Path) -> dict[str
     """Capture 1920px PC benchmark shop ONLY when decorating target independent 1920px PC."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    opts = headless_launch_options("pc-1920", headless=True)
-    browser = playwright.chromium.launch(headless=True, args=opts["args"])
+    browser = _launch_anonymous_headless_browser(playwright, "pc-1920")
     try:
         context = browser.new_context(viewport={"width": 1920, "height": 1080})
         page = context.new_page()
@@ -364,10 +403,9 @@ def render_html_slices_headless(run_dir: Path, html_slices: list[dict[str, Any]]
 
     out_dir = Path(run_dir) / "slices"
     out_dir.mkdir(parents=True, exist_ok=True)
-    opts = headless_launch_options("pc-1920", headless=True)
     results: list[dict[str, Any]] = []
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True, args=opts["args"])
+        browser = _launch_anonymous_headless_browser(pw, "pc-1920")
         try:
             for spec in html_slices:
                 slice_id = str(spec["sliceId"])
@@ -595,22 +633,58 @@ def active_pc_config_panel(page):
     return page.locator(".J_moduleConfigContainer:visible").last
 
 
-def hide_floor_bottom_margin(panel) -> bool:
-    """Click label containing '隐藏' inside floor config panel for seamless 0px floor stitching (Calibration 3)."""
+def clear_default_placeholder_floors(page, *, max_removals: int = 12) -> int:
+    """Remove removable default blank placeholder modules on brand-new drafts before assembling floors."""
+    ensure_floor_drawer_open(page)
+    removed = 0
+    for _ in range(max_removals):
+        did_remove = bool(
+            page.evaluate(
+                """() => {
+                    const rows = Array.from(document.querySelectorAll('.J_layoutModule dd[data-module-floorid]'));
+                    for (const dd of rows) {
+                        const rm = dd.querySelector('i[data-type="remove"]');
+                        if (rm) {
+                            rm.click();
+                            return true;
+                        }
+                    }
+                    return false;
+                }"""
+            )
+        )
+        if not did_remove:
+            break
+        removed += 1
+        time.sleep(0.25)
+        click_confirm_modal_if_present(page)
+    return removed
+
+
+def hide_floor_bottom_margin(panel, *, hide_all_margins: bool = True) -> bool:
+    """Click all '隐藏' labels (bottom margin, left/right margin, corner radius) for 0px seamless stitching."""
     return bool(
         panel.evaluate(
-            """(root) => {
-                const labels = Array.from(root.querySelectorAll('label'));
-                const hit = labels.find(l => /隐藏/.test((l.textContent || '').trim()));
-                if (!hit) return false;
-                const inp = hit.querySelector('input[type="checkbox"], input[type="radio"]');
-                if (inp) {
-                    if (!inp.checked) hit.click();
-                    return true;
+            """(root, all) => {
+                const labels = Array.from(root.querySelectorAll('label')).filter(
+                    l => /隐藏/.test((l.textContent || '').trim())
+                );
+                if (!labels.length) return false;
+                const targets = all ? labels : [labels[0]];
+                let clicked = false;
+                for (const hit of targets) {
+                    const inp = hit.querySelector('input[type="checkbox"], input[type="radio"]');
+                    if (inp) {
+                        if (!inp.checked) hit.click();
+                        clicked = true;
+                    } else {
+                        hit.click();
+                        clicked = true;
+                    }
                 }
-                hit.click();
-                return true;
-            }"""
+                return clicked;
+            }""",
+            bool(hide_all_margins),
         )
     )
 
@@ -670,7 +744,7 @@ def wait_modal_overlays_cleared(page, *, timeout_ms: int = 10000) -> None:
 
 
 def select_gallery_image_by_prefix(page, filename_prefix: str, *, timeout_ms: int = 20000) -> None:
-    """Match .J_modalOverlay:visible .J_sourceList li by filename_prefix and click .J_btnOK (Calibration 4)."""
+    """Match .J_modalOverlay:visible .J_sourceList li / .J_sourceInfo[data-name] and click .J_sourceEnsureBtn / .J_btnOK."""
     prefix = str(filename_prefix).strip()
     if not prefix:
         raise ValueError("filename_prefix 不能为空")
@@ -688,14 +762,17 @@ def select_gallery_image_by_prefix(page, filename_prefix: str, *, timeout_ms: in
                     for (const root of roots) {
                         const items = Array.from(root.querySelectorAll('.J_sourceList li, .J_picList li'));
                         const hit = items.find(li => {
-                            const text = (li.textContent || '') + ' ' + (li.getAttribute('title') || '') + ' ' +
-                                         Array.from(li.querySelectorAll('[title],[alt]')).map(
-                                             n => (n.getAttribute('title') || '') + ' ' + (n.getAttribute('alt') || '')
-                                         ).join(' ');
+                            const info = li.querySelector('.J_sourceInfo');
+                            const dataName = (info && info.getAttribute('data-name')) || li.getAttribute('data-name') || '';
+                            const attrs = Array.from(li.querySelectorAll('[title],[alt],[data-name]')).map(
+                                n => (n.getAttribute('data-name') || '') + ' ' + (n.getAttribute('title') || '') + ' ' + (n.getAttribute('alt') || '')
+                            ).join(' ');
+                            const text = dataName + ' ' + (li.textContent || '') + ' ' + (li.getAttribute('title') || '') + ' ' + attrs;
                             return text.includes(pfx);
                         });
                         if (hit) {
-                            hit.click();
+                            const clickTarget = hit.querySelector('.J_sourceInfo') || hit;
+                            clickTarget.click();
                             return true;
                         }
                     }
@@ -709,8 +786,16 @@ def select_gallery_image_by_prefix(page, filename_prefix: str, *, timeout_ms: in
         time.sleep(0.35)
     if not matched:
         raise SafetyError(f"gallery-image-prefix-not-found:{prefix}")
-    confirm_btn = page.locator(".J_modalOverlay:visible .J_btnOK:visible, .J_modalOverlay:visible .cd-btn-ok.J_btnOK:visible").last
-    confirm_btn.click()
+    ensure_btn = page.locator(
+        ".J_modalOverlay:visible a.cd-btn-ok.J_sourceEnsureBtn:visible, "
+        ".J_modalOverlay:visible .J_sourceEnsureBtn:visible, "
+        ".J_sourceEnsureBtn:visible"
+    ).last
+    if ensure_btn.count() > 0:
+        ensure_btn.click()
+    else:
+        confirm_btn = page.locator(".J_modalOverlay:visible .J_btnOK:visible, .J_modalOverlay:visible .cd-btn-ok.J_btnOK:visible").last
+        confirm_btn.click()
     wait_modal_overlays_cleared(page)
 
 
@@ -755,12 +840,14 @@ def _extract_sku_id_for_link(hotspot: dict[str, Any]) -> str:
 
 
 def bind_sku_in_cd_link_tool(page, sku_id: str) -> None:
-    """Bind SKU inside .cd-link-tool: 商品详情 tab -> input.J_searchInput -> input.cd-simulink-radio -> confirm (Calibration 5)."""
+    """Bind SKU inside .cd-link-tool: label/tab '商品详情' -> J_searchInput -> target SKU row cd-simulink-radio -> confirm."""
     sku = str(sku_id).strip()
     if not sku.isdecimal():
         raise ValueError(f"无效的 SKU 编号：{sku_id}")
     tool = page.locator(".cd-link-tool:visible").last
-    tab = tool.locator("li:has-text('商品详情'), a:has-text('商品详情'), span:has-text('商品详情')").first
+    tab = tool.locator(
+        "label:has-text('商品详情'), li:has-text('商品详情'), a:has-text('商品详情'), span:has-text('商品详情')"
+    ).first
     if tab.count() > 0:
         tab.click()
         time.sleep(0.25)
@@ -773,11 +860,23 @@ def bind_sku_in_cd_link_tool(page, sku_id: str) -> None:
     deadline = time.monotonic() + 10.0
     radio_checked = False
     while time.monotonic() < deadline:
-        radio = tool.locator("input.cd-simulink-radio").first
-        if radio.count() > 0:
-            radio.click()
-            radio_checked = True
-            break
+        row_items = tool.locator("tr, li, .cd-simulink-item").filter(has=page.locator("input.cd-simulink-radio"))
+        if row_items.count() > 0:
+            target_row = row_items.filter(has_text=sku).first
+            if target_row.count() == 0:
+                target_row = tool.locator(
+                    f"tr[data-sku='{sku}'], li[data-sku='{sku}'], .cd-simulink-item[data-sku='{sku}']"
+                ).filter(has=page.locator("input.cd-simulink-radio")).first
+            if target_row.count() > 0:
+                target_row.locator("input.cd-simulink-radio").first.click()
+                radio_checked = True
+                break
+        else:
+            radio = tool.locator("input.cd-simulink-radio").first
+            if radio.count() > 0:
+                radio.click()
+                radio_checked = True
+                break
         time.sleep(0.25)
     if not radio_checked:
         raise SafetyError(f"cd-link-tool-sku-radio-not-found:{sku}")
@@ -787,7 +886,7 @@ def bind_sku_in_cd_link_tool(page, sku_id: str) -> None:
 
 
 def configure_smart_products_manual_skus(page, panel, title: str, sku_ids: list[str]) -> None:
-    """Configure 智能商品: <=7-char title + 手动录入商品 -> .J_edit-item -> SKU录入 -> textarea.J_sku-textarea -> .J_my-confirm-ok (Calibration 5)."""
+    """Configure 智能商品 supporting both brand-new 新建商品组 direct modal & existing .J_edit-item comma-SKU flow."""
     valid_title = validate_smart_shelf_title(title)
     clean_skus = [str(s).strip() for s in (sku_ids or []) if str(s).strip().isdecimal()]
     if not clean_skus:
@@ -800,15 +899,35 @@ def configure_smart_products_manual_skus(page, panel, title: str, sku_ids: list[
     manual_opt = panel.locator("label:has-text('手动录入商品'), span:has-text('手动录入商品')").first
     if manual_opt.count() > 0:
         manual_opt.click()
-        time.sleep(0.25)
+        time.sleep(0.35)
 
-    edit_btn = panel.locator(".J_edit-item:visible").first
-    if edit_btn.count() == 0:
-        raise SafetyError("smart-products-J_edit-item-not-found")
-    edit_btn.click()
-    time.sleep(0.4)
+    # Brand-new smart-products module pops 新建商品组 modal directly (with '添加商品' button);
+    # existing modules open via .J_edit-item.
+    modal_open = page.locator(
+        ".J_modalOverlay:visible button:has-text('添加商品'), .J_modalOverlay:visible a:has-text('添加商品'), "
+        "textarea.J_sku-textarea:visible, .J_modalOverlay:visible .J_my-confirm-ok"
+    ).count() > 0
+    if not modal_open:
+        edit_btn = panel.locator(".J_edit-item:visible").first
+        if edit_btn.count() == 0:
+            raise SafetyError("smart-products-J_edit-item-not-found")
+        edit_btn.click()
+        time.sleep(0.4)
 
-    sku_tab = page.locator("li:has-text('SKU录入'):visible, a:has-text('SKU录入'):visible, span:has-text('SKU录入'):visible").last
+    add_prod_btn = page.locator(
+        ".J_modalOverlay:visible button:has-text('添加商品'):visible, "
+        ".J_modalOverlay:visible a:has-text('添加商品'):visible, "
+        "button:has-text('添加商品'):visible"
+    ).last
+    if add_prod_btn.count() > 0 and page.locator("textarea.J_sku-textarea:visible").count() == 0:
+        add_prod_btn.click()
+        time.sleep(0.35)
+
+    sku_tab = page.locator(
+        "li:has-text('SKU ID录入'):visible, a:has-text('SKU ID录入'):visible, span:has-text('SKU ID录入'):visible, "
+        "label:has-text('SKU ID录入'):visible, "
+        "li:has-text('SKU录入'):visible, a:has-text('SKU录入'):visible, span:has-text('SKU录入'):visible"
+    ).last
     if sku_tab.count() > 0:
         sku_tab.click()
         time.sleep(0.25)
@@ -816,11 +935,18 @@ def configure_smart_products_manual_skus(page, panel, title: str, sku_ids: list[
     sku_box = page.locator("textarea.J_sku-textarea:visible").last
     if sku_box.count() == 0:
         raise SafetyError("smart-products-J_sku-textarea-not-found")
-    sku_box.fill("\n".join(clean_skus))
+    sku_box.fill(",".join(clean_skus))
+
+    add_sku_btn = page.locator(".J_add-sku:visible").last
+    if add_sku_btn.count() > 0:
+        add_sku_btn.click()
+        time.sleep(0.4)
+
     submit_btn = page.locator(
-        ".J_modalOverlay:visible button:has-text('提交'), .J_modalOverlay:visible a:has-text('提交'), "
-        ".J_modalOverlay:visible button:has-text('查询'), .J_modalOverlay:visible .J_submitSku"
-    ).first
+        ".J_submit:visible, "
+        ".J_modalOverlay:visible button:has-text('提交'):visible, .J_modalOverlay:visible a:has-text('提交'):visible, "
+        ".J_modalOverlay:visible button:has-text('查询'):visible, .J_modalOverlay:visible .J_submitSku:visible"
+    ).last
     if submit_btn.count() > 0:
         submit_btn.click()
         time.sleep(0.5)
@@ -831,6 +957,58 @@ def configure_smart_products_manual_skus(page, panel, title: str, sku_ids: list[
     confirm_ok.click()
     wait_modal_overlays_cleared(page)
     save_current_floor_panel(panel)
+
+
+def remove_sku_from_smart_products_group(page, panel, sku_id: str) -> dict[str, Any]:
+    """Delete a single SKU inside a saved smart-products group modal, confirming non-button popup and asserting count drop."""
+    sku = str(sku_id).strip()
+    if not sku.isdecimal():
+        raise ValueError(f"无效的 SKU 编号：{sku_id}")
+    if page.locator(".J_modalOverlay:visible .J_my-confirm-ok:visible").count() == 0:
+        edit_btn = panel.locator(".J_edit-item:visible").first
+        if edit_btn.count() == 0:
+            raise SafetyError("smart-products-J_edit-item-not-found")
+        edit_btn.click()
+        time.sleep(0.4)
+
+    modal = page.locator(".J_modalOverlay:visible").last
+    row_sel = "tbody tr, .sku-item, li[data-sku]"
+    before_count = modal.locator(row_sel).count()
+    target_row = modal.locator(f"tr:has-text('{sku}'), [data-sku='{sku}']").first
+    if target_row.count() == 0:
+        raise SafetyError(f"smart-products-sku-row-not-found:{sku}")
+    del_btn = target_row.locator(".J_del-sku, [data-action='delete'], a:has-text('删除'), span:has-text('删除'), button:has-text('删除')").first
+    if del_btn.count() == 0:
+        raise SafetyError(f"smart-products-sku-delete-trigger-not-found:{sku}")
+    del_btn.click()
+    time.sleep(0.3)
+
+    # Confirm non-button secondary confirmation popup ("确定删除吗？")
+    page.evaluate(
+        """() => {
+            const nodes = Array.from(document.querySelectorAll('a, button, span, div')).filter(el => {
+                if (el.children.length > 0) return false;
+                const t = (el.textContent || '').trim();
+                const s = getComputedStyle(el);
+                const r = el.getBoundingClientRect();
+                return t === '确定' && s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+            });
+            const hit = nodes[nodes.length - 1];
+            if (hit) hit.click();
+        }"""
+    )
+    time.sleep(0.35)
+    after_count = modal.locator(row_sel).count()
+    if before_count > 0 and after_count >= before_count:
+        raise SafetyError(f"smart-products-sku-delete-count-unchanged:before={before_count},after={after_count}")
+
+    confirm_ok = page.locator(".J_my-confirm-ok:visible").last
+    if confirm_ok.count() == 0:
+        raise SafetyError("smart-products-J_my-confirm-ok-not-found")
+    confirm_ok.click()
+    wait_modal_overlays_cleared(page)
+    save_current_floor_panel(panel)
+    return {"ok": True, "removedSku": sku, "beforeCount": before_count, "afterCount": after_count}
 
 
 def open_hotspot_editor_and_draw_zones(
@@ -997,16 +1175,19 @@ def pc_enforce_1920_zero_gap(panel) -> None:
 # Pitfall 20 + Calibration 7: Official preview child iframe[src*="preview/m"] & 3-click publish
 # ---------------------------------------------------------------------------
 def resolve_mobile_preview_frame(page):
-    """Locate nested mobile simulator iframe whose src contains 'preview/m', falling back to main frame (Calibration 7)."""
+    """Locate nested mobile simulator child iframe (/preview/m?), strictly excluding main_frame modular-preview shell."""
     for frame in page.frames:
-        if "preview/m" in str(frame.url or "").lower():
+        if frame == page.main_frame:
+            continue
+        f_url = str(frame.url or "").lower()
+        if "/preview/m?" in f_url or ("/preview/m" in f_url and "modular-preview" not in f_url):
             return frame
-    iframe_el = page.locator('iframe[src*="preview/m"]').first
+    iframe_el = page.locator('iframe[src*="/preview/m?"], iframe[src*="/preview/m"]').first
     if iframe_el.count() > 0:
         handle = iframe_el.element_handle()
         if handle is not None:
             content = handle.content_frame()
-            if content is not None:
+            if content is not None and content != page.main_frame:
                 return content
     return page.main_frame
 
@@ -1083,15 +1264,23 @@ def click_confirm_modal_if_present(page) -> bool:
 
 
 def trigger_editor_three_step_publish(page) -> None:
-    """Execute SmartShop editor 3-click publish: 发布店铺 -> 立即发布 -> modal .J_btnOK confirm (Calibration 7)."""
+    """Execute SmartShop editor 3-click publish: hover+click div.J_publishShop -> 立即发布 -> modal .J_btnOK confirm."""
     dismiss_new_shop_guide_overlay(page)
-    step1 = page.locator("button:has-text('发布店铺'):visible, a:has-text('发布店铺'):visible, span:has-text('发布店铺'):visible").first
+    step1 = page.locator(
+        ".J_publishShop:visible, div:has-text('发布店铺'):visible, "
+        "button:has-text('发布店铺'):visible, a:has-text('发布店铺'):visible, span:has-text('发布店铺'):visible"
+    ).first
     if step1.count() > 0:
+        try:
+            step1.hover()
+            time.sleep(0.2)
+        except Exception:
+            pass
         step1.click()
         time.sleep(0.35)
     step2 = page.locator(
         ".J_publishNow:visible, .J_publishPage:visible, li:has-text('立即发布'):visible, "
-        "a:has-text('立即发布'):visible, button:has-text('立即发布'):visible"
+        "div:has-text('立即发布'):visible, a:has-text('立即发布'):visible, button:has-text('立即发布'):visible"
     ).first
     if step2.count() == 0:
         raise SafetyError("editor-publish-now-button-not-found")
@@ -1150,7 +1339,38 @@ def run_headless_probe(
             if not access_pre["ok"]:
                 return {**receipt, **access_pre}
             list_state = wait_smartshop_list_ready(sess.page, captured_index_data=sess.index_page_data)
-            access = evaluate_smartshop_access(sess.page.url, list_state.get("indexPageData"), explicit_pc_choice=pc_choice)
+            access = evaluate_smartshop_access(
+                sess.page.url,
+                list_state.get("indexPageData"),
+                explicit_pc_choice=pc_choice,
+                page_text=_page_body_text_snippet(sess.page),
+            )
+            # Read-only check: sub-accounts may open /list yet redirect to noOperateAuth only upon opening editor
+            if access.get("ok"):
+                edit_entry = sess.page.locator(
+                    "table tbody tr a:has-text('装修'):visible, .jd-table tbody tr a:has-text('装修'):visible, "
+                    "table tbody tr button:has-text('装修'):visible, .decorate-list-item a:has-text('装修'):visible"
+                ).first
+                if edit_entry.count() > 0:
+                    probed_page = None
+                    try:
+                        with sess.context.expect_page(timeout=6000) as popup_info:
+                            edit_entry.click()
+                        probed_page = popup_info.value
+                        probed_page.wait_for_load_state("domcontentloaded", timeout=15000)
+                        time.sleep(0.6)
+                        editor_perm = probe_editor_write_permission(probed_page)
+                    except Exception:
+                        time.sleep(0.6)
+                        editor_perm = probe_editor_write_permission(sess.page)
+                    finally:
+                        if probed_page is not None:
+                            try:
+                                probed_page.close()
+                            except Exception:
+                                pass
+                    if not editor_perm.get("ok"):
+                        access = editor_perm
             receipt["listState"] = list_state
             receipt["access"] = access
             receipt["ok"] = bool(access.get("ok"))
@@ -1162,8 +1382,7 @@ def run_headless_probe(
             binfo = plan["benchmark"]
             shop_id = binfo.get("shopId")
             if binfo.get("needsItemPageLookup") and binfo.get("itemUrl"):
-                opts = headless_launch_options("mobile", headless=True)
-                br = pw.chromium.launch(headless=True, args=opts["args"])
+                br = _launch_anonymous_headless_browser(pw, "mobile")
                 try:
                     pg = br.new_page(user_agent=IPHONE_UA)
                     pg.goto(binfo["itemUrl"], wait_until="domcontentloaded", timeout=20000)
@@ -1181,34 +1400,90 @@ def run_headless_probe(
 
 
 def create_new_unpublished_draft(page, draft_title: str, *, captured_index_data: dict[str, Any] | None = None) -> str:
-    """Always create a brand-new unpublished draft on /jdm/smartshop/list; never overwrite active live page."""
+    """Always create a brand-new unpublished draft on /jdm/smartshop/list and enter its editor; never overwrite live page."""
     wait_smartshop_list_ready(page, captured_index_data=captured_index_data)
-    new_btn = page.locator("button:has-text('新建页面'):visible, button:has-text('新建'):visible, a:has-text('新建页面'):visible").first
+    new_btn = page.locator("button:has-text('新建页面'):visible, a:has-text('新建页面'):visible, button:has-text('新建'):visible").first
     if new_btn.count() == 0:
         raise SafetyError("smartshop-new-draft-button-not-found")
-    with page.context.expect_page(timeout=8000) as maybe_popup:
-        new_btn.click()
-        title_inp = page.locator(
-            "input[placeholder*='页面名称']:visible, .jd-modal input[type='text']:visible, .ant-modal input[type='text']:visible"
+    new_btn.click()
+    time.sleep(0.35)
+    title_inp = page.locator(
+        "input[placeholder*='页面名称']:visible, .jd-modal input[type='text']:visible, .ant-modal input[type='text']:visible"
+    ).first
+    if title_inp.count() > 0:
+        title_inp.fill(draft_title)
+    confirm_btn = page.locator(
+        ".jd-modal button:has-text('确认'):visible, .ant-modal button:has-text('确认'):visible, button:has-text('确认'):visible, "
+        ".jd-modal button:has-text('确定'):visible, .ant-modal button:has-text('确定'):visible, "
+        "button:has-text('立即创建'):visible, .J_btnOK:visible"
+    ).last
+    editor_page = None
+    if confirm_btn.count() > 0:
+        try:
+            with page.context.expect_page(timeout=4000) as maybe_popup:
+                confirm_btn.click()
+            editor_page = maybe_popup.value
+        except Exception:
+            editor_page = None
+    if editor_page is not None:
+        try:
+            editor_page.wait_for_load_state("domcontentloaded", timeout=20000)
+            assert_not_subaccount_blocked(editor_page)
+            return editor_page.url
+        finally:
+            try:
+                editor_page.close()
+            except Exception:
+                pass
+
+    # Live SmartShop typically inserts the new unpublished draft row into the list table first.
+    deadline = time.monotonic() + 12.0
+    row_edit = None
+    while time.monotonic() < deadline:
+        cand = page.locator(
+            f"tr:has-text('{draft_title}') a:has-text('装修'):visible, "
+            f"tr:has-text('{draft_title}') button:has-text('装修'):visible, "
+            f"tr:has-text('{draft_title}') a:has-text('编辑'):visible, "
+            f".decorate-list-item:has-text('{draft_title}') a:has-text('装修'):visible"
         ).first
-        if title_inp.count() > 0:
-            title_inp.fill(draft_title)
-            page.locator(
-                ".jd-modal button:has-text('确定'):visible, .ant-modal button:has-text('确定'):visible, "
-                "button:has-text('立即创建'):visible, .J_btnOK:visible"
-            ).last.click()
-    try:
-        editor_page = maybe_popup.value
-        editor_page.wait_for_load_state("domcontentloaded", timeout=20000)
-        return editor_page.url
-    except Exception:
-        page.wait_for_load_state("domcontentloaded", timeout=20000)
-        return page.url
+        if cand.count() > 0:
+            row_edit = cand
+            break
+        time.sleep(0.35)
+    if row_edit is not None:
+        try:
+            with page.context.expect_page(timeout=4000) as edit_popup:
+                row_edit.click()
+            editor_page = edit_popup.value
+            try:
+                editor_page.wait_for_load_state("domcontentloaded", timeout=20000)
+                assert_not_subaccount_blocked(editor_page)
+                return editor_page.url
+            finally:
+                try:
+                    editor_page.close()
+                except Exception:
+                    pass
+        except Exception:
+            page.wait_for_load_state("domcontentloaded", timeout=20000)
+            assert_not_subaccount_blocked(page)
+            return page.url
+    page.wait_for_load_state("domcontentloaded", timeout=20000)
+    assert_not_subaccount_blocked(page)
+    return page.url
 
 
-def assemble_mobile_floors(page, floors: list[dict[str, Any]], slices_by_id: dict[str, dict[str, Any]]) -> None:
+def assemble_mobile_floors(
+    page,
+    floors: list[dict[str, Any]],
+    slices_by_id: dict[str, dict[str, Any]],
+    *,
+    clear_default_placeholders: bool = True,
+) -> None:
     """Assemble mobile floors in reverse order using calibrated .J_dragItem[data-tpl-id] & .cd-btn-ok.J_btnOK."""
     dismiss_new_shop_guide_overlay(page)
+    if clear_default_placeholders:
+        clear_default_placeholder_floors(page)
     visual_floors = [f for f in floors if f.get("moduleType") != "smart-products"]
     shelf_floors = [f for f in floors if f.get("moduleType") == "smart-products"]
 
@@ -1324,14 +1599,40 @@ def build_unpublished_draft_headless(*, run_dir: Path, profile_dir: Path, spec: 
         if platform_kind == "pc-1920":
             assemble_pc_1920_floors(page, floors, slices_by_id, nav_color=spec.get("navColor"))
         else:
-            assemble_mobile_floors(page, floors, slices_by_id)
+            assemble_mobile_floors(
+                page,
+                floors,
+                slices_by_id,
+                clear_default_placeholders=bool(spec.get("clearDefaultPlaceholders", True)),
+            )
         reloaded = reload_and_verify_floor_persistence(page, expected_floor_count=max(1, len(floors)))
 
         preview_url = str(spec.get("previewUrl") or "").strip()
+        preview_page = page
+        opened_preview_tab = False
         if preview_url:
             page.goto(preview_url, wait_until="domcontentloaded", timeout=25000)
             time.sleep(1.0)
-        preview = export_official_preview_and_qr(page, out_dir)
+        else:
+            prev_btn = page.locator(".J_preview:visible, div:has-text('预览'):visible, button:has-text('预览'):visible, a:has-text('预览'):visible").first
+            if prev_btn.count() > 0:
+                try:
+                    with page.context.expect_page(timeout=8000) as prev_popup:
+                        prev_btn.click()
+                    preview_page = prev_popup.value
+                    preview_page.wait_for_load_state("domcontentloaded", timeout=20000)
+                    time.sleep(1.0)
+                    opened_preview_tab = True
+                except Exception:
+                    preview_page = page
+        try:
+            preview = export_official_preview_and_qr(preview_page, out_dir)
+        finally:
+            if opened_preview_tab and preview_page is not page:
+                try:
+                    preview_page.close()
+                except Exception:
+                    pass
 
         page.goto(list_url, wait_until="domcontentloaded", timeout=25000)
         wait_smartshop_list_ready(page, captured_index_data=sess.index_page_data)

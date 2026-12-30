@@ -629,7 +629,7 @@ class SmartShopDecorationWorkflowTests(unittest.TestCase):
                 self.assertTrue(page.evaluate("() => Boolean(window.__radioChecked && window.__linkConfirmed)"))
 
                 decoration_dom.configure_smart_products_manual_skus(page, panel, "热销精选", ["100011", "100022"])
-                self.assertEqual(page.evaluate("() => window.__submittedSkus"), "100011\n100022")
+                self.assertEqual(page.evaluate("() => window.__submittedSkus"), "100011,100022")
                 self.assertTrue(page.evaluate("() => Boolean(window.__skuConfirmed && window.__floorSaved >= 1)"))
 
                 # Calibration 6: PC dd i[data-type='set'] -> .cd-module-form-wrap.show & input[type=file][data-action=_replaseImg]

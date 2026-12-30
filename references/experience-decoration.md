@@ -81,11 +81,27 @@
 | #14 | 容器裁字 | 容器宽高比与生图不符致 `object-fit` 裁底字及孤字 | 容器比例误差 `≤3%`，入图库前逐张读图过四项 Visual QA 门禁 |
 | #15 | 新手遮罩 | 纯新店首进弹出全屏新手引导拦截所有点击 30s | 进编辑器及开抽屉前点击跳过并移除 `.J_editorGuideOverlay` 节点 |
 | #16 | 抽屉伪可见 | 右侧 `.J_layoutModule` 右移滑出视口但 `display:block` | 按 `left < innerWidth - 40` 判开；点 `.cd-icons-quiNav` 打开，操作 `dd[data-module-floorid]` 内 `i[data-type="set"\|"remove"]` |
-| #17 | 模块库与单层保存 | 左侧 2512px 模块库掉出 960 视口；无全局保存按钮 | 定位 `.J_dragItem[data-tpl-id]`（热区 `349378`/轮播 `392367`/智能商品 `349500`）滚入 `120..820` 逆序拖入；取 `:visible.last` 面板，点含“隐藏” `label` 去边距，每层点 `.cd-btn-ok.J_btnOK` 保存 |
-| #18 | 图库与链接绑定 | 误点旧图、叠双 `.J_imgWap`、链接直填 URL 无效 | 传图前循环点 `._deleteImg` 清空 `.J_imgWap`；点 `.J_openImgCenter`（轮播增帧 `.J_addImgBtn`）用 `input.J_fileUpload` 上传，匹配可见 `.J_modalOverlay` 内 `.J_sourceList li` 点 `.J_btnOK`；在 `.cd-link-tool` 切“商品详情”用 `input.J_searchInput` 搜 SKU 勾 `input.cd-simulink-radio` 确定 |
+| #17 | 模块库与单层保存 | 左侧 2512px 模块库掉出 960 视口；无全局保存按钮；纯新店草稿自带 4 个空占位模块 | 装填前自动清理纯新店默认 4 个可删占位模块；定位 `.J_dragItem[data-tpl-id]`（热区 `349378`/轮播 `392367`/智能商品 `349500`）滚入 `120..820` 逆序拖入；取 `:visible.last` 面板，一键勾选下边距/左右边距/容器圆角全部“隐藏” `label`，每层点 `.cd-btn-ok.J_btnOK` 保存 |
+| #18 | 图库与链接绑定 | 误点旧图、确认按钮超时、链接小工具误绑默认首行 | 传图前循环点 `._deleteImg` 清空 `.J_imgWap`；点 `.J_openImgCenter`（轮播增帧 `.J_addImgBtn`）用 `input.J_fileUpload` 上传，匹配可见 `.J_modalOverlay` 内 `.J_sourceList li` 及 `.J_sourceInfo[data-name]` 并优先点 `a.cd-btn-ok.J_sourceEnsureBtn`；在 `.cd-link-tool` 点 `label`“商品详情”页签，用 `input.J_searchInput` 搜 SKU 后严格定位含目标 SKU 的结果行再勾其内部 `input.cd-simulink-radio` 确定 |
 | #19 | 0.3x 热区碰撞 | `.J_openHotedit` 延迟、`<32px` 被丢弃、四列窄距撞缩放手柄 | 3 次重试等 `.J_hotContainer` 可见；拖拽宽高兜底 `≥44px`；屏幕宽 `>64px` 的多列卡自动向内缩 `8px` 并断言 `.J_openUrlCenter` 递增 |
-| #20 | 货架录入与预览子帧 | 智能商品超 8 字截断、缺 SKU 录入、预览嵌套子 iframe | 标题 `≤7` 字，走“手动录入商品→`.J_edit-item`→SKU录入→`textarea.J_sku-textarea`→`.J_my-confirm-ok`”；`reload` 后读 `window._ModuleBarV2.state.floorDatas.floors` 核验；官方预览进 `iframe[src*="preview/m"]` 跳过虚拟 `.png` |
+| #20 | 货架录入、删 SKU 与预览子帧 | 智能商品超 8 字截断、新建直弹商品组弹窗、删行二次确认、外层 `modular-preview` 误命中 `preview/m` | 标题 `≤7` 字，兼容“手动录入商品”直弹“新建商品组→添加商品”与 `.J_edit-item`，切“SKU ID录入”英文逗号拼接 SKU 后依次点 `.J_add-sku`→`.J_submit`→`.J_my-confirm-ok`；删单条 SKU 须确认非 `button` 的二次确认框并校验行计数下降再存组与存层；`reload` 读 `window._ModuleBarV2.state.floorDatas.floors`；点击 `.J_preview` 用 `expect_page` 捕获新标签并排除 `main_frame` 精确匹配 `/preview/m?` 子帧；顶部发布按钮 `div.J_publishShop` 须先 `hover()` 再点击展开 `立即发布` |
 | #21 | PC 居中模态面板 | 独立 PC 1920 编辑器配置为居中弹窗而非右侧栏 | 在 `.J_layoutModule dd` 点 `i[data-type="set"]` 唤出 `.cd-module-form-wrap.show`（或 `.J_modalOverlay.show`） |
 | #22 | PC file 原位换图 | PC 店招/热区剩 1 张图禁删，误当按钮点会失败 | 店招先切“热区”页签；剩 1 张图时 hover 图片直接对 `.J_imgHandle` 内 `input[type="file"][data-action="_replaseImg"]` 调 `set_input_files` 原位换图 |
 | #23 | PC 导航拾色器 | `.canvas-color-picker.popup` 用 `fill` 无效且遮挡保存按钮 | 用 `HTMLInputElement.prototype` 原生 `value` setter 写色值、派发 `input`/`change` 并隐藏 `.canvas-color-picker.popup` |
 | #24 | PC 1920 白缝 | PC 全屏轮播默认非 1920 宽且默认留 10px 底部白缝 | 轮播与导航栏统一强制宽度 `1920`、`marginBottom = 0` |
+
+---
+
+## 三、发布后巡检清零与全店装修分拉升标准清单
+
+首页精选发布上线后，建议同步核查智铺顶部巡检预警与全店装修分常见失分项（具体分类命名、单店热销选品组合与视觉风格由宿主按商家类目自主设计，不写死为固定模板，仅遵守以下通用平台规格与防坑机制）：
+
+1. **店内分类与商品列表批量绑定（清零空分类预警）**：
+   - 分类名称避免特殊符号；商品列表默认每页仅 10 条，批量设置店内分类须按**每批不超过 10 条**分批勾选并断言“已选条数”后再提交，防止翻页丢选或漏绑。
+   - 新增店内分类并绑定在售商品后，重新发布“商品列表/分类页”（同样适用 `div.J_publishShop` 先 `hover()` 再点击三连击发布）；因平台索引存在短暂延迟，若首次重发后仍残留新增分类的空分类预警，间隔片刻复发一次分类页即可清零。
+2. **智能商品双列排版规格**：
+   - 移动端双列智能商品货架推荐保持**偶数个在售 SKU**，避免末行出现单张孤卡影响转化观感。
+3. **商详店招卡片、搜索店铺 Banner 与搜索推荐词**：
+   - 在智铺补齐商详页智能热销卡片、搜索店铺入口 Banner 与店铺搜索推荐词，可同步拉升全店装修分。
+   - 搜索店铺 Banner 遵循 **`960×390` 像素规范**，并在右侧为平台系统店铺文案/渐变蒙层预留安全区，避免核心卖点字或主体被遮挡。
+   - 录入店铺搜索推荐词时，**末行输入完成后须先失焦（`blur`）等待自动关联商品数回显**后再提交保存，避免末行漏存或关联数为 0。

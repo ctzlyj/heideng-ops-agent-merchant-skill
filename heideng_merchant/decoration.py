@@ -291,17 +291,28 @@ def _default_list_browser_processes() -> list[dict[str, Any]]:
         "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe' OR Name='msedge.exe'\" "
         "| Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress"
     )
-    proc = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    if proc.returncode != 0 or not proc.stdout.strip():
+    try:
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError):
         return []
-    parsed = json.loads(proc.stdout)
-    return [parsed] if isinstance(parsed, dict) else list(parsed)
+    raw = (proc.stdout or "").strip() if proc is not None else ""
+    if getattr(proc, "returncode", 1) != 0 or not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return []
+    if isinstance(parsed, dict):
+        return [parsed]
+    return [item for item in parsed if isinstance(item, dict)] if isinstance(parsed, list) else []
 
 
 def _default_graceful_close_pid(pid: int) -> bool:
@@ -369,20 +380,26 @@ def graceful_flush_foreground_browser(
     }
 
 
+_NO_DECORATION_AUTH_TEXT_RE = re.compile(
+    r"暂不具备店铺装修权限|没有店铺装修权限|无店铺装修权限|暂无店铺装修权限|无权操作店铺装修",
+)
+
+
 def evaluate_smartshop_access(
     current_url: str,
     index_page_data: dict[str, Any] | None = None,
     *,
     explicit_pc_choice: str | None = None,
+    page_text: str = "",
 ) -> dict[str, Any]:
-    """Check sub-account noOperateAuth block & hideTabPlatform PC routing (Pitfalls 4 & 7)."""
+    """Check sub-account noOperateAuth / editor permission block & hideTabPlatform PC routing (Pitfalls 4 & 7)."""
     url = str(current_url or "")
-    if "nooperateauth" in url.lower():
+    if "nooperateauth" in url.lower() or _NO_DECORATION_AUTH_TEXT_RE.search(str(page_text or "")):
         return {
             "ok": False,
             "status": "blocked-subaccount-no-operate-auth",
             "error": "subaccount-no-smartshop-permission",
-            "nextAction": "当前账号为无智铺装修操作权限的子账号（跳转 noOperateAuth）。请切换店铺主账号登录（切号后将优雅落盘 3 秒再无头接续），或由主账号在京麦子账号权限管理中开通店铺装修权限。",
+            "nextAction": "当前账号为无智铺装修操作权限的子账号（跳转 noOperateAuth 或提示暂不具备店铺装修权限）。请切换店铺主账号登录（切号后将优雅落盘 3 秒再无头接续），或由主账号在京麦子账号权限管理中开通店铺装修权限。",
         }
     if explicit_pc_choice is not None and explicit_pc_choice not in PC_CHOICES:
         raise ValueError(f"无效的 PC 装修模式选择：{explicit_pc_choice}（可选 {PC_CHOICES}）")
@@ -674,19 +691,152 @@ def validate_slice_spec(
     return {"ok": True, "platform": platform_kind, "width": int(width), "height": int(height), "byteSize": int(byte_size)}
 
 
+def execute_approved_lts4ai_designs(
+    state: Path | None,
+    *,
+    run_dir: Path,
+    designs: dict[str, dict[str, Any]],
+    shop: dict[str, Any] | None = None,
+    fee_approval_file: Path | None = None,
+    concurrency: int = MAX_IMAGE_CONCURRENCY,
+) -> dict[str, Any]:
+    """Execute fee-approved LTS4AI reference-image designs up to <=6 concurrency and persist receipts."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from .creative_images import CreativeOrder
+    from .image_models import resolution_tier
+    from . import lts4ai_client as client
+    from . import merchant_key_store
+
+    if not designs:
+        raise ValueError("待生成的图位 designs 不能为空")
+    if not fee_approval_file or not Path(fee_approval_file).is_file():
+        raise SafetyError("fee-approval-required-before-execute")
+
+    capped = enforce_concurrency_cap(concurrency)
+    quote_designs: dict[str, dict[str, Any]] = {}
+    for key, item in designs.items():
+        if not isinstance(item, dict):
+            raise ValueError(f"无效的图位设计定义：{key}")
+        refs = item.get("referenceImages") or item.get("referenceUrls") or []
+        if item.get("requiresProductReference", True) and not refs:
+            raise SafetyError(f"on-sale-product-reference-image-required:{key}")
+        for ref in refs:
+            ref_str = str(ref)
+            if ref_str.startswith(("http://", "https://", "//")) and is_watermarked_jd_thumb(ref_str):
+                raise SafetyError(f"watermarked-thumbnail-forbidden:{key}")
+        src_sha = item.get("sourceSha256")
+        if not src_sha:
+            first_ref = refs[0] if refs else ""
+            ref_path = Path(str(first_ref))
+            src_sha = file_sha(ref_path) if ref_path.is_file() else hashlib.sha256(str(first_ref).encode("utf-8")).hexdigest()
+        quote_designs[key] = {
+            "prompt": str(item.get("prompt") or f"智铺首页装修图位 {key}"),
+            "sourceSha256": src_sha,
+            "size": str(item.get("size") or "1024x1536"),
+            "role": str(item.get("role") or "decoration"),
+        }
+
+    order = CreativeOrder(
+        Path(run_dir),
+        {"kind": "smartshop-decoration", "shop": dict(shop or {})},
+        quote_designs,
+        list(quote_designs.keys()),
+        fee_approval_file,
+    )
+    order.check()
+    selected = list(order.selected or [])
+    if not selected:
+        raise SafetyError("no-approved-units-to-execute")
+
+    key_val = (merchant_key_store.read_key(state) if state else None) or os.environ.get("HEIDENG_MERCHANT_LTS4AI_API_KEY", "").strip()
+    if not key_val:
+        raise SafetyError("merchant-lts4ai-key-required-for-execute")
+
+    model = str((order.scope or {}).get("model") or "gpt-image-2.6")
+    out_dir = Path(run_dir) / "generated"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ledger_path = Path(run_dir) / "generated-assets.json"
+    existing = read_json(ledger_path, {})
+    outputs: dict[str, dict[str, Any]] = dict(existing.get("outputs") or {}) if isinstance(existing, dict) else {}
+
+    def _run_one(unit_id: str) -> tuple[str, dict[str, Any]]:
+        prev = outputs.get(unit_id)
+        if isinstance(prev, dict) and prev.get("status") == "generated" and prev.get("path") and Path(prev["path"]).is_file():
+            return unit_id, {**prev, "reused": True}
+        item = designs[unit_id]
+        size = str(((order.scope or {}).get("imageSizes") or {}).get(unit_id) or item.get("size") or "1024x1536")
+        prompt = str(item.get("prompt") or f"智铺首页装修图位 {unit_id}").strip()
+        local_refs = [Path(str(r)) for r in (item.get("referenceImages") or []) if Path(str(r)).is_file()]
+        if item.get("requiresProductReference", True) and not local_refs:
+            raise SafetyError(f"local-reference-image-required:{unit_id}")
+        reservation = order.reserve(unit_id)
+        api = client.SfImage2Client(
+            api_key=key_val,
+            base_url=client.DEFAULT_BASE_URL,
+            model=model,
+            retries=0,
+            timeout=1800 if resolution_tier(size) == "4K" else 600,
+        )
+        try:
+            if local_refs:
+                validated_refs = client.validate_reference_images(local_refs)
+                image = api.edit(prompt, validated_refs, size, out_dir, unit_id)
+            else:
+                image = api.generate(prompt, size, out_dir, unit_id)
+            return unit_id, {
+                "status": "generated",
+                "path": str(image.path),
+                "sha256": file_sha(Path(image.path)),
+                "mimeType": image.mime_type,
+                "bytes": image.size,
+                "size": size,
+                "model": model,
+                "reservation": reservation,
+            }
+        except Exception as exc:
+            return unit_id, {
+                "status": "unknown",
+                "error": str(exc)[:300],
+                "retryAllowed": False,
+                "reservation": reservation,
+            }
+
+    workers = min(capped, len(selected))
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        futs = {pool.submit(_run_one, uid): uid for uid in selected}
+        for fut in as_completed(futs):
+            uid, rec = fut.result()
+            outputs[uid] = rec
+
+    all_ok = all(outputs.get(uid, {}).get("status") == "generated" for uid in selected)
+    receipt = {
+        "status": "completed" if all_ok else "partial-or-unknown",
+        "model": model,
+        "maxConcurrency": capped,
+        "selectedUnits": selected,
+        "outputs": outputs,
+    }
+    atomic_json(ledger_path, receipt)
+    return receipt
+
+
 def encode_slice_under_limit(image_bytes: bytes, output_path: Path, *, platform_kind: str = "mobile") -> dict[str, Any]:
-    """Verify dimensions and re-encode JPEG if needed so output is strictly < 1.9 MiB (Pitfall 13)."""
+    """Verify dimensions and encode real JPEG when suffix is .jpg/.jpeg or size exceeds 1.9 MiB (Pitfall 13)."""
     from PIL import Image
 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    suffix = output_path.suffix.lower()
+    want_jpeg = suffix in (".jpg", ".jpeg")
     with Image.open(io.BytesIO(image_bytes)) as img:
+        actual_format = (img.format or "").upper()
         img.load()
         width, height = img.size
         expected_w = MOBILE_SLICE_WIDTH if platform_kind == "mobile" else PC_SLICE_WIDTH
         if width != expected_w or height > MAX_SLICE_HEIGHT:
             validate_slice_spec(platform_kind, width, height, max(1, len(image_bytes)))
-        if len(image_bytes) < MAX_SLICE_BYTES and output_path.suffix.lower() in (".png", ".jpg", ".jpeg"):
+        format_matches = (suffix == ".png" and actual_format == "PNG") or (want_jpeg and actual_format == "JPEG")
+        if len(image_bytes) < MAX_SLICE_BYTES and format_matches:
             output_path.write_bytes(image_bytes)
             return validate_slice_spec(platform_kind, width, height, len(image_bytes)) | {
                 "path": str(output_path),
@@ -698,7 +848,7 @@ def encode_slice_under_limit(image_bytes: bytes, output_path: Path, *, platform_
             rgb.save(buf, format="JPEG", quality=quality, optimize=True)
             raw = buf.getvalue()
             if len(raw) < MAX_SLICE_BYTES:
-                jpg_path = output_path.with_suffix(".jpg")
+                jpg_path = output_path if want_jpeg else output_path.with_suffix(".jpg")
                 jpg_path.write_bytes(raw)
                 return validate_slice_spec(platform_kind, width, height, len(raw)) | {
                     "path": str(jpg_path),
@@ -1040,6 +1190,7 @@ def register(sub) -> None:
     assets.add_argument("--run-dir", type=Path, required=True)
     assets.add_argument("--input", type=Path, required=True, help="UTF-8 JSON：通道参数、生图图位或待渲染 HTML 宫格切片清单")
     assets.add_argument("--fee-approval-file", type=Path)
+    assets.add_argument("--execute", action="store_true", help="在费用批准有效时按并发上限(<=6)直接调用包内 LTS4AI 客户端生成参考底图并落盘回执")
 
     qa = ds.add_parser("visual-qa", help="步骤4门禁：登记或校验上传前逐张读图 Visual QA（水印/变形/容器裁字/单字孤行）")
     qa.add_argument("--run-dir", type=Path, required=True)
@@ -1156,16 +1307,30 @@ def handle(args, state: Path | None = None) -> int:
             shop=payload.get("shop"),
             fee_approval_file=args.fee_approval_file,
         )
+        execution_receipt: dict[str, Any] | None = None
+        if getattr(args, "execute", False):
+            if channel_info.get("channel") != "lts4ai-quoted":
+                raise SafetyError(f"execute-only-for-lts4ai-channel:{channel_info.get('channel')}")
+            execution_receipt = execute_approved_lts4ai_designs(
+                state,
+                run_dir=run_dir,
+                designs=payload.get("designs") or {},
+                shop=payload.get("shop"),
+                fee_approval_file=args.fee_approval_file,
+                concurrency=int(payload.get("concurrency") or MAX_IMAGE_CONCURRENCY),
+            )
         rendered_slices: list[dict[str, Any]] = []
         html_slices = payload.get("htmlSlices") or []
         if html_slices:
             from .decoration_dom import render_html_slices_headless
 
             rendered_slices = render_html_slices_headless(run_dir, html_slices)
-        out = {"channel": channel_info, "renderedSlices": rendered_slices}
+        out: dict[str, Any] = {"channel": channel_info, "renderedSlices": rendered_slices}
+        if execution_receipt is not None:
+            out["execution"] = execution_receipt
         atomic_json(run_dir / "slices-manifest.json", out)
         print(json.dumps(out, ensure_ascii=False))
-        return 0
+        return 0 if (execution_receipt is None or execution_receipt.get("status") == "completed") else 2
 
     if action == "visual-qa":
         if args.input:

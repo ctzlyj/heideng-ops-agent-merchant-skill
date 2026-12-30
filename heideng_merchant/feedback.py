@@ -572,8 +572,10 @@ def ticket(args,epoch):
         if '--all' in argv or '--all-on-sale' in argv:scope='shop'
         elif '--spu-id' in argv or '--sku-id' in argv:scope='single'
         elif '--batch' in argv:scope='batch'
+    intent=getattr(args,'task_intent',None)
+    if intent and intent not in GOALS:intent=None
     return dict(id=secrets.token_hex(16),epoch=epoch,kind=kind,step=step,ref=ref,
-                goal=getattr(args,'task_intent',None) or default,scope=scope,
+                goal=intent or default,scope=scope,
                 model=model_group(getattr(args,'model',None)))
 
 def reason_for(error):

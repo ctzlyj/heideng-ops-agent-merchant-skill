@@ -12,7 +12,7 @@ def build_parser():
     parser.add_argument('--state', type=Path, default=None)
     from .feedback_protocol import GOALS, REASONS, V2
     parser.add_argument('--case-ref',help='仅用于本地串联当次任务，勿传聊天内容')
-    parser.add_argument('--task-intent',choices=sorted(GOALS))
+    parser.add_argument('--task-intent',choices=sorted(GOALS|{'decoration'}))
     parser.add_argument('--task-scope',choices=sorted(V2['scope']),default='unspecified')
     sub = parser.add_subparsers(dest='command', required=True)
     from . import media

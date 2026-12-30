@@ -71,7 +71,7 @@
 
 生图请求结果未知时，沿原任务包执行 `reconcile-images --package <原包> [--units <图号...>]`。只读结果列出每张图的原预占、关联回执和本地产物。供应商账单缺失时显示金额未知；看到 `LOCAL_RESULT` 后用原 `generate` 恢复本地产物。确实缺图时，向商家说明哪些旧请求仍可能计费，以及追加这些图的次数与金额上限。将返回的 `replacementQuote` 交给本地费用确认入口，商家同意后由宿主执行 `generate --package <原包> --replace-unknown <获批图号...> --approval-file <新批准文件>`。每个新尝试关联原预占，历史回执归档在任务包的 `.generation/attempts/`。若新尝试也结果未知，重新从原包对账。
 
-分别交代已生成素材、平台校验、原 `productId` / `applyId`、审核状态和线上 SKU 回读。平台受理后报“草稿已提交”。同一申请回查到 `draftComputeStatus=2` 且违规数明确为 0 时，才报“线上已生效”。审核或合规结果缺失时保留待核状态。发给商家的商品链接使用实际打开且已核对规格的 `https://item.jd.com/<skuId>.html`，SPU 和 `productId` 留作后台索引。源视频另按[视频交接](experience-video.md)处理。
+分别交代已生成素材、平台校验、原 `productId` / `applyId`、审核状态和线上 SKU 回读。平台受理后报“草稿已提交”。同一申请回查到 `draftComputeStatus=2` 且违规数明确为 0 时，才报“线上已生效”。审核或合规结果缺失时保留待核状态。发给商家的商品链接使用实际打开且已核对规格的 `https://item.jd.com/<skuId>.html`，SPU 和 `productId` 留作后台索引。若来源链接自带合法时长（5–90 秒）的源主图视频（如采集到 `mainVideoId`），无论是单品发品还是多类目批量发品，默认应一并完成源主图视频下载、免费上传转码与逐 SKU 绑定回读（除非商家明确要求跳过或平台接口报错），禁止批量发品脚本只建图文而漏绑源视频；具体视频交付规则另按[视频交接](experience-video.md)处理。
 
 来源 jingmai-hot-product-mover-skill 1.2.6 / 3ee08af；[销售属性](../mature/listing/references/structured-sale-attributes.md)、[SKU图绑定](../mature/listing/references/sku-image-group-binding.md)、[复刻经验](../mature/listing/references/jd-hot-replica-mode.md)。原历史店铺/固定日期案例只是已知条件，不能当本店数据。视频按商家选择的 LTS4AI 型号核价，不影响不需要AI视频的商品准备或已批准上新。
 
