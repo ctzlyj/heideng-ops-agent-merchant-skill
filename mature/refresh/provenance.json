@@ -51,7 +51,7 @@
       "adapted": false
     },
     "scripts/list_products.py": {
-      "upstreamCommit": "3b14ff7dab2f7d43df4bd768812853668d220f02",
+      "upstreamCommit": "5d3234240b0b5ff391322658766929de0f6e4d6e",
       "upstreamPath": "scripts/list_products.py",
       "upstreamSha256": "9d249a595f4b0c82534a0cd22b98eb73173b13442385a3dee250c92bb366921f",
       "sha256": "9d249a595f4b0c82534a0cd22b98eb73173b13442385a3dee250c92bb366921f",
@@ -70,17 +70,17 @@
       "adapted": true
     },
     "scripts/patch.py": {
-      "upstreamCommit": "3b14ff7dab2f7d43df4bd768812853668d220f02",
+      "upstreamCommit": "5d3234240b0b5ff391322658766929de0f6e4d6e",
       "upstreamPath": "scripts/patch.py",
       "upstreamSha256": "9926d1f6eb4751e93a6296349bf5e72bd5728bec773cfdc2cd5b3801844dc5e4",
       "sha256": "9926d1f6eb4751e93a6296349bf5e72bd5728bec773cfdc2cd5b3801844dc5e4",
       "adapted": false
     },
     "scripts/patch_detail.py": {
-      "upstreamCommit": "3b14ff7dab2f7d43df4bd768812853668d220f02",
+      "upstreamCommit": "5d3234240b0b5ff391322658766929de0f6e4d6e",
       "upstreamPath": "scripts/patch_detail.py",
-      "upstreamSha256": "4549da7eaee8b63b72a6d00393dc089c8b2dab24048fbe4e8ea3c22c2d486885",
-      "sha256": "4549da7eaee8b63b72a6d00393dc089c8b2dab24048fbe4e8ea3c22c2d486885",
+      "upstreamSha256": "b31478b9c44e94d44a07c4f4892ea7f22cf198cae64a12428bff70b07d1b777f",
+      "sha256": "b31478b9c44e94d44a07c4f4892ea7f22cf198cae64a12428bff70b07d1b777f",
       "adapted": false
     },
     "scripts/rebuild_ledger.py": {
@@ -96,7 +96,7 @@
       "upstreamPath": "scripts/repair_one.py"
     },
     "scripts/report.py": {
-      "upstreamCommit": "3b14ff7dab2f7d43df4bd768812853668d220f02",
+      "upstreamCommit": "5d3234240b0b5ff391322658766929de0f6e4d6e",
       "upstreamPath": "scripts/report.py",
       "upstreamSha256": "5bb0c74273fa3e843908ad9880da8196373afdb6531fb1e997790acd34bb8420",
       "sha256": "5bb0c74273fa3e843908ad9880da8196373afdb6531fb1e997790acd34bb8420",
@@ -115,17 +115,17 @@
       "adapted": true
     },
     "scripts/upload.py": {
-      "upstreamCommit": "3b14ff7dab2f7d43df4bd768812853668d220f02",
+      "upstreamCommit": "5d3234240b0b5ff391322658766929de0f6e4d6e",
       "upstreamPath": "scripts/upload.py",
       "upstreamSha256": "601db89a9c2351bc3a00150be1f34e3b0f883fe5c8aa7df70fc0fcc05d9c748d",
       "sha256": "601db89a9c2351bc3a00150be1f34e3b0f883fe5c8aa7df70fc0fcc05d9c748d",
       "adapted": false
     },
     "scripts/verify.py": {
-      "upstreamCommit": "3b14ff7dab2f7d43df4bd768812853668d220f02",
+      "upstreamCommit": "5d3234240b0b5ff391322658766929de0f6e4d6e",
       "upstreamPath": "scripts/verify.py",
-      "upstreamSha256": "2d7469c5fe4cf14ce0854c9a0b4c8072c870312f85c021a4426b20f02c0d364b",
-      "sha256": "2d7469c5fe4cf14ce0854c9a0b4c8072c870312f85c021a4426b20f02c0d364b",
+      "upstreamSha256": "1fb1d138027d7a2f893809184744ca1502d18d1db8b6e3ebc4e53b7b0344df06",
+      "sha256": "1fb1d138027d7a2f893809184744ca1502d18d1db8b6e3ebc4e53b7b0344df06",
       "adapted": false
     },
     "requirements.txt": {

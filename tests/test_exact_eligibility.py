@@ -183,5 +183,46 @@ class ExactEligibility(unittest.TestCase):
         self.assertEqual(sale_templates(lambda *p:seen.append(p) or {"data":["ok"]},schema,41),["ok"])
         self.assertEqual(len(seen),1)
 
+    def test_brand_name_filter_still_applies_when_brand_id_is_also_provided(self):
+        seen_brand_queries = []
+
+        def query(skill, path, p):
+            if path == le.CATEGORIES:
+                return response([cat(44, 33, 4)])
+            self.assertEqual(path, le.BRANDS)
+            seen_brand_queries.append(dict(p))
+            if p["queryType"] == 1:
+                return dict(success=True, paginationData=dict(totalItems=0, totalPages=0, currentPage=1))
+            if "brandName" not in p:
+                raise AssertionError("queryType=2 must pass brandName filter when brandName is supplied alongside brandId")
+            self.assertEqual(p["brandName"], "合成装饰品牌")
+            return response(
+                [dict(brandId=766, brandName="合成装饰品牌", brandZhName="合成装饰品牌")],
+                paginationData=dict(totalItems=1, totalPages=1, currentPage=1, pageSize=20),
+            )
+
+        result = le.evaluate(query, SHOP, category_id=44, brand_id=766, brand_name="合成装饰品牌")
+        self.assertEqual(result["status"], "brand-authorization-required")
+        self.assertEqual(result["brand"]["selected"]["brandId"], 766)
+        self.assertTrue(any(q["queryType"] == 2 and q.get("brandName") == "合成装饰品牌" for q in seen_brand_queries))
+
+    def test_authorized_brand_id_conflict_detected_even_when_brand_name_differs(self):
+        def query(skill, path, p):
+            if path == le.CATEGORIES:
+                return response([cat(44, 33, 4)])
+            self.assertEqual(path, le.BRANDS)
+            if p["queryType"] == 1:
+                if p.get("brandName") == "口述简称":
+                    return dict(success=True, paginationData=dict(totalItems=0, totalPages=0, currentPage=1))
+                return response(
+                    [dict(brandId=77, brandName="OfficialBrand", authStatus=2)],
+                    paginationData=dict(totalItems=1, totalPages=1, currentPage=1, pageSize=20),
+                )
+            raise AssertionError("should not fall through to queryType=2 when authorized brandId already exists")
+
+        result = le.evaluate(query, SHOP, category_id=44, brand_id=77, brand_name="口述简称")
+        self.assertEqual(result["status"], "brand-candidates")
+        self.assertEqual(result["brand"]["candidates"][0]["brandId"], 77)
+
 if __name__=="__main__":
     unittest.main()

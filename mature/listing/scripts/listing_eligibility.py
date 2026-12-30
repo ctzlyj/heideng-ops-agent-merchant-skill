@@ -299,7 +299,7 @@ def _third(reads, index, leaf):
     return node["categoryId"]
 
 
-def _brand_rows(reads, third, query_type, name=None, wanted_id=None, *, probe_only=False):
+def _brand_rows(reads, third, query_type, name=None, wanted_id=None, *, probe_only=False, filter_by_name=True):
     public_fields = ("brandName", "brandZhName", "brandEnName", "authStatus")
     items, by_id = [], {}
     total = pages = None
@@ -308,7 +308,7 @@ def _brand_rows(reads, third, query_type, name=None, wanted_id=None, *, probe_on
     page = 1
     while page <= 1000:
         params = {"categoryId":third, "queryType":query_type, "page":page, "pageSize":PAGE_SIZE}
-        if name and wanted_id is None:
+        if name and filter_by_name:
             params["brandName"] = name[:10]
         operation = "authorizedBrandPages" if query_type == 1 else "selectableBrandPages"
         reply = reads.read(BRANDS, params, operation)
@@ -460,6 +460,14 @@ def _brand(reads, third, name, bid):
     choices = _brand_rows(reads, third, 1, name, bid)
     matches = _match_brand(choices, name, bid)
     status = "authorized-brand" if len(matches) == 1 else "brand-candidates"
+    if not matches and bid is not None and name and not any(r["brandId"] == bid for r in choices):
+        unfiltered = _brand_rows(reads, third, 1, name, bid, filter_by_name=False)
+        matches = _match_brand(unfiltered, name, bid)
+        if matches:
+            status = "authorized-brand" if len(matches) == 1 else "brand-candidates"
+            choices = unfiltered
+        elif any(r["brandId"] == bid for r in unfiltered):
+            choices = unfiltered
     if not matches and bid is not None and any(r["brandId"] == bid for r in choices):
         matches = [r for r in choices if r["brandId"] == bid]
     if not matches:

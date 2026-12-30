@@ -248,11 +248,21 @@ def detail_url_map(detail_images, uploads):
 def evaluate_detail(before, after, detail_images, uploads):
     """Per-product detail-page decision function."""
     url_map, missing = detail_url_map(detail_images, uploads)
-    problems = detail_patch.verify_detail_patch(before, after, url_map)
+    problems = list(detail_patch.verify_detail_patch(before, after, url_map))
+    new_values = {common.clean_url(v) for v in url_map.values()}
+    for field, html in common.detail_htmls(after).items():
+        if not html:
+            continue
+        bad = [
+            index for index, url in enumerate(common.detail_src_urls(html))
+            if common.clean_url(url) in new_values
+            and not str(url or "").strip().startswith(("http://", "https://"))
+        ]
+        if bad:
+            problems.append("%s has non-absolute img src at %s" % (field, bad[:5]))
     before_urls = common.detail_src_urls(common.detail_htmls(before).get("desc", ""))
     after_urls = [common.clean_url(url) for url in
                   common.detail_src_urls(common.detail_htmls(after).get("desc", ""))]
-    new_values = set(url_map.values())
     return {
         "ok": not problems,
         "problems": problems,

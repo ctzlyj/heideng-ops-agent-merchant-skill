@@ -249,14 +249,14 @@
       "adapted": false
     },
     "scripts/listing_eligibility.py": {
-      "upstreamCommit": "7d3cdb95abccae15d8b278bea5587e53d6abc9ab",
+      "upstreamCommit": "14681f03f6e16f922b82064fb48738aa823fe12d",
       "upstreamPath": "scripts/listing_eligibility.py",
-      "upstreamSha256": "f109288df8ab4767679ced73e2e1cd02099afae8bb4d977ddc4d5a31cc73b475",
-      "sha256": "f109288df8ab4767679ced73e2e1cd02099afae8bb4d977ddc4d5a31cc73b475",
+      "upstreamSha256": "35aa437544f0627fbe8ea3ea05cf810f6171bc73bb87d7e97d14bd4cc226fbb7",
+      "sha256": "35aa437544f0627fbe8ea3ea05cf810f6171bc73bb87d7e97d14bd4cc226fbb7",
       "adapted": false
     },
     "scripts/listing_eligibility_entry.py": {
-      "upstreamCommit": "7d3cdb95abccae15d8b278bea5587e53d6abc9ab",
+      "upstreamCommit": "14681f03f6e16f922b82064fb48738aa823fe12d",
       "upstreamPath": "scripts/listing_eligibility_entry.py",
       "upstreamSha256": "43ef5adaa0932d5280bf450e903c934d810e045f28e8e66d0bf95d51bdfc2a92",
       "sha256": "43ef5adaa0932d5280bf450e903c934d810e045f28e8e66d0bf95d51bdfc2a92",

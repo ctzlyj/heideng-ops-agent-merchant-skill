@@ -43,6 +43,77 @@ class MediaPages(TestCase):
             self.assertIsNone(find(dict(data=[ROW,second])))
         self.assertEqual(find(dict(data=[ROW])),{"jfs/one.jpg":ROW})
 
+    def test_detail_url_map_writes_absolute_imgzone_urls_and_flags_relative_readback(self):
+        import importlib.util
+        scripts_dir = ROOT / ("mature/refresh/scripts" if (ROOT / "mature/refresh/scripts").is_dir() else "scripts")
+        saved_path = list(sys.path)
+        saved_mods = {k: sys.modules.pop(k, None) for k in ("_common", "no_window", "detail_patch_update", "patch_detail", "verify")}
+        sys.path.insert(0, str(scripts_dir))
+        try:
+            def _load(name):
+                spec = importlib.util.spec_from_file_location(name, scripts_dir / f"{name}.py")
+                mod = importlib.util.module_from_spec(spec)
+                sys.modules[name] = mod
+                spec.loader.exec_module(mod)
+                return mod
+            _load("_common")
+            _load("detail_patch_update")
+            patch_detail = _load("patch_detail")
+            verify_mod = _load("verify")
+
+            live = {
+                "productInfo": {
+                    "productId": 7001,
+                    "productDetailDesc": {
+                        "desc": '<p><img src="https://img30.360buyimg.com/imgzone/jfs/t1/old1.jpg"/></p>',
+                        "mobileDesc": '<p><img src="https://img30.360buyimg.com/imgzone/jfs/t1/old1.jpg"/></p>',
+                    },
+                }
+            }
+            product = {"detailImages": [{"key": "d1", "currentUrl": "jfs/t1/old1.jpg"}]}
+            uploads = {"d1": {"status": "succeeded", "imgUrl": "jfs/t1/new1.jpg"}}
+
+            url_map, missing = patch_detail.detail_url_map(product, uploads, live=live)
+            self.assertEqual(missing, [])
+            self.assertEqual(url_map, {"jfs/t1/old1.jpg": "https://img30.360buyimg.com/imgzone/jfs/t1/new1.jpg"})
+
+            # Without live host, falls back to canonical imgzone absolute URL (never bare jfs/ key)
+            fallback_map, _ = patch_detail.detail_url_map(product, uploads)
+            self.assertEqual(fallback_map, {"jfs/t1/old1.jpg": "https://img10.360buyimg.com/imgzone/jfs/t1/new1.jpg"})
+
+            # verify.evaluate_detail rejects a bare relative jfs/ src in after HTML
+            bad_after = {
+                "productInfo": {
+                    "productId": 7001,
+                    "productDetailDesc": {
+                        "desc": '<p><img src="jfs/t1/new1.jpg"/></p>',
+                        "mobileDesc": '<p><img src="jfs/t1/new1.jpg"/></p>',
+                    },
+                }
+            }
+            res = verify_mod.evaluate_detail(live, bad_after, product["detailImages"], uploads)
+            self.assertFalse(res["ok"])
+            self.assertTrue(any("non-absolute" in p for p in res["problems"]), res["problems"])
+            self.assertTrue(patch_detail.non_absolute_detail_srcs(bad_after, url_map))
+
+            # Untouched legacy protocol-relative img does not trigger false failure when replaced target is absolute
+            good_after = {
+                "productInfo": {
+                    "productId": 7001,
+                    "productDetailDesc": {
+                        "desc": '<p><img src="https://img30.360buyimg.com/imgzone/jfs/t1/new1.jpg"/><img src="//img10.360buyimg.com/img/jfs/t1/keep.jpg"/></p>',
+                        "mobileDesc": '<p><img src="https://img30.360buyimg.com/imgzone/jfs/t1/new1.jpg"/></p>',
+                    },
+                }
+            }
+            self.assertEqual(patch_detail.non_absolute_detail_srcs(good_after, url_map), [])
+        finally:
+            sys.path[:] = saved_path
+            for k, v in saved_mods.items():
+                sys.modules.pop(k, None)
+                if v is not None:
+                    sys.modules[k] = v
+
 
 if __name__=="__main__":
     main()

@@ -35,7 +35,7 @@
     },
     "refresh": {
       "repository": "ctzlyj/jingmai-batch-image-refresh-skill",
-      "commit": "3b14ff7dab2f7d43df4bd768812853668d220f02",
+      "commit": "5d3234240b0b5ff391322658766929de0f6e4d6e",
       "files": {
         "mature/refresh/scripts/upload.py": {
           "source": "scripts/upload.py",
@@ -47,7 +47,7 @@
         },
         "mature/refresh/scripts/verify.py": {
           "source": "scripts/verify.py",
-          "sha256": "2d7469c5fe4cf14ce0854c9a0b4c8072c870312f85c021a4426b20f02c0d364b"
+          "sha256": "1fb1d138027d7a2f893809184744ca1502d18d1db8b6e3ebc4e53b7b0344df06"
         },
         "mature/refresh/scripts/report.py": {
           "source": "scripts/report.py",
@@ -103,7 +103,7 @@
         },
         "mature/refresh/scripts/patch_detail.py": {
           "source": "scripts/patch_detail.py",
-          "sha256": "4549da7eaee8b63b72a6d00393dc089c8b2dab24048fbe4e8ea3c22c2d486885"
+          "sha256": "b31478b9c44e94d44a07c4f4892ea7f22cf198cae64a12428bff70b07d1b777f"
         },
         "mature/refresh/scripts/list_products.py": {
           "source": "scripts/list_products.py",
@@ -111,7 +111,7 @@
         },
         "tests/test_media_reconciliation.py": {
           "source": "tests/test_media_reconciliation.py",
-          "sha256": "2f553c1607d09150402fd04a159bce53289cef925e59b4c191cbb0f93cc27713"
+          "sha256": "d626d4af098440ea29bf60cb5b560029d32fc79d8f13789a8d180dc907fb8ea0"
         }
       }
     },
@@ -670,11 +670,11 @@
     },
     "listing-eligibility": {
       "repository": "ctzlyj/jingmai-hot-product-mover-skill",
-      "commit": "7d3cdb95abccae15d8b278bea5587e53d6abc9ab",
+      "commit": "14681f03f6e16f922b82064fb48738aa823fe12d",
       "files": {
         "mature/listing/scripts/listing_eligibility.py": {
           "source": "scripts/listing_eligibility.py",
-          "sha256": "f109288df8ab4767679ced73e2e1cd02099afae8bb4d977ddc4d5a31cc73b475"
+          "sha256": "35aa437544f0627fbe8ea3ea05cf810f6171bc73bb87d7e97d14bd4cc226fbb7"
         },
         "mature/listing/scripts/listing_eligibility_entry.py": {
           "source": "scripts/listing_eligibility_entry.py",
@@ -686,7 +686,7 @@
         },
         "tests/test_exact_eligibility.py": {
           "source": "tests/test_exact_eligibility.py",
-          "sha256": "9fe02ec59ace754e6c489280d8815c0e4c4d9149ddcb4de29e9b339c532776a0"
+          "sha256": "dd8d8aefbd0e8da5879b291634218cb1018d09666205c7f0d5bffcd10c18f121"
         },
         "tests/test_listing_cli_receipt.py": {
           "source": "tests/test_listing_cli_receipt.py",

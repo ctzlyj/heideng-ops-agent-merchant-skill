@@ -10,6 +10,7 @@ shop, while the main-image PATCH path has three verified runs.
 """
 
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -20,6 +21,8 @@ import _common as common
 import detail_patch_update as detail_patch
 
 CONFIRM_WORD = "DETAIL_PATCH"
+DEFAULT_DETAIL_IMAGE_BASE = "https://img10.360buyimg.com/imgzone/"
+IMGZONE_BASE_RE = re.compile(r"^(?P<prefix>(?:https?:)?//[^/]+/imgzone/)jfs/", re.I)
 
 
 def split_args(argv):
@@ -41,12 +44,50 @@ def split_args(argv):
     return write, confirm, rest
 
 
-def detail_url_map(product, uploads):
+def _detail_image_base(live=None):
+    if isinstance(live, dict):
+        for html in common.detail_htmls(live).values():
+            for url in common.detail_src_urls(html):
+                match = IMGZONE_BASE_RE.match(str(url or "").strip())
+                if match:
+                    prefix = match.group("prefix")
+                    return ("https:" + prefix) if prefix.startswith("//") else prefix
+    return DEFAULT_DETAIL_IMAGE_BASE
+
+
+def _detail_absolute_url(img_url, image_base=None):
+    raw = str(img_url or "").strip()
+    if raw.startswith(("http://", "https://")):
+        return raw
+    if raw.startswith("//"):
+        return "https:" + raw
+    base = (image_base or DEFAULT_DETAIL_IMAGE_BASE).rstrip("/") + "/"
+    return base + common.clean_url(raw).lstrip("/")
+
+
+def non_absolute_detail_srcs(detail, url_map=None):
+    targets = {common.clean_url(v) for v in (url_map or {}).values()} if url_map is not None else None
+    problems = []
+    for field, html in common.detail_htmls(detail).items():
+        if not html:
+            continue
+        bad = [
+            index for index, url in enumerate(common.detail_src_urls(html))
+            if (targets is None or common.clean_url(url) in targets)
+            and not str(url or "").strip().startswith(("http://", "https://"))
+        ]
+        if bad:
+            problems.append("%s has non-absolute img src at %s" % (field, bad[:5]))
+    return problems
+
+
+def detail_url_map(product, uploads, live=None, image_base=None):
+    base = image_base or _detail_image_base(live)
     url_map, missing = {}, []
     for image in product.get("detailImages") or []:
         record = uploads.get(image["key"]) or {}
         if record.get("status") == "succeeded":
-            url_map[image["currentUrl"]] = common.clean_url(record["imgUrl"])
+            url_map[common.clean_url(image["currentUrl"])] = _detail_absolute_url(record["imgUrl"], base)
         else:
             missing.append(image["key"])
     return url_map, missing
@@ -98,6 +139,7 @@ def main(argv):
             print(pid, "skipped: no uploads", flush=True)
             continue
         live = common.apply_detail(cli, pid)
+        url_map, missing = detail_url_map(product, uploads, live=live)
         body, summary = detail_patch.build_detail_patch_payload(live, url_map)
         body_path = bodies / ("patch_detail_%d.json" % pid)
         body_path.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
@@ -128,7 +170,7 @@ def main(argv):
                 )
                 time.sleep(8)
                 after = common.apply_detail(cli, pid)
-                problems = detail_patch.verify_detail_patch(live, after, url_map)
+                problems = list(detail_patch.verify_detail_patch(live, after, url_map)) + non_absolute_detail_srcs(after, url_map)
                 break
             except Exception as exc:  # noqa: BLE001
                 last_error = exc

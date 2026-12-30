@@ -3,9 +3,18 @@ from __future__ import annotations
 import hashlib, json, os, re, subprocess, time
 from pathlib import Path
 from .safety import SafetyError, atomic_json, is_linked, file_sha
+from .state import FileLock
 
 DOMAIN = b"heideng-merchant-stable-index-v1\0"
 MAX_BYTES = 64 * 1024 * 1024
+GIT_LOCK_FILES = (
+    "shallow.lock",
+    "FETCH_HEAD.lock",
+    "packed-refs.lock",
+    "config.lock",
+    "HEAD.lock",
+    "refs/heideng/catalog.lock",
+)
 
 def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
@@ -48,19 +57,58 @@ class GitSource:
         self.ref = ref
         self.cache.mkdir(parents=True, exist_ok=True)
         if self.cache.is_symlink(): raise SafetyError("linked-update-cache")
-        if not (self.cache / "HEAD").exists(): self.run("init", "--bare")
-    def run(self, *args, timeout=120):
+        if not (self.cache / "HEAD").exists():
+            with self._lock():
+                if not (self.cache / "HEAD").exists():
+                    self.run("init", "--bare")
+    def _lock(self):
+        return FileLock(self.cache.with_name(self.cache.name + ".lock"), timeout=30)
+    def _exec(self, *args, timeout=120):
         try:
-            p = subprocess.run(["git", "-c", "credential.interactive=false", "-c", "http.sslVerify=true", "-C", str(self.cache), *args], env=git_environment(), capture_output=True, timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            return subprocess.run(["git", "-c", "credential.interactive=false", "-c", "http.sslVerify=true", "-C", str(self.cache), *args], env=git_environment(), capture_output=True, timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
         except (OSError, subprocess.TimeoutExpired): raise SafetyError("update-git-or-source-unavailable") from None
+    def run(self, *args, timeout=120):
+        p = self._exec(*args, timeout=timeout)
         if p.returncode: raise SafetyError("update-private-source-unreachable-or-access-required")
         if len(p.stdout) > MAX_BYTES: raise SafetyError("update-source-too-large")
         return p.stdout
+    def _clear_stale_locks(self, stderr):
+        err = (stderr or b"").decode("utf-8", errors="replace").lower()
+        if not any(token in err for token in (".lock", "file exists", "cannot lock ref")):
+            return False
+        removed = False
+        for rel in GIT_LOCK_FILES:
+            candidate = self.cache / rel
+            if is_linked(candidate) or any(is_linked(p) for p in candidate.parents if p != self.cache and self.cache in p.parents):
+                raise SafetyError("linked-update-cache")
+            if not candidate.exists():
+                continue
+            try:
+                candidate.resolve().relative_to(self.cache)
+            except ValueError:
+                raise SafetyError("linked-update-cache") from None
+            if not candidate.is_file():
+                continue
+            try:
+                candidate.unlink()
+                removed = True
+            except OSError:
+                pass
+        return removed
+    def _fetch_locked(self):
+        args = ("fetch", "--quiet", "--depth=1", "--no-tags", self.url, "+" + self.ref + ":refs/heideng/catalog")
+        p = self._exec(*args)
+        if p.returncode and self._clear_stale_locks(p.stderr):
+            p = self._exec(*args)
+        if p.returncode: raise SafetyError("update-private-source-unreachable-or-access-required")
+        if len(p.stdout) > MAX_BYTES: raise SafetyError("update-source-too-large")
     def fetch(self):
-        self.run("fetch", "--quiet", "--depth=1", "--no-tags", self.url, "+" + self.ref + ":refs/heideng/catalog")
+        with self._lock():
+            self._fetch_locked()
     def read_index(self):
-        self.fetch()
-        raw = self.run("show", "refs/heideng/catalog:updates/stable-index.json")
+        with self._lock():
+            self._fetch_locked()
+            raw = self.run("show", "refs/heideng/catalog:updates/stable-index.json")
         if len(raw) > 1024 * 1024: raise SafetyError("update-index-too-large")
         return json.loads(raw)
     def read_blob(self, oid):
