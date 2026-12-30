@@ -165,6 +165,10 @@
     "references/shop-catalog.md",
     "references/shop-content.md",
     "references/shop-reports.md",
-    "references/desk-exports.md"
+    "references/desk-exports.md",
+    "heideng_merchant/decoration.py",
+    "heideng_merchant/decoration_dom.py",
+    "scripts/smartshop_decorate.py",
+    "references/experience-decoration.md"
   ]
 }

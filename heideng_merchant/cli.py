@@ -40,6 +40,8 @@ def build_parser():
     desk.register(sub)
     from . import sku_window
     sku_window.register(sub)
+    from . import decoration
+    decoration.register(sub)
     st=sub.add_parser('status');st.add_argument('--detail',action='store_true',help='维护者查看完整来源与能力清单')
     sub.add_parser('doctor-cli', help='在临时目录用已校验的京麦 CLI 检查本机启动和官方公开 HTTPS')
     prep=sub.add_parser('prepare-core',help='隔离检查核心依赖，仅在缺失时准备。不读取密钥、不执行店铺业务')
@@ -165,6 +167,10 @@ def _dispatch(args):
             can_schedule = False
             from .sku_window import handle
             return handle(args,state)
+        if args.command == 'decoration':
+            can_schedule = False
+            from . import decoration
+            return decoration.handle(args, state)
         if args.command == 'desk':
             can_schedule = False
             from .desk import handle

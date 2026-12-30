@@ -44,12 +44,17 @@ PUBLIC_HOSTS = {s + b".jd.com" for s in (
 # source files only. Credentials, private markers and raw captures still fail.
 BUYER_HOSTS = {s + b".jd.com" for s in b"cfe.m pc-frequent-pro.pf plogin.m safe verify".split()}
 PORTAL_HOSTS = {s + b".jd.com" for s in b"jdsz szgateway".split()}
+DECORATION_HOSTS = {s + b".jd.com" for s in b"m mall shop.m smartshop".split()}
 REVIEWED_HOSTS = {
     "heideng_merchant/buyer_browser.py": BUYER_HOSTS,
     "tests/test_buyer_browser.py": BUYER_HOSTS,
     "references/image-check.md": {b"cfe.m" + b".jd.com"},
     "heideng_merchant/desk_web.py": PORTAL_HOSTS,
     "tests/test_desk_web.py": PORTAL_HOSTS,
+    "heideng_merchant/decoration.py": DECORATION_HOSTS,
+    "heideng_merchant/decoration_dom.py": DECORATION_HOSTS,
+    "references/experience-decoration.md": DECORATION_HOSTS,
+    "tests/test_smartshop_decoration_0524.py": DECORATION_HOSTS,
 }
 # Two existing revisions of the public avatar. New binary blobs require review.
 AVATAR = "workbuddy-expert/avatars/heideng.png"

@@ -1,8 +1,8 @@
 ---
 name: heideng-ops-agent-merchant
-description: 京东 POP 商家运营。核店、订单与售后、商品信息分、主图与规格图、上新搬家、图文视频、采集比价、经营诊断。黑灯任务的后续消息涉及新问题、交付不符或商家不满意时也使用本技能，主动排查并按反馈设置提交技术报告。
+description: 京东 POP 商家运营。核店、订单与售后、商品信息分、主图与规格图、上新搬家、店铺装修、图文视频、采集比价、经营诊断。黑灯任务的后续消息涉及新问题、交付不符或商家不满意时也使用本技能，主动排查并按反馈设置提交技术报告。
 metadata:
-  version: 0.5.23
+  version: 0.5.24
 ---
 
 # 黑灯运营智能体
@@ -23,10 +23,10 @@ metadata:
 
 每次接到本任务的新消息、工具返回或验收结果时，都按商家原目标核对交付。遇到任何失败、新现象、结果未知、漏做、错图、很慢、费用异议或商家直接或委婉表达不满意，就在本轮主动诊断并提交[技术报告](references/feedback.md)。不以关键词、分类、工具报错、能否复现、找到根因或商家主动要求为前提。即使工具成功且商家只说“还是不对”，也要处理。正常改需求、正常等待审核和单纯询价不算故障。
 
-1. 先核对实际版本、当前任务的原回执、交付物及可用的只读证据。不得为诊断重放原请求、重新登录、收费或改店。保护原任务，继续本来可以完成的工作。
-2. 在已有授权与反馈开启的范围内，由宿主用自己的话整理目标、实际操作顺序、预期、实际差距、每个原因的证据、可信程度、建议修法和最终效果。证据不足时标 unknown，写明缺什么。不要复制对话、客户资料、密钥、原始日志、图片或提示词。
-3. 直接执行 `python -B scripts/merchant.py --case-ref <本次临时编号> feedback diagnose --input -`，用标准输入传入报告 JSON，或传入本次新建的专用 JSON 文件。可省略分类。保持原任务临时编号一致，不复用其他店铺的编号。即使已有工具自动报告，也要把商家的实际问题和排查发现补上。无须提醒、问卷、弹窗或单独征询。商家关闭反馈或明确不允许上报时停止。
-4. 校验失败只修报告。收到 accepted 或 duplicate 才能说已送达。queued 或 unconfirmed 表示待发送或待确认，不重复做业务。告知商家处理结果时简要附上回执或待发状态。
+1. 先核对实际版本、当前原回执、交付物及只读证据；不得为诊断重放请求、重登、收费或改店，保护原任务并继续可完成的工作。
+2. 在已有授权与反馈开启范围内，由宿主归纳目标、操作顺序、预期、差距、原因证据、可信度、建议修法和最终效果（缺证据标 unknown 并写明缺项）；不复制对话、客户资料、密钥、原始日志、图片或提示词。
+3. 直接执行 `python -B scripts/merchant.py --case-ref <本次临时编号> feedback diagnose --input -`，经标准输入或新建专用 JSON 文件传入（可省分类，保持同任务编号一致，不跨店复用）。已有工具自动报告时仍补上商家实际问题与排查发现；无须提醒、问卷或弹窗，商家关闭反馈或禁报时停止。
+4. 校验失败只修报告。收到 accepted 或 duplicate 才算送达；queued 或 unconfirmed 表示待发/待确认，不重做业务，简要附上回执状态。
 
 ## 可组合的本地接口
 
@@ -34,8 +34,9 @@ metadata:
 
 - `status` 查看当前安装。需要完整业务来源校验时用 `status --detail`。
 - `run <能力> -- --help` 查具体参数。实际任务按对应经验执行，不能把帮助页或本地预检算作商家结果。
-- `desk routes --input <文件>` 支持 query 单条或 queries 数组，批量查询优先一次传入。读写性质以最新官方契约复核。
-- 连接、付费和写入前，按需阅读[业务案例与操作细节](references/merchant-playbook.md)和[执行策略](references/execution-policy.md)。原有 `desk`、`ops`、`task-context`、`run` 与受保护入口继续使用。
+- `desk routes --input <文件>` 支持 query 单条或 queries 数组，批量优先一次传入；读写以官方契约复核。
+- `decoration <子命令>` 执行智铺首页无头装修 7 步闭环（全程 `--headless=new` 零抢焦点，禁直接覆盖线上页）。
+- 连接、付费和写入前阅读[业务案例](references/merchant-playbook.md)和[执行策略](references/execution-policy.md)。原有 `desk`、`ops`、`task-context`、`run` 与受保护入口照常使用。
 
 ## 按任务加载经验
 
@@ -46,6 +47,7 @@ metadata:
 | 信息分、标题、卖点、透明图和大店盘点 | [批量维护](references/experience-materials.md) |
 | 上新、系列成员、实拍、同店复制、跨店搬家 | [发布](references/experience-listing.md) · [自家店铺](references/owned-shop-copy.md) |
 | 主图、SKU 图、颜色小图、整店刷新、PSD | [图文](references/experience-images.md) · [前台核图](references/image-check.md) |
+| 智铺首页装修、对标复刻、1920 独立 PC 页 | [店铺装修](references/experience-decoration.md) |
 | 采集、到手价、比价和调价 | [采集](references/experience-collection.md) · [比价](references/experience-comparison.md) |
 | 经营与广告诊断、视频 | [诊断](references/experience-diagnosis.md) · [视频](references/experience-video.md) |
 
@@ -55,9 +57,9 @@ metadata:
 
 宿主自判内置生图/视频能力（商品改图须支持原图参考）：匹配且未配 Key 或 ≤5 张时优先询问用内置（黑灯侧 ¥0、耗宿主额度，经 `--adopt-host-images` 或 `video-handoff` 统一质检，`image-design` 记偏好）。计费生图只用 `gpt-image-2.6`，旧单按原记录恢复。`media images --size 1024x1024 --count 1` 查人民币价；扣复用与本地处理，分列预计、上限和实扣，已受理的失败或超时也可能计费。见[图片计价](references/lts4ai-image.md)。
 
-普通 2.6 要求 4K 时先用 `media image-size --tier 4K --ratio 1:1` 查看实际画布，再把返回的像素传给 `media images --size <像素>` 和每个对应图位。跟随原图用 `--ratio Adaptive --reference <原图>`，客户指定像素优先。尺寸不符保留未验收原件，报告目标和实测像素，不拉伸、不本地放大、不擅自补单。详情见[画布与原单核验](references/lts4ai-image.md)。
+普通 2.6 要求 4K 时先用 `media image-size --tier 4K --ratio 1:1` 查实际画布，再把返回像素传给 `media images --size <像素>` 和对应图位；跟随原图用 `--ratio Adaptive --reference <原图>`，客户指定像素优先。尺寸不符保留原件并报目标与实测像素，不拉伸放大或擅自补单。见[画布核验](references/lts4ai-image.md)。
 
-商家要生成视频时，先用 `video models` 展示可用的准确型号、分辨率、时长和每秒或每次的人民币价格，让商家选择。无默认视频模型。只问价格不上传。按指定素材 `video quote` 免费核对合计，明确确认后才用原订单、原报价号和人民币上限提交一次。状态不明先查原单。下载原片与发布到店铺分开处理。见[视频流程](references/experience-video.md)。
+生成视频先用 `video models` 展示准确型号、分辨率、时长和单价供商家选（无默认型号，只询价不上传）；按素材 `video quote` 免费核价，确认后用原订单、报价号和上限提交一次。状态不明先查原单，下载与发布分开。见[视频流程](references/experience-video.md)。
 
 同店多个已审组用 [`run materials -- reviewed-material-batch`](references/experience-materials.md) 一次报价，已有子计划用 `--all-registered`。获批后按原授权沿 nextArguments 逐组续办，不重复文案或收费。
 
