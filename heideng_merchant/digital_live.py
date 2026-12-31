@@ -199,7 +199,7 @@ def redact_digital_live_receipt(obj: Any) -> Any:
         cleaned: dict[str, Any] = {}
         for k, v in obj.items():
             kl = str(k).lower()
-            if kl in ("phone", "mobile", "contactphone", "contact_phone", "telephone", "tel"):
+            if kl in ("phone", "mobile", "contactphone", "contact_phone", "telephone", "tel", "pin", "mainpin", "userpin"):
                 cleaned[k] = "[REDACTED]"
                 continue
             cleaned[k] = redact_digital_live_receipt(v)
@@ -302,8 +302,8 @@ def _parse_expiry_timestamp_ms(value: Any) -> int | None:
     return None
 
 
-def parse_shop_identity_payload(payload: Any) -> dict[str, str]:
-    """Extract venderId/shopId/shopName from jlive getShopInfo or webLiveCrm app/getCurrentVenderInfo."""
+def parse_shop_identity_payload(payload: Any) -> dict[str, Any]:
+    """Extract venderId/shopId/shopName (plus optional pin/venderType) from getShopInfo or getCurrentVenderInfo."""
     if not isinstance(payload, dict):
         return {"venderId": "", "shopId": "", "shopName": ""}
     data = payload.get("data")
@@ -321,9 +321,34 @@ def parse_shop_identity_payload(payload: Any) -> dict[str, str]:
         vid = str(node.get("venderId") or node.get("vendorId") or "").strip()
         sid = str(node.get("shopId") or "").strip()
         sname = str(node.get("shopName") or node.get("venderName") or node.get("companyName") or "").strip()
-        if vid or sid or sname:
-            return {"venderId": vid, "shopId": sid, "shopName": sname}
+        pin = str(node.get("pin") or node.get("mainPin") or node.get("userPin") or "").strip()
+        vtype = node.get("venderType")
+        if vid or sid or sname or pin:
+            out: dict[str, Any] = {"venderId": vid, "shopId": sid, "shopName": sname}
+            if pin:
+                out["pin"] = pin
+            if vtype not in (None, ""):
+                out["venderType"] = vtype
+            return out
     return {"venderId": "", "shopId": "", "shopName": ""}
+
+
+def parse_recharge_payload(payload: Any) -> bool:
+    """Verify webLiveCrm app/recharge response ({code:'200', data:{result:true}}), rejecting data.result=false."""
+    if not isinstance(payload, dict):
+        return False
+    code = payload.get("code")
+    code_bad = code is not None and str(code).upper() not in ("0", "200", "SUCCESS")
+    if code_bad:
+        return False
+    data = payload.get("data")
+    if isinstance(data, dict) and "result" in data:
+        return data.get("result") is True
+    if "result" in payload:
+        return payload.get("result") is True
+    if "success" in payload:
+        return payload.get("success") is True
+    return str(code or "").upper() in ("0", "200", "SUCCESS")
 
 
 def parse_account_info_payload(payload: Any, *, now_ms: int | None = None) -> dict[str, Any]:

@@ -62,6 +62,7 @@ REVIEWED_HOSTS = {
     "tests/test_smartshop_decoration_0524.py": DECORATION_HOSTS,
     "tests/test_digital_live_0528.py": DIGITAL_LIVE_HOSTS,
     "tests/test_digital_live_0529.py": DIGITAL_LIVE_HOSTS,
+    "tests/test_digital_live_0531.py": DIGITAL_LIVE_HOSTS,
 }
 # Two existing revisions of the public avatar. New binary blobs require review.
 AVATAR = "workbuddy-expert/avatars/heideng.png"

@@ -1,4 +1,4 @@
-# 黑灯运营智能体 0.5.30 · 通用商家版
+# 黑灯运营智能体 0.5.31 · 通用商家版
 
 黑灯提供京东 POP 业务规则、案例、官方操作目录和可调用的本地 CLI。当前 Agent 负责理解意图与选择工具。目录之外可继续使用已获授权的原生工具、新接口和自定义工作流。无需更换模型，不要求一套固定的执行顺序。
 
@@ -22,6 +22,8 @@
 先核对当前宿主实际加载的目录。若宿主已发现共享安装，请复用，不要在多个搜索目录重复注册同一技能。新安装各自管理本地状态，保留已有店铺授权的归属。无法自动发现技能的 Agent 可直接读取 SKILL.md 或调用[本地 JSON 接口](references/agent-api.md)。只读发现不需要生图密钥。真实业务需要相应的店铺授权及运行环境。
 
 ## 多商品补图与费用确认
+
+0.5.31 补齐 `digital-live` 在全新未开通真实 POP 店铺上实现 5 步原生全自动零绕路跑通的最后 4 处边界修补：① `run_headless_create` 在 `resolve_ailive_iframe` 挂载后显式等待 `input[maxlength='15']:visible, input[placeholder*='标题']:visible`（超时 20s）渲染完成并在读取 `getProductList` 前按需泵等待，根治 iframe 挂载（0.3s）与 React 表单渲染（1.6s）竞态导致的 `create-live-title-input-not-found`；② `apply_product_screening_and_weighting` 将分页选品商品块文本长度上限由 `400/450` 放宽至 `3000`（适配内嵌 AI 讲解脚本预览的 475–769 字真实商品行），优先锁定含 `skuId` 且恰好包含 `3` 枚 `ant-radio-input` 的最内层商品块并通过 `label` / `.ant-radio-wrapper` 点击单轮讲解多次，确保 5/5 爆品加权生效；③ `run_headless_activate` 在 `app/recharge` 返回成功后增加最多 10 秒（每 1.5 秒一次）同会话 `POST getAccountInfo` 轮询（`_poll_account_info_until_activated`），吸收后台 3–5 秒权益落库异步延迟，一步带出真实 `activated=true` 与 `versionBeginTime`/`versionEndTime` 无缝衔接 `create`；④ `parse_shop_identity_payload` 与 `direct_api_recharge_zero_yuan` 补齐官方 `webLiveCrm/app/recharge` 必传载荷字段（`source='jd_live_new_link'`、`pin`/`mainPin`、`venderType`、`phone`），并经 `parse_recharge_payload` 严格校验 `data.result !== false` 及在 `redact_digital_live_receipt` 同步脱敏 `pin`。
 
 0.5.30 根治 Windows 11 默认终端（Windows Terminal / DefTerm）下后台 worker 高频弹出黑框并残留 `0x800700e8`（`ERROR_NO_DATA`）报错窗的问题：① 在 `heideng_merchant/safety.py` 统一封装 Windows 后台静默启动辅助函数（`windows_no_window_flags`、`background_subprocess_kwargs`、`background_python`），彻底剥离与 `CREATE_NO_WINDOW` 冲突的 `DETACHED_PROCESS`（`0x00000008`）及 `CREATE_NEW_CONSOLE`（`0x00000010`），统一改用 `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`（对纯无界面后台 worker 优先使用同目录 `pythonw.exe` 并附 `SW_HIDE`）；② 全量修复 `heideng_merchant/feedback.py`（`feedback_worker.py` 并增加 `sender.lock` 并发去重防高频重复起停）、`heideng_merchant/update_client.py`（`update_worker.py`）、`heideng_merchant/fee_wait.py`（`fee_wait_worker.py` 保留 `CREATE_BREAKAWAY_FROM_JOB` 与 `winerror=5` 前台回退且不向原生弹窗传 `SW_HIDE`）、`mature/connection/scripts/linker.py`（`server.py`）、`mature/refresh/scripts/start_job.py` 与 `workbuddy-jd-connector/card.py` 共 6 处后台启动入口；③ 加固 `mature/listing/scripts/win_no_window.py` 与 `mature/refresh/scripts/no_window.py` 兜底包装，追加 `CREATE_NO_WINDOW` 时同步清除调用方可能传入的 `DETACHED_PROCESS` 和 `CREATE_NEW_CONSOLE` 位，实现 Windows 11 全程零闪窗、零 Windows Terminal 新窗残留。
 
@@ -135,7 +137,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 将下面这句话发给当前使用的 Agent。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.30 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，保持分类反馈默认开启（未经我明确要求不得代为关闭）并报告当前状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.31 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，保持分类反馈默认开启（未经我明确要求不得代为关闭）并报告当前状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -161,8 +163,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.30:refs/tags/v0.5.30
-git rev-parse --verify "refs/tags/v0.5.30^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.31:refs/tags/v0.5.31
+git rev-parse --verify "refs/tags/v0.5.31^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。

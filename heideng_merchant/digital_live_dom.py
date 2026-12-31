@@ -46,6 +46,7 @@ from .digital_live import (
     parse_account_info_payload,
     parse_check_cover_payload,
     parse_product_list_payload,
+    parse_recharge_payload,
     parse_shop_identity_payload,
     parse_valid_name_payload,
     screen_and_weight_live_products,
@@ -969,10 +970,12 @@ def apply_product_screening_and_weighting(frame, product_plan: dict[str, Any]) -
         did_remove = bool(
             frame.evaluate(
                 """(skuId) => {
-                    const blocks = Array.from(document.querySelectorAll('div, li')).filter(el => {
+                    const all = Array.from(document.querySelectorAll('div, li')).filter(el => {
                         const t = (el.textContent || '');
-                        return t.includes(skuId) && t.length < 400 && el.querySelector('button, a, [role="button"], .anticon-delete');
+                        return t.includes(skuId) && t.length < 3000 && el.querySelector('button, a, [role="button"], .anticon-delete');
                     });
+                    const exactRow = all.filter(el => el.querySelectorAll('input.ant-radio-input, input[type="radio"]').length === 3);
+                    const blocks = exactRow.length ? exactRow : all;
                     blocks.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
                     for (const blk of blocks) {
                         const del = Array.from(blk.querySelectorAll('button, a, span, [role="button"]')).find(el =>
@@ -1002,15 +1005,21 @@ def apply_product_screening_and_weighting(frame, product_plan: dict[str, Any]) -
         did_weight = bool(
             frame.evaluate(
                 """(skuId) => {
-                    const blocks = Array.from(document.querySelectorAll('div, li')).filter(el => {
+                    const all = Array.from(document.querySelectorAll('div, li')).filter(el => {
                         const t = (el.textContent || '');
-                        return t.includes(skuId) && t.length < 450 && el.querySelector('input.ant-radio-input, input[type="radio"]');
+                        return t.includes(skuId) && t.length < 3000 && el.querySelector('input.ant-radio-input, input[type="radio"]');
                     });
+                    const exactRow = all.filter(el => el.querySelectorAll('input.ant-radio-input, input[type="radio"]').length === 3);
+                    const blocks = exactRow.length ? exactRow : all;
                     blocks.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
                     for (const blk of blocks) {
                         const radio = blk.querySelector('input.ant-radio-input[value="multiple"], input[type="radio"][value="multiple"]');
                         if (radio) {
-                            if (!radio.checked) radio.click();
+                            if (!radio.checked) {
+                                const lbl = radio.closest('label, .ant-radio-wrapper');
+                                if (lbl) lbl.click();
+                                if (!radio.checked) radio.click();
+                            }
                             return Boolean(radio.checked || (radio.closest('.ant-radio') && radio.closest('.ant-radio').classList.contains('ant-radio-checked')));
                         }
                     }
@@ -1217,28 +1226,29 @@ def _context_request_json(sess: DigitalLiveHeadlessSession, method: str, url: st
         return 0, None
 
 
-def _fetch_pre_activation_identity(sess: DigitalLiveHeadlessSession) -> dict[str, str]:
-    """Read authoritative shop identity before JoyAvatar activation via jlive getShopInfo or webLiveCrm getCurrentVenderInfo."""
-    merged = {"venderId": "", "shopId": "", "shopName": ""}
+def _fetch_pre_activation_identity(sess: DigitalLiveHeadlessSession) -> dict[str, Any]:
+    """Read authoritative shop identity (including pin/venderType for CRM recharge) via getShopInfo or getCurrentVenderInfo."""
+    merged: dict[str, Any] = {"venderId": "", "shopId": "", "shopName": ""}
+
+    def _merge_parsed(parsed: dict[str, Any]) -> None:
+        for k in ("venderId", "shopId", "shopName", "pin", "venderType"):
+            val = parsed.get(k)
+            if val not in (None, "") and not merged.get(k):
+                merged[k] = val
 
     for key in ("getCurrentVenderInfo", "getShopInfo"):
         ev = sess.xhr.latest(key)
         if ev and isinstance(ev.get("json"), dict):
-            parsed = parse_shop_identity_payload(ev["json"])
-            for k in ("venderId", "shopId", "shopName"):
-                if parsed.get(k) and not merged[k]:
-                    merged[k] = parsed[k]
+            _merge_parsed(parse_shop_identity_payload(ev["json"]))
 
-    if not merged["venderId"] or not merged["shopId"]:
+    if not merged["venderId"] or not merged["shopId"] or not merged.get("pin") or merged.get("venderType") in (None, ""):
         for url in (YANXI_GET_CURRENT_VENDER_INFO_URL, JOYAVATAR_GET_CURRENT_VENDER_INFO_URL):
             for method in ("GET", "POST"):
                 status, body = _context_request_json(sess, method, url)
                 if status == 200 and isinstance(body, dict):
                     parsed = parse_shop_identity_payload(body)
-                    for k in ("venderId", "shopId", "shopName"):
-                        if parsed.get(k) and not merged[k]:
-                            merged[k] = parsed[k]
-                    if merged["venderId"] and merged["shopId"]:
+                    _merge_parsed(parsed)
+                    if parsed.get("venderId") or parsed.get("pin"):
                         return merged
     return merged
 
@@ -1265,6 +1275,33 @@ def _fetch_account_info(sess: DigitalLiveHeadlessSession, *, wait_seconds: float
     return {"activated": False}
 
 
+def _poll_account_info_until_activated(
+    sess: DigitalLiveHeadlessSession,
+    *,
+    max_wait_seconds: float = 10.0,
+    interval_ms: int = 1500,
+) -> dict[str, Any]:
+    """Poll same-session POST getAccountInfo up to max_wait_seconds to absorb 3-5s backend entitlement sync lag."""
+    info = _fetch_account_info(sess, wait_seconds=3.0)
+    if info.get("activated"):
+        return info
+    deadline = time.monotonic() + max_wait_seconds
+    while time.monotonic() < deadline:
+        _pump_wait(sess.page, interval_ms)
+        status, body = _context_request_json(sess, "POST", JOYAVATAR_GET_ACCOUNT_INFO_URL, {})
+        if status == 200 and isinstance(body, dict):
+            parsed = parse_account_info_payload(body)
+            if parsed.get("activated"):
+                return parsed
+            if parsed.get("venderId") or parsed.get("shopId") or parsed.get("versionEndTime"):
+                info = parsed
+        elif getattr(sess.context, "request", None) is None:
+            latest = _fetch_account_info(sess, wait_seconds=1.5)
+            if latest.get("activated"):
+                return latest
+    return info
+
+
 def direct_api_recharge_zero_yuan(
     sess: DigitalLiveHeadlessSession,
     *,
@@ -1273,7 +1310,7 @@ def direct_api_recharge_zero_yuan(
     expected_vender_id: str | None = None,
     expected_shop_id: str | None = None,
 ) -> dict[str, Any]:
-    """Same-session webLiveCrm app/getCurrentVenderInfo + POST app/recharge fallback when iframe hits JFE 302/ERR_ABORTED."""
+    """Same-session webLiveCrm app/getCurrentVenderInfo + POST app/recharge fallback with official source/pin/venderType fields."""
     identity = _fetch_pre_activation_identity(sess)
     assert_shop_identity_match(
         identity,
@@ -1282,6 +1319,7 @@ def direct_api_recharge_zero_yuan(
     )
     p = contact_phone
     req_body: dict[str, Any] = dict(
+        source="jd_live_new_link",
         phone=p,
         mobile=p,
         contactPhone=p,
@@ -1289,30 +1327,29 @@ def direct_api_recharge_zero_yuan(
     )
     if identity.get("venderId"):
         req_body["venderId"] = identity["venderId"]
+    if identity.get("venderType") not in (None, ""):
+        req_body["venderType"] = identity["venderType"]
+    if identity.get("pin"):
+        req_body["pin"] = identity["pin"]
     if identity.get("shopId"):
         req_body["shopId"] = identity["shopId"]
     if identity.get("shopName"):
         req_body["shopName"] = identity["shopName"]
 
+    safe_identity = {k: identity.get(k, "") for k in ("venderId", "shopId", "shopName")}
     for url in (YANXI_APP_RECHARGE_URL, JOYAVATAR_APP_RECHARGE_URL):
         status, body = _context_request_json(sess, "POST", url, req_body)
-        if status == 200 and isinstance(body, dict):
-            ok = bool(
-                body.get("result") is True
-                or body.get("success") is True
-                or str(body.get("code") or "") in ("0", "200")
-            )
-            if ok:
-                return {
-                    "rechargeConfirmed": True,
-                    "channel": "direct-api-webLiveCrm-recharge",
-                    "identity": identity,
-                    "contactPhoneRedacted": True,
-                }
+        if status == 200 and isinstance(body, dict) and parse_recharge_payload(body):
+            return {
+                "rechargeConfirmed": True,
+                "channel": "direct-api-webLiveCrm-recharge",
+                "identity": safe_identity,
+                "contactPhoneRedacted": True,
+            }
     return {
         "rechargeConfirmed": False,
         "channel": "direct-api-webLiveCrm-recharge",
-        "identity": identity,
+        "identity": safe_identity,
         "contactPhoneRedacted": True,
     }
 
@@ -1420,12 +1457,7 @@ def run_headless_activate(
                 _pump_wait(sess.page, 1200)
                 recharge_ev = sess.xhr.latest("recharge")
                 if recharge_ev and isinstance(recharge_ev.get("json"), dict):
-                    rj = recharge_ev["json"]
-                    recharge_ok = bool(
-                        rj.get("result") is True
-                        or rj.get("success") is True
-                        or str(rj.get("code") or "") in ("0", "200")
-                    )
+                    recharge_ok = parse_recharge_payload(recharge_ev["json"])
                 qr_ev = sess.xhr.latest("getQrCode")
                 if qr_ev and int(qr_ev.get("status") or 0) >= 500:
                     qr_500_ignored = True
@@ -1459,7 +1491,7 @@ def run_headless_activate(
                 contact_phone=contact_phone,
             )
 
-        post_info = _fetch_account_info(sess, wait_seconds=5.0)
+        post_info = _poll_account_info_until_activated(sess, max_wait_seconds=10.0, interval_ms=1500) if recharge_ok else _fetch_account_info(sess, wait_seconds=5.0)
         # Finding 4 #3: 0-yuan market order completion may not sync JoyAvatar access until app/recharge is triggered
         if not post_info.get("activated") and channel_used == "fallback-fw-market-zero-yuan":
             sync_res = direct_api_recharge_zero_yuan(
@@ -1471,7 +1503,7 @@ def run_headless_activate(
             )
             if sync_res["rechargeConfirmed"]:
                 recharge_ok = True
-            post_info = _fetch_account_info(sess, wait_seconds=5.0)
+            post_info = _poll_account_info_until_activated(sess, max_wait_seconds=10.0, interval_ms=1500)
 
         merged_post = {
             **post_info,
@@ -1525,11 +1557,16 @@ def run_headless_create(
         sess.page.goto(JOYAVATAR_CREATE_URL, wait_until="domcontentloaded", timeout=25000)
         _assert_logged_in(sess.page)
         frame = resolve_ailive_iframe(sess.page)
+        title_selector = "input[maxlength='15']:visible, input[placeholder*='标题']:visible, input[name*='title']:visible"
+        try:
+            frame.wait_for_selector(title_selector, timeout=20000)
+        except Exception:
+            pass
         dismiss_survey_and_guide_overlays(sess.page)
         dismiss_survey_and_guide_overlays(frame)
 
         # Fill title & validate via live/v1/validName (Finding 8: handles boolean data=false)
-        title_inp = frame.locator("input[placeholder*='标题']:visible, input[name*='title']:visible, input[maxlength='15']:visible").first
+        title_inp = frame.locator(title_selector).first
         if title_inp.count() == 0:
             raise SafetyError("create-live-title-input-not-found")
         title_inp.fill(title)
@@ -1553,7 +1590,10 @@ def run_headless_create(
             _pump_wait(sess.page, 800)
         cover_check = assert_cover_check_passed(frame, sess.xhr)
 
-        # Finding 7: Parse getProductList (data.chooseProductList) and accept prepare-receipt.json (spec.productPlan)
+        # Wait briefly for getProductList XHR if still in flight, then parse data.chooseProductList & spec.productPlan
+        prod_wait_end = time.monotonic() + 4.0
+        while time.monotonic() < prod_wait_end and not sess.xhr.latest("getProductList"):
+            _pump_wait(sess.page, 300)
         prod_ev = sess.xhr.latest("getProductList")
         live_products = parse_product_list_payload(prod_ev["json"]) if (prod_ev and prod_ev.get("json") is not None) else []
         prep_plan = spec.get("productPlan") if isinstance(spec.get("productPlan"), dict) else {}
