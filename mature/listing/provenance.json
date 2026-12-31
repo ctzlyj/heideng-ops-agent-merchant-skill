@@ -26,7 +26,7 @@
     },
     "scripts/jd_product_mover.py": {
       "upstreamSha256": "31f462335937282c47234fbbddc5baa12713f0668a63b38c09eafd60da3c5318",
-      "sha256": "02bf840fb6dd013de2723a783e720833309a2f0cf7e3942ce478161164212070",
+      "sha256": "bbc394a0284e2db680072c2303ef8232d516e73770b63654098ec732fe6f3225",
       "adapted": true
     },
     "scripts/jd_product_pipeline.py": {

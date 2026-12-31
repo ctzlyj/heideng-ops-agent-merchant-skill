@@ -171,10 +171,24 @@ def _dispatch(args):
             return handle(args,state)
         if args.command == 'decoration':
             can_schedule = False
+            if args.decoration_action in ('probe', 'prepare-assets', 'build-draft', 'publish'):
+                from .runtime_dependencies import reexec_browser_runtime
+                switched = reexec_browser_runtime(state)
+                if switched is not None:
+                    from . import feedback
+                    feedback.delegated()
+                    return switched
             from . import decoration
             return decoration.handle(args, state)
         if args.command == 'digital-live':
             can_schedule = False
+            if args.digital_live_action in ('check', 'activate', 'prepare', 'create', 'verify'):
+                from .runtime_dependencies import reexec_browser_runtime
+                switched = reexec_browser_runtime(state)
+                if switched is not None:
+                    from . import feedback
+                    feedback.delegated()
+                    return switched
             from . import digital_live
             return digital_live.handle(args, state)
         if args.command == 'desk':

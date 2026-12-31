@@ -38,6 +38,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(raw)
     try:
         state = args.state or installed_state(ROOT)
+        if args.decoration_action in ("probe", "prepare-assets", "build-draft", "publish"):
+            from heideng_merchant.runtime_dependencies import reexec_browser_runtime
+            switched = reexec_browser_runtime(state, argv=raw, script_rel="scripts/smartshop_decorate.py")
+            if switched is not None:
+                return switched
         return decoration.handle(args, state)
     except SafetyError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))

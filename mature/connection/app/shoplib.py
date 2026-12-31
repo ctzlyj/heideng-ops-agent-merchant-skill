@@ -17,6 +17,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from contextlib import contextmanager
@@ -103,15 +104,31 @@ def read_json(path: Path, default=None):
 
 
 def write_json(path: Path, data) -> None:
-    """UTF-8 无 BOM、原子写入（jdo-cli 读不了带 BOM 的 JSON）。"""
+    """UTF-8 无 BOM、原子写入（jdo-cli 读不了带 BOM 的 JSON），带 Windows 文件占用重试。"""
     from heideng_merchant import require_local
     require_local(path, parents=True)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=2)
-        fh.write("\n")
-    os.replace(tmp, path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+        for attempt in range(6):
+            try:
+                os.replace(tmp, path)
+                return
+            except OSError as exc:
+                winerr = getattr(exc, "winerror", None)
+                if attempt < 5 and (isinstance(exc, PermissionError) or winerr in (5, 32, 33)):
+                    time.sleep(0.05 * (attempt + 1))
+                    continue
+                raise
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 
 def extract_json(text: str):

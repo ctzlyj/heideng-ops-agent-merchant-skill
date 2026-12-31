@@ -237,7 +237,10 @@ class LoginJob:
                 cfg["default_profile"] = self._default_before
             else:
                 cfg.pop("default_profile", None)
-            sl.write_json(self._config_path, cfg)
+            try:
+                sl.write_json(self._config_path, cfg)
+            except OSError:
+                pass
 
     def _init_profile(self):
         args = ["--endpoint", sl.DEFAULT_ENDPOINT, "init", "--profile", self.profile,

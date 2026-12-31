@@ -177,6 +177,24 @@ def reexec_update_runtime(state, argv=None):
         return subprocess.call([str(interpreter),'-I','-B',str(Path(__file__).resolve().parents[1]/'scripts/merchant.py'),*(sys.argv[1:] if argv is None else argv)],env=env)
 
 
+def reexec_browser_runtime(state, argv=None, script_rel='scripts/merchant.py'):
+    """Switch Playwright/Pillow commands into prepared runtime-venv when invoked from host Python."""
+    if os.environ.get('HEIDENG_MERCHANT_BROWSER_RUNTIME') == '1':
+        return None
+    try:
+        import playwright.sync_api  # noqa: F401
+        from PIL import Image  # noqa: F401
+        return None
+    except ImportError:
+        interpreter = runtime_python(state)
+        if interpreter.absolute() == Path(sys.executable).absolute():
+            raise SafetyError('merchant-browser-runtime-playwright-required')
+        env = clean_environment(Path(state) / 'runtime-home', os.environ)
+        env.update(HEIDENG_MERCHANT_BROWSER_RUNTIME='1', HEIDENG_MERCHANT_HOME=str(Path(state).resolve()))
+        script = Path(__file__).resolve().parents[1] / script_rel
+        return subprocess.call([str(interpreter), '-I', '-B', '-X', 'utf8', str(script), *(sys.argv[1:] if argv is None else argv)], env=env)
+
+
 def model_cache_environment(state):
     cache = Path(state).resolve()/'model-cache'
     return {'REMBG_HOME': str(cache/'rembg'), 'U2NET_HOME': str(cache/'u2net')}

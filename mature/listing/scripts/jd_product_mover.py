@@ -472,13 +472,20 @@ class HttpClient:
         raise MoverError(f"下载失败：{url}：{last_error}")
 
 
+_JD_WATERMARK_PATH_RE = re.compile(r"/(?:n0|popWaterMark)/(?:s\d+x\d+_)?(?=jfs/)", re.I)
+
+
 def jd_image_url(path: str, *, square: bool) -> str:
-    if path.startswith("//"):
-        return "https:" + path
-    if path.startswith(("http://", "https://")):
-        return path
+    raw = str(path or "").strip()
+    if raw.startswith("//"):
+        raw = "https:" + raw
+    if raw.startswith(("http://", "https://")):
+        if ".360buyimg.com/" in raw.lower():
+            raw = _JD_WATERMARK_PATH_RE.sub("/imgzone/", raw)
+            raw = re.sub(r"\.avif(?=$|[?#])", "", raw, flags=re.I)
+        return raw
     prefix = "https://img10.360buyimg.com/n1/s800x800_" if square else "https://img10.360buyimg.com/img/"
-    return prefix + path.lstrip("/")
+    return prefix + raw.lstrip("/")
 
 
 def save_png(content: bytes, destination: Path, *, square: bool) -> None:

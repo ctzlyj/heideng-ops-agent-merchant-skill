@@ -44,6 +44,7 @@ class BrowserAuthJob:
         self._done, self._cancelled = threading.Event(), threading.Event()
         self._commit_lock = threading.RLock()
         self._resume_event = threading.Event()
+        self._parked_for_resume = threading.Event()
         self._workspace_check_requested = threading.Event()
         self._workspace_check_handled = False
         self._workspace_checked = threading.Event()
@@ -84,8 +85,12 @@ class BrowserAuthJob:
                     self.run()
                 if self.status == 'success' or self.stage == 'deferred':
                     break
-                self._resume_event.wait()
-                self._resume_event.clear()
+                self._parked_for_resume.set()
+                try:
+                    self._resume_event.wait()
+                    self._resume_event.clear()
+                finally:
+                    self._parked_for_resume.clear()
         finally:
             if self._shutdown_requested.is_set() and not self._cancelled.is_set() and self.status != 'success':
                 try:self._settle_shutdown()
@@ -277,6 +282,7 @@ class BrowserAuthJob:
             self._finish('success', 'ready', '已连接：' + identity['shopName'])
 
     def run(self):
+        self._parked_for_resume.clear()
         self._proof_saved = False
         if os.environ.get('HEIDENG_BACKGROUND') == '1' or os.environ.get('JINGMAI_LINKER_BACKGROUND') == '1':
             self._finish('failed', 'deferred', '后台任务不发起扫码或授权。', 'background')
@@ -342,6 +348,7 @@ class BrowserAuthJob:
                 return
             if not identity:
                 self._stage('waiting_login', '登录尚未完成，页面已保留。请继续登录，或由宿主用 --resume 恢复原任务。')
+                self._parked_for_resume.set()
                 return
             self.expect_vender_id = str(identity.get('venderId') or self.expect_vender_id)
             self.shop_name = identity.get('shopName') or self.shop_name
@@ -350,6 +357,7 @@ class BrowserAuthJob:
                 self.login_factory = LoginJob
             if self.connection_deadline is not None and time.monotonic() >= self.connection_deadline:
                 self._stage('waiting_login','本次连接预算已结束，等待命令收尾；不再发起OAuth。')
+                self._parked_for_resume.set()
                 return
             self._stage('waiting_oauth', '网页登录已确认，正在自动连接官方 CLI。')
             self.login = self.login_factory(self.profile, self.shop_name, self.expect_vender_id,
@@ -448,7 +456,11 @@ class BrowserAuthJob:
             self._finish('cancelled', 'cancelled', '已取消本次连接。')
 
     def resume(self):
-        if self.status not in ('failed', 'mismatch'):
+        if self.status == 'waiting':
+            worker_alive = bool(self._worker_thread and self._worker_thread.is_alive())
+            if self.login is not None or (worker_alive and not self._parked_for_resume.is_set()):
+                return
+        elif self.status not in ('failed', 'mismatch'):
             return
         if self.status == 'mismatch' and self.login is None:
             # The previous browser identity was rejected before any CLI action.

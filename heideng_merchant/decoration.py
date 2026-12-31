@@ -43,6 +43,7 @@ MAX_SLICE_BYTES = int(1.9 * 1024 * 1024)  # < 1.9 MiB hard ceiling (below 2 MiB 
 MAX_ASPECT_RATIO_DRIFT = 0.03
 MAX_IMAGE_CONCURRENCY = 6
 MAX_SMART_SHELF_TITLE_CHARS = 7
+MAX_DRAFT_TITLE_CHARS = 20
 MIN_HOTSPOT_DRAG_PX = 44
 MULTI_COL_MIN_WIDTH_FOR_INSET_PX = 64
 MULTI_COL_SAFE_INSET_PX = 8
@@ -383,6 +384,24 @@ def graceful_flush_foreground_browser(
 _NO_DECORATION_AUTH_TEXT_RE = re.compile(
     r"暂不具备店铺装修权限|没有店铺装修权限|无店铺装修权限|暂无店铺装修权限|无权操作店铺装修",
 )
+_DRAFT_TITLE_FORBIDDEN_RE = re.compile(r"[^\u4e00-\u9fffA-Za-z0-9\-_]+")
+
+
+def is_smartshop_login_url(url: str) -> bool:
+    """Return True when SmartShop redirected to a JD login wall (expired web session)."""
+    host = (urlsplit(str(url or "")).hostname or "").lower()
+    if not host:
+        return False
+    return host in ("passport.jd.com", "passport.shop.jd.com") or host.startswith("plogin.")
+
+
+def sanitize_draft_title(title: str | None, *, default: str = "黑灯智铺草稿", max_chars: int = MAX_DRAFT_TITLE_CHARS) -> str:
+    """Strip symbols rejected by ShopProjectService.createProject (code=201) and cap to <= 20 chars."""
+    raw = str(title or "").strip()
+    cleaned = _DRAFT_TITLE_FORBIDDEN_RE.sub("", raw)
+    if not cleaned:
+        cleaned = _DRAFT_TITLE_FORBIDDEN_RE.sub("", default) or "黑灯智铺草稿"
+    return cleaned[: max(1, int(max_chars))]
 
 
 def evaluate_smartshop_access(
@@ -392,8 +411,15 @@ def evaluate_smartshop_access(
     explicit_pc_choice: str | None = None,
     page_text: str = "",
 ) -> dict[str, Any]:
-    """Check sub-account noOperateAuth / editor permission block & hideTabPlatform PC routing (Pitfalls 4 & 7)."""
+    """Check login expiry, sub-account noOperateAuth / editor permission block & hideTabPlatform PC routing."""
     url = str(current_url or "")
+    if is_smartshop_login_url(url):
+        return {
+            "ok": False,
+            "status": "blocked-login-expired",
+            "error": "smartshop-login-expired-relogin-required",
+            "nextAction": "当前店铺浏览器网页登录态已过期（已跳转京东登录页），请先完成本店京麦重新登录，再继续智铺装修。",
+        }
     if "nooperateauth" in url.lower() or _NO_DECORATION_AUTH_TEXT_RE.search(str(page_text or "")):
         return {
             "ok": False,
@@ -850,6 +876,11 @@ def encode_slice_under_limit(image_bytes: bytes, output_path: Path, *, platform_
             if len(raw) < MAX_SLICE_BYTES:
                 jpg_path = output_path if want_jpeg else output_path.with_suffix(".jpg")
                 jpg_path.write_bytes(raw)
+                if jpg_path != output_path:
+                    try:
+                        output_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                 return validate_slice_spec(platform_kind, width, height, len(raw)) | {
                     "path": str(jpg_path),
                     "sha256": hashlib.sha256(raw).hexdigest(),
