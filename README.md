@@ -1,4 +1,4 @@
-# 黑灯运营智能体 0.5.29 · 通用商家版
+# 黑灯运营智能体 0.5.30 · 通用商家版
 
 黑灯提供京东 POP 业务规则、案例、官方操作目录和可调用的本地 CLI。当前 Agent 负责理解意图与选择工具。目录之外可继续使用已获授权的原生工具、新接口和自定义工作流。无需更换模型，不要求一套固定的执行顺序。
 
@@ -22,6 +22,8 @@
 先核对当前宿主实际加载的目录。若宿主已发现共享安装，请复用，不要在多个搜索目录重复注册同一技能。新安装各自管理本地状态，保留已有店铺授权的归属。无法自动发现技能的 Agent 可直接读取 SKILL.md 或调用[本地 JSON 接口](references/agent-api.md)。只读发现不需要生图密钥。真实业务需要相应的店铺授权及运行环境。
 
 ## 多商品补图与费用确认
+
+0.5.30 根治 Windows 11 默认终端（Windows Terminal / DefTerm）下后台 worker 高频弹出黑框并残留 `0x800700e8`（`ERROR_NO_DATA`）报错窗的问题：① 在 `heideng_merchant/safety.py` 统一封装 Windows 后台静默启动辅助函数（`windows_no_window_flags`、`background_subprocess_kwargs`、`background_python`），彻底剥离与 `CREATE_NO_WINDOW` 冲突的 `DETACHED_PROCESS`（`0x00000008`）及 `CREATE_NEW_CONSOLE`（`0x00000010`），统一改用 `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`（对纯无界面后台 worker 优先使用同目录 `pythonw.exe` 并附 `SW_HIDE`）；② 全量修复 `heideng_merchant/feedback.py`（`feedback_worker.py` 并增加 `sender.lock` 并发去重防高频重复起停）、`heideng_merchant/update_client.py`（`update_worker.py`）、`heideng_merchant/fee_wait.py`（`fee_wait_worker.py` 保留 `CREATE_BREAKAWAY_FROM_JOB` 与 `winerror=5` 前台回退且不向原生弹窗传 `SW_HIDE`）、`mature/connection/scripts/linker.py`（`server.py`）、`mature/refresh/scripts/start_job.py` 与 `workbuddy-jd-connector/card.py` 共 6 处后台启动入口；③ 加固 `mature/listing/scripts/win_no_window.py` 与 `mature/refresh/scripts/no_window.py` 兜底包装，追加 `CREATE_NO_WINDOW` 时同步清除调用方可能传入的 `DETACHED_PROCESS` 和 `CREATE_NEW_CONSOLE` 位，实现 Windows 11 全程零闪窗、零 Windows Terminal 新窗残留。
 
 0.5.29 按真实未开通 POP 店铺全链路实测结果修复 `digital-live` 全部 10 项工程与政策缺陷：① 将 `heideng_merchant/digital_live_dom.py` 所有 Playwright 等待循环中的阻塞式 `time.sleep` 替换为 `page.wait_for_timeout` 事件泵，并优先通过同会话 `context.request.post` 直调 `getAccountInfo`，根治 `page.on("response")` 无法投递导致的 `activated=false` / `joyavatar-not-activated` / 漏捕获 `start` 响应；② 开通前遇到 JoyAvatar 重定向 `nopermission` 时改由同会话 `jlive` `getShopInfo` 与 `webLiveCrm` `app/getCurrentVenderInfo` 完成防串号核验，消除未开通店铺传身份参数必报 `digital-live-shop-identity-mismatch` 的问题；③ 直达开通兼容无文本 CSS 背景图主 CTA 按钮，若 `numberSquare` iframe 遭遇 JFE 302 跳 `error.html` / 混合内容 `ERR_ABORTED`，在已获 0 元书面授权与内存联系方式前提下自动降级同会话调用 `getCurrentVenderInfo` + `POST webLiveCrm/app/recharge` 并经 `getAccountInfo` 复核生效；④ 服务市场 `FW_GOODS-1914003` 兜底等待 Vue SPA 渲染并选中 `.sale-value`「一年」（断言 `.is-check`），无头参数追加 `--disable-popup-blocking` 并监听 `confirmOrder` 响应直跳结算页；`jmtrade` ElementUI 结算页校准全部 5 组真实选择器（`.settlement__price` 硬断言 `¥0.00`、标签邻近定位 `el-input__inner`、`.el-checkbox__inner` 勾服务订购协议、`div.settlement__button` 同意协议并付款），0 元单完成后自动衔接 `app/recharge` 同步 JoyAvatar 放权；⑤ 一键建播页模板切换适配真实 Ant Design `input.ant-checkbox-input`（排除底部委托协议框并断言目标勾选且首卡取消），选品解析兼容 `data.chooseProductList` 与 `prepare-receipt.json`（`spec.productPlan`）并通过 SKU 搜索框 + `input.ant-radio-input[value="multiple"]` 落地排雷与爆品加权；⑥ 校准 `live/v1/validName`（拦截布尔 `data=false`）与 `rule/v1/checkCover`（`code=200` 且 `data.hit=false` 判 `apiVerified=True`）；⑦ 校准四重回读验收——`getActiveLiveList` 兼容 `data.result`、`queryStatusList` 展开嵌套 `oneClickStart`、「预约记录」使用精确叶节点定位并映射 `liveStartTime`/`liveEndTime`，`parse_account_info_payload` 严格解析日期时间串与当前时间比对防过期误判；⑧ 更新 `TIER_2027Q1_RULES_SUMMARY` 与 `references/experience-digital-live.md`，准确披露首开 B 档、每 30 天官方三选一维度（直播整体 GMV / 真人有效开播时长 / 直播广告消耗）、A 档公域展示权、S 档专属流量池及三项均未达 B 档将收回免费权限的风险条款。
 
@@ -133,7 +135,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 将下面这句话发给当前使用的 Agent。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.29 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，保持分类反馈默认开启（未经我明确要求不得代为关闭）并报告当前状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.30 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，保持分类反馈默认开启（未经我明确要求不得代为关闭）并报告当前状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -159,8 +161,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.29:refs/tags/v0.5.29
-git rev-parse --verify "refs/tags/v0.5.29^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.30:refs/tags/v0.5.30
+git rev-parse --verify "refs/tags/v0.5.30^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。

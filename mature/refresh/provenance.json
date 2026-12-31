@@ -66,7 +66,7 @@
     },
     "scripts/no_window.py": {
       "upstreamSha256": "7d0e2a60cf4831b4494d60cfe0ccb4119b29a14b916f8c8e7883d5aa07e9fc9b",
-      "sha256": "07b6ae5f90cc7a9dc88f541bbe6047099992b195e64b9289735075e45e681f4d",
+      "sha256": "f4b528cf5e89c49abb73adeadac2d44041064a167128d2dddbbf8dacdc6627f3",
       "adapted": true
     },
     "scripts/patch.py": {
@@ -111,7 +111,7 @@
     },
     "scripts/start_job.py": {
       "upstreamSha256": "b2ac4895e3f643fd0246e0235318a9665b0cb8ef91f01a376d5280f6550476ba",
-      "sha256": "b58e01d7f317d6b36332f92626d6d2086c3d5c3518979db4f14aeaa6436f2c14",
+      "sha256": "79622ca6ca7020c4b5e1d81864fc823634c30bc8eaddc4edd800afdde195f718",
       "adapted": true
     },
     "scripts/upload.py": {

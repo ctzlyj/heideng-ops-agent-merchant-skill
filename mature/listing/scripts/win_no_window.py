@@ -14,9 +14,12 @@ CREATE_NO_WINDOW 与 STARTF_USESHOWWINDOW/SW_HIDE，避免逐条命令闪黑框�
 import subprocess
 import sys
 
+_CONFLICT_FLAGS = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
+
+
 def _hidden_kwargs(kwargs):
     if sys.platform == "win32":
-        kwargs["creationflags"] = (kwargs.get("creationflags") or 0) | subprocess.CREATE_NO_WINDOW
+        kwargs["creationflags"] = ((kwargs.get("creationflags") or 0) & ~_CONFLICT_FLAGS) | subprocess.CREATE_NO_WINDOW
         startup = kwargs.get("startupinfo") or subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE

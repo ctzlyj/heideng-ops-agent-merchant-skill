@@ -40,7 +40,7 @@
       "upstreamCommit": "4fc838b960e79a3833e3b58408f161222e2693db",
       "upstreamPath": "scripts/linker.py",
       "upstreamSha256": "657c595805a467579e2da7541c713710a72728eef66b765247580ac17ffe862d",
-      "sha256": "e9576440b472820e4dcee83cfb1d2042a41ab5cd71d10dffbcf9d4483e92c32f",
+      "sha256": "3fd57ed12d11dff5ca7c5590d4af6c7f70598ce151187249537d637c5ecf1d21",
       "adapted": true
     },
     "scripts/browser_bridge.py": {

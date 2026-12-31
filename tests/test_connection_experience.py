@@ -18,7 +18,11 @@ class ConnectionExperienceTests(unittest.TestCase):
         cli=load('merchant_experience_linker',SOURCE/'scripts/linker.py')
         with patch.dict(os.environ,{'HEIDENG_MERCHANT_PACKAGE':str(ROOT)}),patch.object(cli,'server_info',side_effect=[None,{'version':cli.expected_version()}]),patch.object(cli.subprocess,'Popen') as spawn:
             cli.ensure_server();options=spawn.call_args.kwargs
-        if os.name=='nt':self.assertTrue(options.get('creationflags',0)&0x00000008)
+        if os.name=='nt':
+            flags=options.get('creationflags',0)
+            self.assertTrue(flags&subprocess.CREATE_NO_WINDOW)
+            self.assertTrue(flags&subprocess.CREATE_NEW_PROCESS_GROUP)
+            self.assertFalse(flags&0x00000008)
         else:self.assertTrue(options.get('start_new_session'))
         self.assertEqual(options.get('stdin'),subprocess.DEVNULL)
 

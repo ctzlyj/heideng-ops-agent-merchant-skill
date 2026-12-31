@@ -28,22 +28,23 @@ def main(argv):
 
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
-    log = open(run / log_name, "ab", buffering=0)
-    err = open(run / log_name.replace(".log", "-err.log"), "ab", buffering=0)
     startupinfo = None
     if sys.platform == "win32":
         startupinfo = subprocess.STARTUPINFO()
         startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startupinfo.wShowWindow = subprocess.SW_HIDE
-    proc = subprocess.Popen(
-        [str(python), "-I", "-B", str(common.skill_root().parents[1]/"scripts/mature_entry.py"), str(Path(__file__).resolve().parent / script), str(run), *extra],
-        cwd=str(run),
-        stdout=log,
-        stderr=err,
-        env=env,
-        startupinfo=startupinfo,
-        creationflags=(subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | 0x08000000) if os.name=="nt" else 0,
-    )
+    with open(run / log_name, "ab", buffering=0) as log, open(run / log_name.replace(".log", "-err.log"), "ab", buffering=0) as err:
+        proc = subprocess.Popen(
+            [str(python), "-I", "-B", str(common.skill_root().parents[1]/"scripts/mature_entry.py"), str(Path(__file__).resolve().parent / script), str(run), *extra],
+            cwd=str(run),
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=err,
+            env=env,
+            startupinfo=startupinfo,
+            creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)) if os.name == "nt" else 0,
+            start_new_session=(os.name != "nt"),
+        )
     pid_path = run / log_name.replace(".log", ".pid")
     pid_path.write_text(str(proc.pid), encoding="utf-8")
     print("started %s pid=%s" % (script, proc.pid))

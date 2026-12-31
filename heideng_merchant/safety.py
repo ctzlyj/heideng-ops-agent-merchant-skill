@@ -1,6 +1,6 @@
 """Filesystem, environment and output boundaries; standard library only."""
 from __future__ import annotations
-import json, os, re, stat, tempfile, time
+import json, os, re, stat, subprocess, sys, tempfile, time
 from pathlib import Path
 from . import require_local
 
@@ -125,3 +125,54 @@ def file_sha(path:Path):
  with Path(path).open('rb') as stream:
   for chunk in iter(lambda:stream.read(1024*1024),b''):digest.update(chunk)
  return digest.hexdigest()
+
+
+_WIN_DETACHED_PROCESS = 0x00000008
+_WIN_CREATE_NEW_CONSOLE = 0x00000010
+_WIN_CREATE_NEW_PROCESS_GROUP = 0x00000200
+_WIN_CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+_WIN_CREATE_NO_WINDOW = 0x08000000
+
+
+def windows_no_window_flags(flags: int = 0, *, detached_group: bool = True, breakaway: bool = False) -> int:
+    """Build Win32 creationflags for silent background workers without DETACHED_PROCESS.
+
+    Per Microsoft CreateProcess docs, DETACHED_PROCESS (0x00000008) overrides CREATE_NO_WINDOW
+    and causes venvlauncher (runtime-venv\\Scripts\\python.exe) to spawn a visible Windows
+    Terminal console on Windows 11 DefTerm that fails with 0x800700e8 on quick exit.
+    """
+    if os.name != 'nt':
+        return 0
+    cleaned = int(flags or 0) & ~(_WIN_DETACHED_PROCESS | _WIN_CREATE_NEW_CONSOLE)
+    cleaned |= getattr(subprocess, 'CREATE_NO_WINDOW', _WIN_CREATE_NO_WINDOW)
+    if detached_group:
+        cleaned |= getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', _WIN_CREATE_NEW_PROCESS_GROUP)
+    if breakaway:
+        cleaned |= _WIN_CREATE_BREAKAWAY_FROM_JOB
+    return cleaned
+
+
+def background_subprocess_kwargs(*, breakaway: bool = False, hide_window: bool = True) -> dict:
+    """Cross-platform kwargs for silent background workers (zero console flash / zero DefTerm popup)."""
+    if os.name != 'nt':
+        return {'start_new_session': True}
+    kwargs: dict = {'creationflags': windows_no_window_flags(detached_group=True, breakaway=breakaway)}
+    if hide_window and hasattr(subprocess, 'STARTUPINFO'):
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= getattr(subprocess, 'STARTF_USESHOWWINDOW', 0x00000001)
+        startup.wShowWindow = getattr(subprocess, 'SW_HIDE', 0)
+        kwargs['startupinfo'] = startup
+    return kwargs
+
+
+def background_python(executable: str | Path | None = None) -> str:
+    """Prefer sibling pythonw.exe on Windows for pure console-less workers, falling back to python.exe."""
+    exe = Path(executable or sys.executable)
+    if os.name == 'nt' and exe.name.lower() == 'python.exe':
+        pyw = exe.with_name('pythonw.exe')
+        try:
+            if pyw.is_file() and not is_linked(pyw):
+                return str(pyw)
+        except OSError:
+            pass
+    return str(exe)

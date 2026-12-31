@@ -158,12 +158,22 @@ def ensure_server() -> bool:
         stop_stale_server()
     if not SERVER_PY.exists():
         raise RuntimeError(f"找不到 app/server.py：{SERVER_PY}")
+    launch_kwargs = {}
+    if os.name == "nt":
+        # Avoid DETACHED_PROCESS (0x00000008): it overrides CREATE_NO_WINDOW and triggers Win11 Terminal 0x800700e8.
+        launch_kwargs["creationflags"] = CREATE_NO_WINDOW | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        if hasattr(subprocess, "STARTUPINFO"):
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0x00000001)
+            si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+            launch_kwargs["startupinfo"] = si
+    else:
+        launch_kwargs["start_new_session"] = True
     process = subprocess.Popen(
         [sys.executable, "-I", "-B", str(Path(os.environ["HEIDENG_MERCHANT_PACKAGE"])/"scripts/mature_entry.py"),
          str(SERVER_PY), "--port", str(DEFAULT_PORT), "--no-clipboard"],
         cwd=str(APP_DIR), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        creationflags=CREATE_NO_WINDOW | (0x00000008 if os.name == "nt" else 0),
-        start_new_session=(os.name != "nt"),
+        **launch_kwargs,
     )
     deadline = time.time() + 20
     while time.time() < deadline:

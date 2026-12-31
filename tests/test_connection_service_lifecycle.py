@@ -21,7 +21,6 @@ class ConnectorLifecycleTests(unittest.TestCase):
             client=subprocess.run([sys.executable,'-I','-B',str(ROOT/'scripts/mature_entry.py'),str(ROOT/'mature/connection/scripts/linker.py'),'--help'],env=env,capture_output=True,timeout=5)
             self.assertEqual(client.returncode,0,client.stderr)
             # Start original service with the same launch flags as ensure_server, no GUI/business.
-            flags=0x08000000|0x00000008 if os.name=='nt' else 0
             env=env.copy();env['HEIDENG_MERCHANT_PACKAGE']=str(ROOT)
             from unittest.mock import patch
             self.enterContext(patch.object(sys,'path',[str(ROOT/'mature/connection/scripts'),*sys.path]))

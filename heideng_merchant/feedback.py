@@ -214,10 +214,15 @@ def enable(state):
     return status(state)
 
 def launch(state,action,nonce,root=ROOT):
-    flags={'creationflags':subprocess.CREATE_NO_WINDOW|0x00000008} if os.name=='nt' else {'start_new_session':True}
-    from .safety import clean_environment
+    from .safety import SafetyError, background_python, background_subprocess_kwargs, clean_environment
+    if action=='send':
+        try:
+            with FileLock(_base(state)/'sender.lock',timeout=0):pass
+        except SafetyError:
+            return False
+    flags=background_subprocess_kwargs()
     env=clean_environment(Path(state)/'runtime-home')
-    subprocess.Popen([sys.executable,'-I','-B',str(root/'scripts/feedback_worker.py'),str(Path(state).resolve()),action,nonce],
+    subprocess.Popen([background_python(sys.executable),'-I','-B',str(root/'scripts/feedback_worker.py'),str(Path(state).resolve()),action,nonce],
                      cwd=root,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**flags)
     return True
 
@@ -266,7 +271,7 @@ def flush(state,nonce=None):
                     queue=_queue(d)
                     if not queue:
                         if d.get('items'):_save(state,dict(d,items=[]))
-                        return
+                        break
                     row=queue[0]['event']
                 try:ok=post(row)
                 except Exception:ok=False
@@ -278,6 +283,7 @@ def flush(state,nonce=None):
                         return
                     left=[item for item in _queue(d) if item['event']['id']!=row['id']]
                     _save(state,dict(d,items=left,lastSend='accepted',nextTry=0))
+        diagnostic.drain(state,nonce)
 
 def _event(kind,step,result,elapsed,info):
     extra={}

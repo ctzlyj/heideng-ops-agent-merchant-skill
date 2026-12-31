@@ -144,7 +144,7 @@
     },
     "scripts/win_no_window.py": {
       "upstreamSha256": "59d2fcd8616cd7c3f49dbc07be23818dbc45f5529516756341d08c722810d125",
-      "sha256": "07b6ae5f90cc7a9dc88f541bbe6047099992b195e64b9289735075e45e681f4d",
+      "sha256": "f4b528cf5e89c49abb73adeadac2d44041064a167128d2dddbbf8dacdc6627f3",
       "adapted": true
     },
     "scripts/photo_video.py": {

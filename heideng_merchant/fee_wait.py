@@ -86,9 +86,12 @@ def _start(state, request_id, proof):
     if os.name != 'nt':
         child = subprocess.Popen(args,**config,start_new_session=True)
     else:
-        flags = 0x00000008 | subprocess.CREATE_NEW_PROCESS_GROUP       # detached, no inherited console
+        from .safety import windows_no_window_flags
+        # Keep CREATE_NO_WINDOW + CREATE_NEW_PROCESS_GROUP + CREATE_BREAKAWAY_FROM_JOB without DETACHED_PROCESS
+        # and without SW_HIDE so no console/Terminal spawns while the native fee dialog still displays normally.
+        flags = windows_no_window_flags(detached_group=True, breakaway=True)
         try:
-            child = subprocess.Popen(args,**config,creationflags=flags | 0x01000000)
+            child = subprocess.Popen(args,**config,creationflags=flags)
         except OSError as exc:
             if getattr(exc,'winerror',None) != 5:
                 raise

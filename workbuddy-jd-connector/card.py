@@ -289,11 +289,20 @@ class Card:
             if stage != 'pending':
                 self.command()
                 self.write(dict(record,status='pending',renewal=renewal,nativeLoginStarted=False,nativeLoginFinished=False))
-                flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if os.name=='nt' else 0
+                launch_kwargs = {}
+                if os.name == 'nt':
+                    launch_kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0x00000200)
+                    if hasattr(subprocess, 'STARTUPINFO'):
+                        si = subprocess.STARTUPINFO()
+                        si.dwFlags |= getattr(subprocess, 'STARTF_USESHOWWINDOW', 0x00000001)
+                        si.wShowWindow = getattr(subprocess, 'SW_HIDE', 0)
+                        launch_kwargs['startupinfo'] = si
+                else:
+                    launch_kwargs['start_new_session'] = True
                 try:
                     subprocess.Popen([*self.worker_command,'--state',str(self.state),'--core',str(self.core),
                                       '_wait-for-jd',attempt], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, creationflags=flags, start_new_session=os.name!='nt')
+                                     stderr=subprocess.DEVNULL, **launch_kwargs)
                 except OSError:
                     self.write(record if stage=='prepared' else dict(record,status='disconnected'))
                     raise CardError('worker-start-failed') from None

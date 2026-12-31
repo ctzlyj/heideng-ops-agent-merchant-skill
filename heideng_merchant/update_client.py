@@ -313,8 +313,9 @@ def maybe_schedule(state):
             if time.time() < s.get("scheduledUntil", 0): return
             s["scheduledUntil"] = time.time() + 600; save_settings(state, s)
         from .runtime_dependencies import runtime_python
+        from .safety import background_python, background_subprocess_kwargs
         target = Path(s["target"])
-        subprocess.Popen([str(runtime_python(state)), "-I", "-B", str(target / "scripts/update_worker.py"), "--state", str(Path(state).resolve()), *(["--cleanup-only"] if local_only else [])], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=__import__("heideng_merchant.update_catalog", fromlist=["git_environment"]).git_environment(), creationflags=(subprocess.CREATE_NO_WINDOW | 0x00000008) if os.name == "nt" else 0, start_new_session=(os.name != 'nt'))
+        subprocess.Popen([background_python(runtime_python(state)), "-I", "-B", str(target / "scripts/update_worker.py"), "--state", str(Path(state).resolve()), *(["--cleanup-only"] if local_only else [])], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=__import__("heideng_merchant.update_catalog", fromlist=["git_environment"]).git_environment(), **background_subprocess_kwargs())
     except (SafetyError, OSError): pass  # Product tasks remain usable if updater cannot run.
 
 
