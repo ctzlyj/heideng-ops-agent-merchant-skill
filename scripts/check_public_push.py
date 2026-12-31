@@ -45,6 +45,7 @@ PUBLIC_HOSTS = {s + b".jd.com" for s in (
 BUYER_HOSTS = {s + b".jd.com" for s in b"cfe.m pc-frequent-pro.pf plogin.m safe verify".split()}
 PORTAL_HOSTS = {s + b".jd.com" for s in b"jdsz szgateway".split()}
 DECORATION_HOSTS = {s + b".jd.com" for s in b"m mall shop.m smartshop".split()}
+DIGITAL_LIVE_HOSTS = {s + b".jd.com" for s in b"fw jlive joyavatar yanxi-aigc".split()}
 REVIEWED_HOSTS = {
     "heideng_merchant/buyer_browser.py": BUYER_HOSTS,
     "tests/test_buyer_browser.py": BUYER_HOSTS,
@@ -54,8 +55,12 @@ REVIEWED_HOSTS = {
     "heideng_merchant/decoration.py": DECORATION_HOSTS,
     "heideng_merchant/decoration_dom.py": DECORATION_HOSTS,
     "references/experience-decoration.md": DECORATION_HOSTS,
-    "README.md": DECORATION_HOSTS,
+    "heideng_merchant/digital_live.py": DIGITAL_LIVE_HOSTS,
+    "heideng_merchant/digital_live_dom.py": DIGITAL_LIVE_HOSTS | BUYER_HOSTS,
+    "references/experience-digital-live.md": DIGITAL_LIVE_HOSTS,
+    "README.md": DECORATION_HOSTS | DIGITAL_LIVE_HOSTS,
     "tests/test_smartshop_decoration_0524.py": DECORATION_HOSTS,
+    "tests/test_digital_live_0528.py": DIGITAL_LIVE_HOSTS,
 }
 # Two existing revisions of the public avatar. New binary blobs require review.
 AVATAR = "workbuddy-expert/avatars/heideng.png"

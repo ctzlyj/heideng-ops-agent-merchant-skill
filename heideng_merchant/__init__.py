@@ -3,7 +3,7 @@ import stat
 import sys
 from pathlib import Path
 
-VERSION = "0.5.27"
+VERSION = "0.5.28"
 SKILL_NAME = "heideng-ops-agent-merchant"
 
 

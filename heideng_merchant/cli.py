@@ -12,7 +12,7 @@ def build_parser():
     parser.add_argument('--state', type=Path, default=None)
     from .feedback_protocol import GOALS, REASONS, V2
     parser.add_argument('--case-ref',help='仅用于本地串联当次任务，勿传聊天内容')
-    parser.add_argument('--task-intent',choices=sorted(GOALS|{'decoration'}))
+    parser.add_argument('--task-intent',choices=sorted(GOALS|{'decoration','digital-live'}))
     parser.add_argument('--task-scope',choices=sorted(V2['scope']),default='unspecified')
     sub = parser.add_subparsers(dest='command', required=True)
     from . import media
@@ -42,6 +42,8 @@ def build_parser():
     sku_window.register(sub)
     from . import decoration
     decoration.register(sub)
+    from . import digital_live
+    digital_live.register(sub)
     st=sub.add_parser('status');st.add_argument('--detail',action='store_true',help='维护者查看完整来源与能力清单')
     sub.add_parser('doctor-cli', help='在临时目录用已校验的京麦 CLI 检查本机启动和官方公开 HTTPS')
     prep=sub.add_parser('prepare-core',help='隔离检查核心依赖，仅在缺失时准备。不读取密钥、不执行店铺业务')
@@ -171,6 +173,10 @@ def _dispatch(args):
             can_schedule = False
             from . import decoration
             return decoration.handle(args, state)
+        if args.command == 'digital-live':
+            can_schedule = False
+            from . import digital_live
+            return digital_live.handle(args, state)
         if args.command == 'desk':
             can_schedule = False
             from .desk import handle

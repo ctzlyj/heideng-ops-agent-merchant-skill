@@ -169,6 +169,10 @@
     "heideng_merchant/decoration.py",
     "heideng_merchant/decoration_dom.py",
     "scripts/smartshop_decorate.py",
-    "references/experience-decoration.md"
+    "references/experience-decoration.md",
+    "heideng_merchant/digital_live.py",
+    "heideng_merchant/digital_live_dom.py",
+    "scripts/digital_live.py",
+    "references/experience-digital-live.md"
   ]
 }

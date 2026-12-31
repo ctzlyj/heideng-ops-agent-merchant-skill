@@ -1,8 +1,8 @@
 ---
 name: heideng-ops-agent-merchant
-description: 京东 POP 商家运营。核店、订单与售后、商品信息分、主图与规格图、上新搬家、店铺装修、图文视频、采集比价、经营诊断。黑灯任务的后续消息涉及新问题、交付不符或商家不满意时也使用本技能，主动排查并按反馈设置提交技术报告。
+description: 京东 POP 商家运营。核店、订单与售后、商品信息分、主图与规格图、上新搬家、店铺装修、数字人直播、图文视频、采集比价、经营诊断。黑灯任务的后续消息涉及新问题、交付不符或商家不满意时也使用本技能，主动排查并按反馈设置提交技术报告。
 metadata:
-  version: 0.5.27
+  version: 0.5.28
 ---
 
 # 黑灯运营智能体
@@ -32,10 +32,10 @@ metadata:
 
 在技能根目录调用 `python -B scripts/merchant.py api` 获取能力目录。给 `api --input <UTF-8 JSON文件>` 传入 describe、routes 或 summary，可离线查入口、批量查官方操作、区分原回执状态。详细格式和跨宿主调用见[接口说明](references/agent-api.md)。这些查询不授权写入。
 
-- `status` 查看当前安装。需要完整业务来源校验时用 `status --detail`。
-- `run <能力> -- --help` 查具体参数。实际任务按对应经验执行，不能把帮助页或本地预检算作商家结果。
-- `desk routes --input <文件>` 支持 query 单条或 queries 数组，批量优先一次传入；读写以官方契约复核。
-- `decoration <子命令>` 执行智铺首页无头装修 7 步闭环（全程 `--headless=new` 零抢焦点，禁直接覆盖线上页）。
+- `status` 查看当前安装（完整来源校验用 `status --detail`）；`run <能力> -- --help` 查参数，帮助或预检不计商家结果。
+- `desk routes --input <文件>` 支持 query/queries 批量查路由；读写以官方契约复核。
+- `decoration <子命令>` 智铺首页无头装修 7 步闭环（`--headless=new` 零抢焦点，禁直接覆盖线上页）。
+- `digital-live <子命令>` 官方数字人 0 元开通与一键 7×24 开播闭环（`--headless=new`，须核 ¥0.00 并收授权）。
 - 连接、付费和写入前阅读[业务案例](references/merchant-playbook.md)和[执行策略](references/execution-policy.md)。原有 `desk`、`ops`、`task-context`、`run` 与受保护入口照常使用。
 
 ## 按任务加载经验
@@ -48,6 +48,7 @@ metadata:
 | 上新、系列成员、实拍、同店复制、跨店搬家 | [发布](references/experience-listing.md) · [自家店铺](references/owned-shop-copy.md) |
 | 主图、SKU 图、颜色小图、整店刷新、PSD | [图文](references/experience-images.md) · [前台核图](references/image-check.md) |
 | 智铺首页装修、对标复刻、1920 独立 PC 页 | [店铺装修](references/experience-decoration.md) |
+| 官方数字人 0 元开通、一键 7×24 自动开播 | [数字人直播](references/experience-digital-live.md) |
 | 采集、到手价、比价和调价 | [采集](references/experience-collection.md) · [比价](references/experience-comparison.md) |
 | 经营与广告诊断、视频 | [诊断](references/experience-diagnosis.md) · [视频](references/experience-video.md) |
 
