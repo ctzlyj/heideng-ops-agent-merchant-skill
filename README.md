@@ -1,4 +1,4 @@
-# 黑灯运营智能体 0.5.28 · 通用商家版
+# 黑灯运营智能体 0.5.29 · 通用商家版
 
 黑灯提供京东 POP 业务规则、案例、官方操作目录和可调用的本地 CLI。当前 Agent 负责理解意图与选择工具。目录之外可继续使用已获授权的原生工具、新接口和自定义工作流。无需更换模型，不要求一套固定的执行顺序。
 
@@ -22,6 +22,8 @@
 先核对当前宿主实际加载的目录。若宿主已发现共享安装，请复用，不要在多个搜索目录重复注册同一技能。新安装各自管理本地状态，保留已有店铺授权的归属。无法自动发现技能的 Agent 可直接读取 SKILL.md 或调用[本地 JSON 接口](references/agent-api.md)。只读发现不需要生图密钥。真实业务需要相应的店铺授权及运行环境。
 
 ## 多商品补图与费用确认
+
+0.5.29 按真实未开通 POP 店铺全链路实测结果修复 `digital-live` 全部 10 项工程与政策缺陷：① 将 `heideng_merchant/digital_live_dom.py` 所有 Playwright 等待循环中的阻塞式 `time.sleep` 替换为 `page.wait_for_timeout` 事件泵，并优先通过同会话 `context.request.post` 直调 `getAccountInfo`，根治 `page.on("response")` 无法投递导致的 `activated=false` / `joyavatar-not-activated` / 漏捕获 `start` 响应；② 开通前遇到 JoyAvatar 重定向 `nopermission` 时改由同会话 `jlive` `getShopInfo` 与 `webLiveCrm` `app/getCurrentVenderInfo` 完成防串号核验，消除未开通店铺传身份参数必报 `digital-live-shop-identity-mismatch` 的问题；③ 直达开通兼容无文本 CSS 背景图主 CTA 按钮，若 `numberSquare` iframe 遭遇 JFE 302 跳 `error.html` / 混合内容 `ERR_ABORTED`，在已获 0 元书面授权与内存联系方式前提下自动降级同会话调用 `getCurrentVenderInfo` + `POST webLiveCrm/app/recharge` 并经 `getAccountInfo` 复核生效；④ 服务市场 `FW_GOODS-1914003` 兜底等待 Vue SPA 渲染并选中 `.sale-value`「一年」（断言 `.is-check`），无头参数追加 `--disable-popup-blocking` 并监听 `confirmOrder` 响应直跳结算页；`jmtrade` ElementUI 结算页校准全部 5 组真实选择器（`.settlement__price` 硬断言 `¥0.00`、标签邻近定位 `el-input__inner`、`.el-checkbox__inner` 勾服务订购协议、`div.settlement__button` 同意协议并付款），0 元单完成后自动衔接 `app/recharge` 同步 JoyAvatar 放权；⑤ 一键建播页模板切换适配真实 Ant Design `input.ant-checkbox-input`（排除底部委托协议框并断言目标勾选且首卡取消），选品解析兼容 `data.chooseProductList` 与 `prepare-receipt.json`（`spec.productPlan`）并通过 SKU 搜索框 + `input.ant-radio-input[value="multiple"]` 落地排雷与爆品加权；⑥ 校准 `live/v1/validName`（拦截布尔 `data=false`）与 `rule/v1/checkCover`（`code=200` 且 `data.hit=false` 判 `apiVerified=True`）；⑦ 校准四重回读验收——`getActiveLiveList` 兼容 `data.result`、`queryStatusList` 展开嵌套 `oneClickStart`、「预约记录」使用精确叶节点定位并映射 `liveStartTime`/`liveEndTime`，`parse_account_info_payload` 严格解析日期时间串与当前时间比对防过期误判；⑧ 更新 `TIER_2027Q1_RULES_SUMMARY` 与 `references/experience-digital-live.md`，准确披露首开 B 档、每 30 天官方三选一维度（直播整体 GMV / 真人有效开播时长 / 直播广告消耗）、A 档公域展示权、S 档专属流量池及三项均未达 B 档将收回免费权限的风险条款。
 
 0.5.28 新增内置「京东官方数字人（JoyAvatar）0 元开通与一键 7×24 自动开播」标准能力（纯公网京麦/直播中控台/JoyAvatar/服务市场无头闭环，零内网依赖）：① 新增 `merchant.py digital-live` / `scripts/digital_live.py`（全局 `--task-intent` 支持 `digital-live`）与 [数字人直播规范](references/experience-digital-live.md)，实现「无头只读体检 `check` → 极简一次性收集手机号/姓名/双协议授权与 ¥0.00 明示 → 0 元免费开通 `activate` → 合规 5–15 字动态标题、1000×1000 `<2MB` 封面精裁与选品排雷加权 `prepare` → 一键 4 场连续 7×24 自动排期建播 `create` → 四重后台回读验收 `verify`（支持首场开播后 `--check-live` 复验前台直播间 ID）」完整 5 步闭环；② 全程强制 `--headless=new` 零焦点占用（复用本店已核验专用 Chrome Profile，优雅刷新前台进程不强杀），联系手机号仅在内存中填表并经 `redact_digital_live_receipt` 全链路脱敏，强核 `getAccountInfo` 的 `venderId`/`shopId` 防串号；③ 开通阶段首选直播中控台直达（`jlive.jd.com/my/AILive/numberSquare?tab=0` → `yanxi-aigc.jd.com` → `/live/free/open` → `app/recharge`），不可用时自动切入服务市场 `FW_GOODS-1914003` 先选带「惠」标的「一年」周期并在结算页**硬断言 `应付总额 == ¥0.00`**（非 0 元立即熔断）；④ 内置全部 7 项真店实战验证的工程防坑（先点「编辑」跳过前 3 个 `disabled` 输入框、自定义 `div` 协议复选框点图标子元素并断言「确定」启用、忽略企微二维码 `getQrCode` 非阻塞 500、服务市场必选一年惠与 0 元熔断、锁定 `embedded-app-frame` `/ailive/` 子 iframe 并自动点「我不愿作答」关调研弹窗、点击推荐模板右上角复选框并断言红勾切换、默认跳过慢渲染的「修改文字」异步弹窗）；⑤ 自动剔除「补差价/补邮费/定金/专拍/赠品」等非主销链接并将前 3–5 款爆品设为「单轮讲解多次」，开启智能切片（`videoSliceStatus=1`）与 4 场连续 7×24 排期；严格区分「创建中 / 预约创建中」与「买家前台已开播」，提交超时/未知结果通过 `create-intent.json` 熔断防重复创建。
 
@@ -131,7 +133,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 将下面这句话发给当前使用的 Agent。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.28 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，保持分类反馈默认开启（未经我明确要求不得代为关闭）并报告当前状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.29 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，保持分类反馈默认开启（未经我明确要求不得代为关闭）并报告当前状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -157,8 +159,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.28:refs/tags/v0.5.28
-git rev-parse --verify "refs/tags/v0.5.28^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.29:refs/tags/v0.5.29
+git rev-parse --verify "refs/tags/v0.5.29^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。

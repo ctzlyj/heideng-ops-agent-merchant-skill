@@ -19,6 +19,7 @@ import json
 import os
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,11 @@ JLIVE_NUMBER_SQUARE_URL = "https://jlive.jd.com/my/AILive/numberSquare?tab=0"
 JOYAVATAR_HOME_URL = "https://joyavatar.jd.com/avatar/ailive/console/home"
 JOYAVATAR_CREATE_URL = "https://joyavatar.jd.com/avatar/ailive/console/one-click-live/create"
 JOYAVATAR_ALIVE_URL = "https://joyavatar.jd.com/avatar/ailive/console/alive"
+JOYAVATAR_GET_ACCOUNT_INFO_URL = "https://joyavatar.jd.com/live/api/webLiveMgmt/liveAccount/v1/getAccountInfo"
+YANXI_GET_CURRENT_VENDER_INFO_URL = "https://yanxi-aigc.jd.com/live/api/webLiveCrm/app/getCurrentVenderInfo"
+JOYAVATAR_GET_CURRENT_VENDER_INFO_URL = "https://joyavatar.jd.com/live/api/webLiveCrm/app/getCurrentVenderInfo"
+YANXI_APP_RECHARGE_URL = "https://yanxi-aigc.jd.com/live/api/webLiveCrm/app/recharge"
+JOYAVATAR_APP_RECHARGE_URL = "https://joyavatar.jd.com/live/api/webLiveCrm/app/recharge"
 FW_MARKET_DIGITAL_LIVE_URL = "https://fw.jd.com/market/new/detail/FW_GOODS-1914003"
 
 MIN_TITLE_CHARS = 5
@@ -141,9 +147,10 @@ PITFALL_REGISTRY = [
 
 TIER_2027Q1_RULES_SUMMARY = (
     "2027Q1 官方免费数字人实行 30 天滚动考核（B/A/S 档）："
-    "本次 0 元开通即可享受基础 7×24 数字人直播权益；"
-    "后续按近 30 天直播有效时长与成交/互动等指标动态保级与升级，"
-    "达标可自动升至 A/S 档解锁更长时长、更多主播形象与高阶玩法，未达标按规则回落对应档位，无隐藏强制扣费。"
+    "本次 ¥0.00 首开即享 B 档免费数字人基础权益（7×24 自动开播）；"
+    "后续每 30 天按官方三选一维度复核定档（① 直播整体 GMV / ② 真人有效开播时长 / ③ 直播广告消耗，任一项达标即可保级或升级）："
+    "升级 A 档可享公域展示权，升级 S 档可享专属流量池等高阶权益；"
+    "请注意：若复核周期内上述三项指标均未达到 B 档门槛，平台将降级并收回免费数字人权限（无隐藏强制扣费）。"
 )
 
 
@@ -162,6 +169,7 @@ def headless_launch_options(*, headless: bool = True) -> dict[str, Any]:
         "accept_downloads": False,
         "args": [
             "--headless=new",
+            "--disable-popup-blocking",
             "--disable-blink-features=AutomationControlled",
             "--no-first-run",
             "--no-default-browser-check",
@@ -251,7 +259,74 @@ def assert_shop_identity_match(
     return {"venderId": obs_vid, "shopId": obs_sid}
 
 
-def parse_account_info_payload(payload: Any) -> dict[str, Any]:
+_CST = timezone(timedelta(hours=8))
+
+
+def _parse_expiry_timestamp_ms(value: Any) -> int | None:
+    """Parse epoch seconds/ms or ISO/CN date strings into UTC epoch milliseconds."""
+    if isinstance(value, (int, float)) and value > 0:
+        return int(value * 1000) if value < 10_000_000_000 else int(value)
+    if not isinstance(value, str):
+        return None
+    s = value.strip()
+    if not s or s.lower() in ("null", "none", "0", "-"):
+        return None
+    if s.isdecimal():
+        val = int(s)
+        if val <= 0:
+            return None
+        return val * 1000 if val < 10_000_000_000 else val
+    norm = s.replace("/", "-")
+    if norm.endswith("Z"):
+        norm = norm[:-1] + "+00:00"
+    # Date-only string (YYYY-MM-DD): treat as end of that CST calendar day
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", norm):
+        try:
+            dt = datetime.strptime(norm, "%Y-%m-%d").replace(hour=23, minute=59, second=59, tzinfo=_CST)
+            return int(dt.timestamp() * 1000)
+        except ValueError:
+            return None
+    try:
+        dt = datetime.fromisoformat(norm)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=_CST)
+        return int(dt.timestamp() * 1000)
+    except ValueError:
+        pass
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            dt = datetime.strptime(norm, fmt).replace(tzinfo=_CST)
+            return int(dt.timestamp() * 1000)
+        except ValueError:
+            continue
+    return None
+
+
+def parse_shop_identity_payload(payload: Any) -> dict[str, str]:
+    """Extract venderId/shopId/shopName from jlive getShopInfo or webLiveCrm app/getCurrentVenderInfo."""
+    if not isinstance(payload, dict):
+        return {"venderId": "", "shopId": "", "shopName": ""}
+    data = payload.get("data")
+    candidates = [
+        data.get("data") if isinstance(data, dict) and isinstance(data.get("data"), dict) else None,
+        data.get("result") if isinstance(data, dict) and isinstance(data.get("result"), dict) else None,
+        data.get("shopInfo") if isinstance(data, dict) and isinstance(data.get("shopInfo"), dict) else None,
+        data if isinstance(data, dict) else None,
+        payload.get("result") if isinstance(payload.get("result"), dict) else None,
+        payload,
+    ]
+    for node in candidates:
+        if not isinstance(node, dict):
+            continue
+        vid = str(node.get("venderId") or node.get("vendorId") or "").strip()
+        sid = str(node.get("shopId") or "").strip()
+        sname = str(node.get("shopName") or node.get("venderName") or node.get("companyName") or "").strip()
+        if vid or sid or sname:
+            return {"venderId": vid, "shopId": sid, "shopName": sname}
+    return {"venderId": "", "shopId": "", "shopName": ""}
+
+
+def parse_account_info_payload(payload: Any, *, now_ms: int | None = None) -> dict[str, Any]:
     """Extract normalized JoyAvatar account state from POST /live/api/webLiveMgmt/liveAccount/v1/getAccountInfo."""
     if not isinstance(payload, dict):
         return {"activated": False}
@@ -274,21 +349,10 @@ def parse_account_info_payload(payload: Any) -> dict[str, Any]:
     vender_id = str(node.get("venderId") or node.get("vendorId") or "").strip()
     shop_id = str(node.get("shopId") or "").strip()
     shop_name = str(node.get("shopName") or "").strip()
-    now_ms = int(time.time() * 1000)
+    ref_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
 
-    activated = False
-    if isinstance(end_time, (int, float)) and end_time > 0:
-        # Handle seconds vs milliseconds timestamp
-        ts_ms = int(end_time * 1000) if end_time < 10_000_000_000 else int(end_time)
-        activated = ts_ms > now_ms
-    elif isinstance(end_time, str) and end_time.strip():
-        s = end_time.strip()
-        if s.isdecimal():
-            val = int(s)
-            ts_ms = val * 1000 if val < 10_000_000_000 else val
-            activated = ts_ms > now_ms
-        else:
-            activated = s.lower() not in ("null", "none", "0", "-")
+    ts_ms = _parse_expiry_timestamp_ms(end_time)
+    activated = bool(ts_ms is not None and ts_ms > ref_ms)
 
     return {
         "activated": activated,
@@ -299,6 +363,164 @@ def parse_account_info_payload(payload: Any) -> dict[str, Any]:
         "versionEndTime": end_time,
         "tier": str(node.get("level") or node.get("grade") or node.get("versionName") or ""),
     }
+
+
+def parse_valid_name_payload(payload: Any) -> dict[str, Any]:
+    """Parse live/v1/validName response (real API returns boolean data=true/false)."""
+    if not isinstance(payload, dict):
+        return {"valid": True, "explicitlyRejected": False, "reason": ""}
+    code = payload.get("code")
+    data = payload.get("data")
+    msg = str(payload.get("msg") or payload.get("message") or "").strip()
+    if data is False or payload.get("success") is False:
+        return {"valid": False, "explicitlyRejected": True, "reason": msg or "validName-returned-false"}
+    if isinstance(data, dict) and (data.get("valid") is False or data.get("pass") is False):
+        return {"valid": False, "explicitlyRejected": True, "reason": str(data.get("msg") or msg or "validName-invalid")}
+    if code is not None and str(code).upper() not in ("0", "200", "SUCCESS"):
+        return {"valid": False, "explicitlyRejected": True, "reason": msg or f"code:{code}"}
+    return {"valid": bool(data is True or payload.get("success") is True or str(code) in ("0", "200")), "explicitlyRejected": False, "reason": ""}
+
+
+def parse_check_cover_payload(payload: Any) -> dict[str, Any]:
+    """Parse rule/v1/checkCover response (real API returns code=200 & data.hit=false on pass)."""
+    if not isinstance(payload, dict):
+        return {"passed": False, "explicitlyFailed": False, "reason": ""}
+    code = payload.get("code")
+    code_ok = code is None or str(code).upper() in ("0", "200", "SUCCESS")
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    msg = str(payload.get("msg") or payload.get("message") or data.get("msg") or data.get("reason") or "").strip()
+    if "hit" in data:
+        if data.get("hit") is True:
+            return {"passed": False, "explicitlyFailed": True, "reason": msg or "cover-check-hit-risk"}
+        if data.get("hit") is False and code_ok:
+            return {"passed": True, "explicitlyFailed": False, "reason": ""}
+    if data.get("pass") is False or data.get("passed") is False or data.get("result") is False or payload.get("success") is False:
+        return {"passed": False, "explicitlyFailed": True, "reason": msg or "cover-check-rejected"}
+    if code_ok and (
+        payload.get("success") is True
+        or data.get("pass") is True
+        or data.get("passed") is True
+        or data.get("result") is True
+    ):
+        return {"passed": True, "explicitlyFailed": False, "reason": ""}
+    return {"passed": False, "explicitlyFailed": False, "reason": msg}
+
+
+def parse_product_list_payload(payload: Any) -> list[dict[str, Any]]:
+    """Extract live product candidates from oneClickStart/v1/getProductList (real key: data.chooseProductList)."""
+    if isinstance(payload, list):
+        return [r for r in payload if isinstance(r, dict)]
+    if not isinstance(payload, dict):
+        return []
+    data = payload.get("data")
+    if isinstance(data, list):
+        return [r for r in data if isinstance(r, dict)]
+    if isinstance(data, dict):
+        for key in ("chooseProductList", "list", "records", "products", "result", "skuList"):
+            val = data.get(key)
+            if isinstance(val, list):
+                return [r for r in val if isinstance(r, dict)]
+    for key in ("chooseProductList", "list", "records", "products", "result"):
+        val = payload.get(key)
+        if isinstance(val, list):
+            return [r for r in val if isinstance(r, dict)]
+    return []
+
+
+def extract_active_lives_from_payload(payload: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Parse getActiveLiveList (data.result) and queryStatusList (nested oneClickStart) payloads."""
+    if not isinstance(payload, dict):
+        return [], []
+    data = payload.get("data")
+    rows: list[Any] = []
+    if isinstance(data, list):
+        rows = data
+    elif isinstance(data, dict):
+        for key in ("result", "list", "records", "activeLives", "rows"):
+            val = data.get(key)
+            if isinstance(val, list):
+                rows = val
+                break
+        if not rows and any(k in data for k in ("oneClickStart", "liveId", "liveName")):
+            rows = [data]
+    elif isinstance(payload.get("result"), list):
+        rows = payload["result"]
+
+    active: list[dict[str, Any]] = []
+    embedded_schedules: list[dict[str, Any]] = []
+    for raw in rows:
+        if not isinstance(raw, dict):
+            continue
+        ocs = raw.get("oneClickStart") if isinstance(raw.get("oneClickStart"), dict) else {}
+        live_id = str(raw.get("liveId") or ocs.get("liveId") or raw.get("id") or ocs.get("id") or "").strip()
+        room_id = str(raw.get("roomId") or raw.get("frontLiveId") or ocs.get("roomId") or ocs.get("frontLiveId") or "").strip()
+        title = str(
+            raw.get("title") or raw.get("liveName") or ocs.get("liveName") or ocs.get("title") or ""
+        ).strip()
+        status = str(
+            raw.get("statusName") or raw.get("statusDesc") or ocs.get("statusName") or ocs.get("statusDesc")
+            or raw.get("status") or ocs.get("status") or ""
+        ).strip()
+        start_t = raw.get("liveStartTime") or raw.get("startTime") or raw.get("planStartTime") or ocs.get("liveStartTime") or ocs.get("startTime") or ""
+        end_t = raw.get("liveEndTime") or raw.get("endTime") or raw.get("planEndTime") or ocs.get("liveEndTime") or ocs.get("endTime") or ""
+        slice_st = raw.get("videoSliceStatus") if raw.get("videoSliceStatus") is not None else ocs.get("videoSliceStatus")
+        if live_id or title or status:
+            item: dict[str, Any] = {
+                "liveId": live_id,
+                "roomId": room_id,
+                "title": title,
+                "status": status,
+                "startTime": start_t,
+                "endTime": end_t,
+            }
+            if slice_st is not None:
+                item["videoSliceStatus"] = slice_st
+            active.append(item)
+        sched_list = ocs.get("scheduleList") or raw.get("scheduleList")
+        if isinstance(sched_list, list):
+            for srow in sched_list:
+                if isinstance(srow, dict):
+                    embedded_schedules.append({
+                        "scheduleId": str(srow.get("scheduleId") or srow.get("id") or ""),
+                        "liveId": str(srow.get("liveId") or live_id),
+                        "title": str(srow.get("liveName") or srow.get("title") or title),
+                        "startTime": srow.get("liveStartTime") or srow.get("startTime") or srow.get("planStartTime") or "",
+                        "endTime": srow.get("liveEndTime") or srow.get("endTime") or srow.get("planEndTime") or "",
+                        "status": str(srow.get("statusName") or srow.get("statusDesc") or srow.get("status") or ""),
+                    })
+    return active, embedded_schedules
+
+
+def extract_schedules_from_payload(payload: Any) -> list[dict[str, Any]]:
+    """Parse schedule/v2/processCreate and pageList payloads (mapping liveStartTime/liveEndTime)."""
+    if not isinstance(payload, dict):
+        return []
+    data = payload.get("data")
+    rows: list[Any] = []
+    if isinstance(data, list):
+        rows = data
+    elif isinstance(data, dict):
+        for key in ("result", "list", "records", "scheduleList", "rows"):
+            val = data.get(key)
+            if isinstance(val, list):
+                rows = val
+                break
+    elif isinstance(payload.get("result"), list):
+        rows = payload["result"]
+
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        out.append({
+            "scheduleId": str(r.get("scheduleId") or r.get("id") or r.get("taskId") or ""),
+            "liveId": str(r.get("liveId") or ""),
+            "title": str(r.get("liveName") or r.get("title") or ""),
+            "startTime": r.get("liveStartTime") or r.get("startTime") or r.get("planStartTime") or "",
+            "endTime": r.get("liveEndTime") or r.get("endTime") or r.get("planEndTime") or "",
+            "status": str(r.get("statusName") or r.get("statusDesc") or r.get("status") or ""),
+        })
+    return out
 
 
 def assert_zero_yuan_order_amount(payable_text: str) -> dict[str, Any]:

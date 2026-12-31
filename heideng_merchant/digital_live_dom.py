@@ -1,16 +1,23 @@
 """Headless Playwright DOM driver for JD Official Digital Human (JoyAvatar) 0-yuan activation & 7x24 auto-live.
 
-Implements all 7 live-verified engineering safeguards:
+Implements all live-verified engineering safeguards:
 1. /live/free/open disabled inputs: click '编辑' first, then target input:not([disabled]):not([type="checkbox"]).
 2. /live/free/open custom div protocol checkbox: click checkbox icon child (never <a>) and assert '确定' enabled.
 3. Non-blocking WeCom QR HTTP 500 (/live/api/webLiveCrm/app/getQrCode): judge solely by app/recharge + getAccountInfo.
-4. Service Market FW_GOODS-1914003 fallback: click '一年' with '惠' badge first, hard-assert payable == ¥0.00.
-5. Nested embedded-app-frame (/ailive/) & survey modal ('调研邀请' -> '我不愿作答').
-6. Template selection red checkmark: click target card top-right checkbox and assert checkmark moved onto target card.
+   Also handles textless background-image hero CTA and JFE 302 -> error.html via same-session webLiveCrm API fallback.
+4. Service Market FW_GOODS-1914003 fallback: wait for Vue SPA hydration, select .sale-value '一年' (assert .is-check),
+   bypass popup blocking via confirmOrder URL navigation, hard-assert ElementUI .settlement__price == ¥0.00,
+   and sync JoyAvatar activation via app/recharge if still nopermission.
+5. Nested embedded-app-frame (/ailive/) & survey modal ('调研邀请' -> '我不愿作答'), plus zero-sleep Playwright event pumping.
+6. Template selection via Ant Design input.ant-checkbox-input (excluding bottom protocol box) + legacy card fallback.
 7. Edit-text modal async blocking: skip '修改文字' by default; only open when merchant explicitly requests overlay text.
+8. Paginated product screening/weighting via SKU search + ant-radio-input[value="multiple"], data.chooseProductList & spec.productPlan.
+9. Accurate validName (boolean data) & checkCover (code=200 & data.hit=false) contract verification.
+10. Four-way readback supporting data.result, nested oneClickStart, exact '预约记录' tab & liveStartTime/liveEndTime.
 """
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -22,14 +29,25 @@ from .digital_live import (
     JLIVE_INDEX_URL,
     JLIVE_NUMBER_SQUARE_URL,
     JOYAVATAR_ALIVE_URL,
+    JOYAVATAR_APP_RECHARGE_URL,
     JOYAVATAR_CREATE_URL,
+    JOYAVATAR_GET_ACCOUNT_INFO_URL,
+    JOYAVATAR_GET_CURRENT_VENDER_INFO_URL,
     JOYAVATAR_HOME_URL,
+    YANXI_APP_RECHARGE_URL,
+    YANXI_GET_CURRENT_VENDER_INFO_URL,
     assert_shop_identity_match,
     assert_zero_yuan_order_amount,
     build_onboarding_consent_prompt,
     evaluate_four_way_verification,
+    extract_active_lives_from_payload,
+    extract_schedules_from_payload,
     headless_launch_options,
     parse_account_info_payload,
+    parse_check_cover_payload,
+    parse_product_list_payload,
+    parse_shop_identity_payload,
+    parse_valid_name_payload,
     screen_and_weight_live_products,
     validate_live_title,
 )
@@ -39,6 +57,16 @@ from .mature_runtime import browser_profile_channel
 from .safety import SafetyError, atomic_json, read_json
 
 _LOGIN_WALL_MARKERS = ("passport.jd.com", "passport.shop.jd.com", "plogin.m.jd.com")
+_URL_IN_TEXT_RE = re.compile(r"https?://[^\s\"'<>]+", re.I)
+
+
+def _pump_wait(target, ms: int) -> None:
+    """Pump Playwright sync event loop instead of blocking time.sleep() so page.on('response') delivers events."""
+    page = getattr(target, "page", None) or target
+    if hasattr(page, "wait_for_timeout"):
+        page.wait_for_timeout(max(0, int(ms)))
+    else:
+        time.sleep(max(0.0, ms / 1000.0))
 
 
 # ---------------------------------------------------------------------------
@@ -67,7 +95,10 @@ class XhrCaptureQueue:
     def drain(self) -> dict[str, list[dict[str, Any]]]:
         while self._pending:
             key, resp = self._pending.pop(0)
-            entry: dict[str, Any] = {"url": str(getattr(resp, "url", "") or ""), "status": int(getattr(resp, "status", 0) or 0)}
+            entry: dict[str, Any] = {
+                "url": str(getattr(resp, "url", "") or ""),
+                "status": int(getattr(resp, "status", 0) or 0),
+            }
             try:
                 entry["json"] = resp.json()
             except Exception:
@@ -79,6 +110,10 @@ class XhrCaptureQueue:
         self.drain()
         rows = self.events.get(key) or []
         return rows[-1] if rows else None
+
+    def all_events(self, key: str) -> list[dict[str, Any]]:
+        self.drain()
+        return list(self.events.get(key) or [])
 
 
 class DigitalLiveHeadlessSession:
@@ -116,9 +151,12 @@ class DigitalLiveHeadlessSession:
             self.page = self.context.pages[0] if self.context.pages else self.context.new_page()
             self.page.set_default_timeout(20000)
             self.xhr.attach(self.page, {
+                "getShopInfo": "getShopInfo",
+                "getCurrentVenderInfo": "/live/api/webLiveCrm/app/getCurrentVenderInfo",
                 "getAccountInfo": "/live/api/webLiveMgmt/liveAccount/v1/getAccountInfo",
                 "recharge": "/live/api/webLiveCrm/app/recharge",
                 "getQrCode": "/live/api/webLiveCrm/app/getQrCode",
+                "confirmOrder": "confirmOrder",
                 "validName": "live/v1/validName",
                 "checkCover": "rule/v1/checkCover",
                 "getProductList": "oneClickStart/v1/getProductList",
@@ -176,7 +214,7 @@ def resolve_ailive_iframe(page, *, timeout_ms: int = 15000):
                 content = handle.content_frame()
                 if content is not None and content != page.main_frame:
                     return content
-        time.sleep(0.25)
+        _pump_wait(page, 250)
     return page.main_frame
 
 
@@ -197,7 +235,7 @@ def resolve_yanxi_iframe(page, *, timeout_ms: int = 15000):
                 content = handle.content_frame()
                 if content is not None and content != page.main_frame:
                     return content
-        time.sleep(0.25)
+        _pump_wait(page, 250)
     return page.main_frame
 
 
@@ -223,7 +261,7 @@ def dismiss_survey_and_guide_overlays(target) -> int:
                     loc.click(timeout=2000)
                     dismissed += 1
                     hit_any = True
-                    time.sleep(0.25)
+                    _pump_wait(target, 250)
             except Exception:
                 continue
         if not hit_any:
@@ -232,16 +270,71 @@ def dismiss_survey_and_guide_overlays(target) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Pitfalls 1, 2, 3: Direct 0-Yuan Free Activation (/live/free/open)
+# Pitfalls 1, 2, 3: Direct 0-Yuan Free Activation (/live/free/open & CRM API fallback)
 # ---------------------------------------------------------------------------
+def click_free_list_cta_if_present(target, *, timeout_ms: int = 5000) -> dict[str, Any]:
+    """Click '立即使用' CTA on free-list page, supporting textless CSS background-image hero buttons."""
+    deadline = time.monotonic() + timeout_ms / 1000.0
+    while time.monotonic() < deadline:
+        url_low = str(getattr(target, "url", "") or "").lower()
+        if "error.html" in url_low or url_low.startswith("chrome-error://"):
+            raise SafetyError("direct-free-list-iframe-redirected-to-error")
+        if "/live/free/open" in url_low:
+            return {"clicked": False, "alreadyOnFreeOpen": True}
+        text_btn = target.locator(
+            "button:has-text('立即使用'):visible, a:has-text('立即使用'):visible, "
+            "button:has-text('免费开通'):visible, a:has-text('免费开通'):visible, "
+            "button:has-text('立即开通'):visible"
+        ).first
+        if text_btn.count() > 0:
+            text_btn.click()
+            _pump_wait(target, 800)
+            return {"clicked": True, "mode": "text-cta"}
+        bg_clicked = bool(
+            target.evaluate(
+                """() => {
+                    const cands = Array.from(document.querySelectorAll(
+                        'button, a, [role="button"], [class*="btn"], [class*="cta"], [class*="use"], [class*="open"]'
+                    )).filter(el => {
+                        const r = el.getBoundingClientRect();
+                        if (r.width < 60 || r.height < 24) return false;
+                        const st = getComputedStyle(el);
+                        if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;
+                        const hasBg = st.backgroundImage && st.backgroundImage !== 'none';
+                        const cursorPtr = st.cursor === 'pointer' || el.tagName === 'BUTTON' || el.tagName === 'A';
+                        return hasBg && cursorPtr;
+                    });
+                    if (!cands.length) return false;
+                    // Prefer prominent hero CTA button by area
+                    cands.sort((a, b) => {
+                        const ra = a.getBoundingClientRect();
+                        const rb = b.getBoundingClientRect();
+                        return (rb.width * rb.height) - (ra.width * ra.height);
+                    });
+                    cands[0].click();
+                    return true;
+                }"""
+            )
+        )
+        if bg_clicked:
+            _pump_wait(target, 800)
+            return {"clicked": True, "mode": "background-image-hero-cta"}
+        _pump_wait(target, 300)
+    return {"clicked": False, "mode": "none"}
+
+
 def fill_free_open_form_and_submit(target, contact_phone: str) -> dict[str, Any]:
     """Execute Pitfalls 1 & 2 on /live/free/open: click '编辑' -> non-disabled input -> custom div checkbox -> '确定'."""
+    url_low = str(getattr(target, "url", "") or "").lower()
+    if "error.html" in url_low or url_low.startswith("chrome-error://"):
+        raise SafetyError("free-open-iframe-redirected-to-error")
+
     edit_btn = target.locator(
         "button:has-text('编辑'):visible, a:has-text('编辑'):visible, span:has-text('编辑'):visible"
     ).first
     if edit_btn.count() > 0:
         edit_btn.click()
-        time.sleep(0.3)
+        _pump_wait(target, 300)
 
     # Pitfall 1: first 3 inputs (shopName/venderId/account) are disabled; strictly select enabled non-checkbox input
     phone_inp = target.locator('input:not([disabled]):not([type="checkbox"]):not([type="radio"]):visible').first
@@ -255,7 +348,7 @@ def fill_free_open_form_and_submit(target, contact_phone: str) -> dict[str, Any]
             el.dispatchEvent(new Event('blur', {bubbles: true}));
         }"""
     )
-    time.sleep(0.2)
+    _pump_wait(target, 200)
 
     # Pitfall 2: custom div checkbox (NEVER click <a> protocol link); click icon child and assert '确定' enabled
     checked_protocol = bool(
@@ -265,7 +358,6 @@ def fill_free_open_form_and_submit(target, contact_phone: str) -> dict[str, Any]
                     const t = (el.textContent || '').trim();
                     return /协议|同意/.test(t) && t.length < 160 && el.getBoundingClientRect().width > 0;
                 });
-                // Prefer the innermost row containing agreement text
                 rows.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
                 for (const row of rows) {
                     const nativeCb = row.querySelector('input[type="checkbox"]');
@@ -297,7 +389,7 @@ def fill_free_open_form_and_submit(target, contact_phone: str) -> dict[str, Any]
     )
     if not checked_protocol:
         raise SafetyError("free-open-protocol-checkbox-not-found")
-    time.sleep(0.25)
+    _pump_wait(target, 250)
 
     confirm_btn = target.locator("button:has-text('确定'):visible, button:has-text('立即开通'):visible").last
     if confirm_btn.count() == 0:
@@ -310,95 +402,378 @@ def fill_free_open_form_and_submit(target, contact_phone: str) -> dict[str, Any]
     if is_disabled:
         raise SafetyError("free-open-confirm-button-still-disabled-after-protocol-check")
     confirm_btn.click()
-    time.sleep(0.8)
+    _pump_wait(target, 900)
     return {"submitted": True, "contactPhoneProvided": True, "contactPhoneRedacted": True}
 
 
+def _extract_url_from_confirm_order(payload: Any) -> str:
+    """Extract checkout redirect URL from Service Market confirmOrder response."""
+    if isinstance(payload, str):
+        m = _URL_IN_TEXT_RE.search(payload)
+        return m.group(0) if m else ""
+    if isinstance(payload, dict):
+        for key in ("payUrl", "checkoutUrl", "orderUrl", "redirectUrl", "url", "jumpUrl", "data"):
+            val = payload.get(key)
+            if isinstance(val, str):
+                m = _URL_IN_TEXT_RE.search(val)
+                if m:
+                    return m.group(0)
+            elif isinstance(val, dict):
+                nested = _extract_url_from_confirm_order(val)
+                if nested:
+                    return nested
+    return ""
+
+
 # ---------------------------------------------------------------------------
-# Pitfall 4: Service Market FW_GOODS-1914003 0-Yuan Fallback
+# Pitfall 4 & 5: Service Market FW_GOODS-1914003 & ElementUI jmtrade 0-Yuan Checkout
 # ---------------------------------------------------------------------------
-def select_market_one_year_promo_and_order(page) -> None:
-    """On FW_GOODS-1914003, MUST select '一年' carrying '惠' badge before clicking '立即订购' (Pitfall 4)."""
-    selected = bool(
-        page.evaluate(
-            """() => {
+def select_market_one_year_promo_and_order(page, xhr: XhrCaptureQueue | None = None, *, timeout_ms: int = 15000):
+    """Wait for FW_GOODS-1914003 Vue SPA, select .sale-value '一年' (assert .is-check), handle popup/confirmOrder."""
+    order_selector = "button:has-text('立即订购'):visible, a:has-text('立即订购'):visible, div:has-text('立即订购'):visible"
+    deadline = time.monotonic() + timeout_ms / 1000.0
+    ready = False
+    while time.monotonic() < deadline:
+        has_order = page.locator(order_selector).count() > 0
+        has_period = bool(
+            page.evaluate(
+                """() => {
+                    const els = Array.from(document.querySelectorAll('.sale-value, div, li, button, span, label'));
+                    return els.some(el => {
+                        const t = (el.textContent || '').trim();
+                        const r = el.getBoundingClientRect();
+                        return t.includes('一年') && t.length <= 24 && r.width > 16 && r.height > 12;
+                    });
+                }"""
+            )
+        )
+        if has_order and has_period:
+            ready = True
+            break
+        _pump_wait(page, 300)
+    if not ready:
+        raise SafetyError("fw-market-one-year-promo-period-not-found")
+
+    pick_res = page.evaluate(
+        """() => {
+            function isChecked(el) {
+                return Boolean(
+                    el.classList.contains('is-check') ||
+                    el.classList.contains('is-checked') ||
+                    el.classList.contains('active') ||
+                    el.classList.contains('selected') ||
+                    el.getAttribute('aria-checked') === 'true' ||
+                    el.getAttribute('aria-selected') === 'true' ||
+                    (el.closest && el.closest('.is-check, .is-checked, .active, .selected'))
+                );
+            }
+            const saleValues = Array.from(document.querySelectorAll('.sale-value')).filter(el => {
+                const t = (el.textContent || '').trim();
+                const r = el.getBoundingClientRect();
+                return t.includes('一年') && r.width > 16 && r.height > 12;
+            });
+            let target = saleValues.find(el => (el.textContent || '').includes('惠')) || saleValues[0] || null;
+            let strictSaleValue = Boolean(target);
+            if (!target) {
                 const nodes = Array.from(document.querySelectorAll('div, li, button, span, label')).filter(el => {
                     const t = (el.textContent || '').trim();
                     const r = el.getBoundingClientRect();
                     return t.includes('一年') && t.includes('惠') && t.length <= 24 && r.width > 16 && r.height > 12;
                 });
                 nodes.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
-                if (!nodes.length) return false;
-                nodes[0].click();
+                target = nodes[0] || null;
+            }
+            if (!target) return {ok: false, reason: 'not-found'};
+            target.click();
+            return {ok: true, strictSaleValue, checked: isChecked(target)};
+        }"""
+    )
+    if not isinstance(pick_res, dict) or not pick_res.get("ok"):
+        raise SafetyError("fw-market-one-year-promo-period-not-found")
+    _pump_wait(page, 350)
+    if pick_res.get("strictSaleValue") and not pick_res.get("checked"):
+        recheck = bool(
+            page.evaluate(
+                """() => {
+                    const sv = Array.from(document.querySelectorAll('.sale-value')).find(el => (el.textContent || '').includes('一年'));
+                    if (!sv) return false;
+                    if (!sv.classList.contains('is-check')) sv.click();
+                    return sv.classList.contains('is-check') || sv.classList.contains('active') || sv.classList.contains('selected');
+                }"""
+            )
+        )
+        if not recheck:
+            raise SafetyError("fw-market-one-year-period-not-checked")
+        _pump_wait(page, 250)
+
+    order_btn = page.locator("button:has-text('立即订购'):visible, a:has-text('立即订购'):visible").first
+    if order_btn.count() == 0:
+        order_btn = page.locator(order_selector).last
+    if order_btn.count() == 0:
+        raise SafetyError("fw-market-order-now-button-not-found")
+
+    before_pages = list(page.context.pages) if getattr(page, "context", None) else [page]
+    initial_url = str(page.url or "")
+    order_btn.click()
+
+    # Wait for either popup tab, same-page navigation, or confirmOrder XHR redirect URL
+    nav_deadline = time.monotonic() + 8.0
+    checkout_page = page
+    while time.monotonic() < nav_deadline:
+        _pump_wait(page, 350)
+        if getattr(page, "context", None):
+            new_pages = [p for p in page.context.pages if p not in before_pages]
+            if new_pages:
+                checkout_page = new_pages[-1]
+                try:
+                    checkout_page.wait_for_load_state("domcontentloaded", timeout=15000)
+                except Exception:
+                    pass
+                return checkout_page
+        cur_url = str(page.url or "")
+        if cur_url != initial_url and "/market/new/detail/" not in cur_url.lower():
+            return page
+        if xhr is not None:
+            ev = xhr.latest("confirmOrder")
+            if ev and ev.get("json") is not None:
+                target_url = _extract_url_from_confirm_order(ev["json"])
+                if target_url:
+                    page.goto(target_url, wait_until="domcontentloaded", timeout=25000)
+                    return page
+    return checkout_page
+
+
+def verify_and_submit_zero_yuan_market_checkout(
+    page,
+    *,
+    contact_name: str,
+    contact_phone: str,
+    timeout_ms: int = 15000,
+) -> dict[str, Any]:
+    """Hard-assert ElementUI .settlement__price (or legacy .pay-amount) == ¥0.00 before filling contact & submitting."""
+    deadline = time.monotonic() + timeout_ms / 1000.0
+    payable_text = ""
+    while time.monotonic() < deadline:
+        payable_text = str(
+            page.evaluate(
+                """() => {
+                    // ElementUI jmtrade checkout: span.el-tooltip.settlement__price / .settlement__price
+                    const settlementPrices = Array.from(document.querySelectorAll('.settlement__price')).filter(el => {
+                        const r = el.getBoundingClientRect();
+                        return (el.textContent || '').trim() && r.width > 0 && r.height > 0;
+                    });
+                    if (settlementPrices.length) {
+                        for (const el of settlementPrices) {
+                            const row = el.closest('div, li, tr, section');
+                            const rowTxt = (row && row.textContent) ? row.textContent.trim() : '';
+                            if (/应付总额|实付金额|实付款/.test(rowTxt)) {
+                                return (el.textContent || '').trim();
+                            }
+                        }
+                        return (settlementPrices[settlementPrices.length - 1].textContent || '').trim();
+                    }
+                    const sels = [
+                        '.pay-amount', '.total-price', '.actual-pay', '[class*="payable"]',
+                        '[class*="totalPrice"]', '[class*="payPrice"]', '[data-testid="payable-amount"]'
+                    ];
+                    for (const s of sels) {
+                        const el = document.querySelector(s);
+                        if (el && (el.textContent || '').trim()) return el.textContent.trim();
+                    }
+                    const nodes = Array.from(document.querySelectorAll('div, span, p, strong')).filter(el => {
+                        const t = (el.textContent || '').trim();
+                        return /应付总额|实付金额|总计/.test(t) && /[0-9]/.test(t) && t.length < 60;
+                    });
+                    return nodes.length ? nodes[nodes.length - 1].textContent.trim() : '';
+                }"""
+            )
+            or ""
+        )
+        if payable_text:
+            break
+        _pump_wait(page, 300)
+
+    zero_check = assert_zero_yuan_order_amount(payable_text)
+
+    # Fill contact name & phone (supports ElementUI el-input__inner with placeholder='请输入' via label adjacency)
+    filled = page.evaluate(
+        """({name, phone}) => {
+            function setInputVal(inp, val) {
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                setter.call(inp, val);
+                inp.dispatchEvent(new Event('input', {bubbles: true}));
+                inp.dispatchEvent(new Event('change', {bubbles: true}));
+                inp.dispatchEvent(new Event('blur', {bubbles: true}));
+            }
+            const visibleInputs = Array.from(document.querySelectorAll('input.el-input__inner, input')).filter(el => {
+                const t = (el.type || 'text').toLowerCase();
+                if (['checkbox', 'radio', 'hidden', 'file', 'submit', 'button'].includes(t) || el.disabled) return false;
+                const r = el.getBoundingClientRect();
+                return r.width > 20 && r.height > 10;
+            });
+            let nameInp = null;
+            let phoneInp = null;
+            for (const inp of visibleInputs) {
+                const ph = (inp.placeholder || '') + ' ' + (inp.name || '');
+                const item = inp.closest('.el-form-item, .form-item, tr, li, div');
+                const labelEl = item ? item.querySelector('label, .el-form-item__label, span, th') : null;
+                const labelTxt = ((labelEl && labelEl.textContent) || (item && item.textContent) || '').slice(0, 40);
+                const hay = ph + ' ' + labelTxt;
+                if (!phoneInp && /手机|联系方式|联系电话|电话|phone|mobile/i.test(hay)) {
+                    phoneInp = inp;
+                } else if (!nameInp && /姓名|联系人|name/i.test(hay)) {
+                    nameInp = inp;
+                }
+            }
+            const elInputs = visibleInputs.filter(el => el.classList.contains('el-input__inner'));
+            if (!nameInp && !phoneInp && elInputs.length >= 2) {
+                nameInp = elInputs[0];
+                phoneInp = elInputs[1];
+            } else if (!phoneInp && elInputs.length >= 2 && nameInp === elInputs[0]) {
+                phoneInp = elInputs[1];
+            } else if (!nameInp && elInputs.length >= 2 && phoneInp === elInputs[1]) {
+                nameInp = elInputs[0];
+            }
+            if (nameInp) setInputVal(nameInp, name);
+            if (phoneInp) setInputVal(phoneInp, phone);
+            return {nameFilled: Boolean(nameInp), phoneFilled: Boolean(phoneInp)};
+        }""",
+        dict(name=contact_name, phone=contact_phone),
+    )
+    _pump_wait(page, 250)
+
+    # Agreement checkbox: ElementUI .el-checkbox__inner in service-agreement row, fallback native checkbox
+    checked_agreement = bool(
+        page.evaluate(
+            """() => {
+                const rows = Array.from(document.querySelectorAll('label, div, p, section')).filter(el => {
+                    const t = (el.textContent || '').trim();
+                    return /服务订购协议|订购协议|协议/.test(t) && t.length < 220 && el.getBoundingClientRect().width > 0;
+                });
+                rows.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
+                for (const row of rows) {
+                    const elBox = row.querySelector('.el-checkbox') || (row.classList.contains('el-checkbox') ? row : null);
+                    if (elBox) {
+                        const orig = elBox.querySelector('input[type="checkbox"]');
+                        const already = elBox.classList.contains('is-checked') || (orig && orig.checked);
+                        if (!already) {
+                            const inner = elBox.querySelector('.el-checkbox__inner') || elBox;
+                            inner.click();
+                        }
+                        return Boolean(elBox.classList.contains('is-checked') || (orig && orig.checked));
+                    }
+                    const cb = row.querySelector('input[type="checkbox"]');
+                    if (cb) {
+                        if (!cb.checked) cb.click();
+                        return Boolean(cb.checked);
+                    }
+                }
+                const anyInner = document.querySelector('.el-checkbox__inner');
+                if (anyInner) {
+                    const wrap = anyInner.closest('.el-checkbox');
+                    const orig = wrap && wrap.querySelector('input[type="checkbox"]');
+                    if (!(wrap && wrap.classList.contains('is-checked')) && !(orig && orig.checked)) {
+                        anyInner.click();
+                    }
+                    return Boolean((wrap && wrap.classList.contains('is-checked')) || (orig && orig.checked));
+                }
+                const anyCb = Array.from(document.querySelectorAll('input[type="checkbox"]')).pop();
+                if (anyCb) {
+                    if (!anyCb.checked) anyCb.click();
+                    return Boolean(anyCb.checked);
+                }
                 return true;
             }"""
         )
     )
-    if not selected:
-        raise SafetyError("fw-market-one-year-promo-period-not-found")
-    time.sleep(0.35)
-    order_btn = page.locator("button:has-text('立即订购'):visible, a:has-text('立即订购'):visible").first
-    if order_btn.count() == 0:
-        raise SafetyError("fw-market-order-now-button-not-found")
-    order_btn.click()
-    time.sleep(0.8)
+    if not checked_agreement:
+        raise SafetyError("fw-market-checkout-agreement-not-checked")
+    _pump_wait(page, 250)
 
-
-def verify_and_submit_zero_yuan_market_checkout(page, *, contact_name: str, contact_phone: str) -> dict[str, Any]:
-    """Hard-assert payable == ¥0.00 on checkout before filling contact & submitting (Pitfall 4)."""
-    payable_text = str(
-        page.evaluate(
-            """() => {
-                const sels = [
-                    '.pay-amount', '.total-price', '.actual-pay', '[class*="payable"]',
-                    '[class*="totalPrice"]', '[class*="payPrice"]', '[data-testid="payable-amount"]'
-                ];
-                for (const s of sels) {
-                    const el = document.querySelector(s);
-                    if (el && (el.textContent || '').trim()) return el.textContent.trim();
-                }
-                const nodes = Array.from(document.querySelectorAll('div, span, p, strong')).filter(el => {
-                    const t = (el.textContent || '').trim();
-                    return /应付总额|实付金额|总计/.test(t) && /[0-9]/.test(t) && t.length < 60;
-                });
-                return nodes.length ? nodes[nodes.length - 1].textContent.trim() : '';
-            }"""
-        )
-        or ""
-    )
-    zero_check = assert_zero_yuan_order_amount(payable_text)
-
-    name_inp = page.locator("input[placeholder*='姓名']:visible, input[name*='name']:visible").first
-    if name_inp.count() > 0:
-        name_inp.fill(contact_name)
-    phone_inp = page.locator("input[placeholder*='手机']:visible, input[placeholder*='电话']:visible, input[name*='phone']:visible").first
-    if phone_inp.count() > 0:
-        phone_inp.fill(contact_phone)
-
-    agree = page.locator("input[type='checkbox']:visible").last
-    if agree.count() > 0 and not agree.is_checked():
-        agree.click()
-    time.sleep(0.25)
-
+    # Submit button: ElementUI div.settlement__button ('同意协议并付款') or legacy button
     submit_btn = page.locator(
+        "div.settlement__button:visible, .settlement__button:visible, "
+        ":text('同意协议并付款'):visible, "
         "button:has-text('提交订单'):visible, button:has-text('立即支付'):visible, button:has-text('确认订购'):visible"
-    ).last
+    ).first
     if submit_btn.count() == 0:
         raise SafetyError("fw-market-checkout-submit-button-not-found")
     submit_btn.click()
-    time.sleep(1.0)
-    return {**zero_check, "submitted": True, "contactPhoneRedacted": True}
+    _pump_wait(page, 1000)
+    return {
+        **zero_check,
+        "submitted": True,
+        "contactFieldsFilled": dict(filled or {}),
+        "agreementChecked": checked_agreement,
+        "contactPhoneRedacted": True,
+    }
 
 
 # ---------------------------------------------------------------------------
-# Pitfalls 6 & 7: Template Top-Right Checkbox & Cover Check / Multi-Live Config
+# Pitfalls 6 & 7: AntD Template Checkboxes, Cover Check, Product Screening & Toggles
 # ---------------------------------------------------------------------------
 def select_template_by_corner_checkbox(frame, *, template_index: int | None = None, template_name: str = "") -> dict[str, Any]:
-    """Select non-default template via target card's top-right checkbox and assert red checkmark moved (Pitfall 6)."""
+    """Select non-default template via AntD input.ant-checkbox-input (or legacy card corner checkbox) and assert red checkmark moved."""
     if template_index is None and not template_name:
         return {"changed": False, "mode": "keep-default-template"}
     result = frame.evaluate(
         """({idx, name}) => {
+            // Strategy 1: Real JoyAvatar Ant Design template checkboxes (exclude bottom protocol checkbox)
+            const allAntCbs = Array.from(document.querySelectorAll('input.ant-checkbox-input')).filter(cb => {
+                const wrap = cb.closest('label, .ant-checkbox-wrapper, div, p');
+                const txt = (wrap && wrap.textContent) ? wrap.textContent.trim() : '';
+                if (/一键开播委托协议|委托协议|服务协议|我已阅读并同意/.test(txt) && txt.length < 220) {
+                    return false;
+                }
+                const box = (cb.closest('.ant-checkbox') || cb).getBoundingClientRect();
+                return box.width > 0 && box.height > 0;
+            });
+            if (allAntCbs.length > 0) {
+                let targetIdx = -1;
+                if (name) {
+                    targetIdx = allAntCbs.findIndex(cb => {
+                        let node = cb.parentElement;
+                        for (let i = 0; i < 4 && node; i++) {
+                            if ((node.textContent || '').includes(name)) return true;
+                            node = node.parentElement;
+                        }
+                        return false;
+                    });
+                }
+                if (targetIdx < 0 && Number.isInteger(idx) && idx >= 1 && idx <= allAntCbs.length) {
+                    targetIdx = idx - 1;
+                }
+                if (targetIdx < 0) {
+                    return {ok: false, reason: 'target-template-not-found', mode: 'antd-checkbox', total: allAntCbs.length};
+                }
+                const targetCb = allAntCbs[targetIdx];
+                if (!targetCb.checked) {
+                    targetCb.click();
+                }
+                const targetChecked = Boolean(targetCb.checked || (targetCb.closest('.ant-checkbox') && targetCb.closest('.ant-checkbox').classList.contains('ant-checkbox-checked')));
+                const firstStillChecked = (targetIdx > 0 && allAntCbs.length > 1)
+                    ? Boolean(allAntCbs[0].checked || (allAntCbs[0].closest('.ant-checkbox') && allAntCbs[0].closest('.ant-checkbox').classList.contains('ant-checkbox-checked')))
+                    : false;
+                if (!targetChecked || firstStillChecked) {
+                    return {
+                        ok: false,
+                        reason: firstStillChecked ? 'first-template-still-checked' : 'checkmark-did-not-move-to-target',
+                        mode: 'antd-checkbox',
+                        total: allAntCbs.length,
+                    };
+                }
+                const card = targetCb.closest('div') || targetCb.parentElement;
+                return {
+                    ok: true,
+                    reason: 'selected',
+                    mode: 'antd-checkbox',
+                    selectedIndex: targetIdx + 1,
+                    selectedLabel: ((card && card.textContent) || '').trim().slice(0, 60),
+                    total: allAntCbs.length,
+                };
+            }
+
+            // Strategy 2: Legacy template card corner checkbox structure
             const cards = Array.from(document.querySelectorAll(
                 '.template-card, [class*="templateCard"], [class*="template-item"], [data-template-id]'
             )).filter(el => el.getBoundingClientRect().width > 40);
@@ -427,6 +802,7 @@ def select_template_by_corner_checkbox(frame, *, template_index: int | None = No
             return {
                 ok: isSelected,
                 reason: isSelected ? 'selected' : 'checkmark-did-not-move-to-target',
+                mode: 'card-corner-checkbox',
                 selectedLabel: (target.textContent || '').trim().slice(0, 60),
                 total: cards.length,
             };
@@ -452,7 +828,7 @@ def edit_template_overlay_text_if_requested(
     if btn.count() == 0:
         raise SafetyError("edit-overlay-text-button-not-found")
     btn.click()
-    time.sleep(0.4)
+    _pump_wait(frame, 400)
     inp = frame.locator(".modal textarea:visible, .ant-modal textarea:visible, .modal input[type='text']:visible, textarea:visible").last
     if inp.count() > 0:
         inp.fill(str(overlay_text).strip())
@@ -469,24 +845,24 @@ def edit_template_overlay_text_if_requested(
             )
             if ready:
                 ok_btn.click()
-                time.sleep(0.4)
+                _pump_wait(frame, 400)
                 return {"skipped": False, "updated": True}
-        time.sleep(0.35)
+        _pump_wait(frame, 350)
     raise SafetyError("edit-overlay-text-confirm-timeout-aria-busy")
 
 
 def assert_cover_check_passed(frame, xhr: XhrCaptureQueue | None = None, *, timeout_ms: int = 20000) -> dict[str, Any]:
-    """Assert rule/v1/checkCover and visible '封面图暂无问题 / 可放心使用' compliance banner."""
+    """Assert rule/v1/checkCover (code=200 & data.hit=false) and visible '封面图暂无问题 / 可放心使用' banner."""
     deadline = time.monotonic() + timeout_ms / 1000.0
     while time.monotonic() < deadline:
         api_ok = False
         if xhr is not None:
             latest = xhr.latest("checkCover")
             if latest and latest.get("status") == 200 and isinstance(latest.get("json"), dict):
-                body = latest["json"]
-                data = body.get("data") if isinstance(body.get("data"), dict) else body
-                if body.get("success") is True or data.get("pass") is True or data.get("passed") is True or data.get("result") is True:
-                    api_ok = True
+                parsed = parse_check_cover_payload(latest["json"])
+                if parsed["explicitlyFailed"]:
+                    raise SafetyError(f"live-cover-ai-check-rejected:{parsed['reason']}")
+                api_ok = bool(parsed["passed"])
         page_ok = bool(
             frame.evaluate(
                 """() => {
@@ -497,15 +873,37 @@ def assert_cover_check_passed(frame, xhr: XhrCaptureQueue | None = None, *, time
         )
         if page_ok:
             return {"ok": True, "apiVerified": api_ok, "bannerVerified": True}
-        time.sleep(0.35)
+        _pump_wait(frame, 350)
     raise SafetyError("live-cover-ai-check-not-passed")
 
 
+def _search_sku_in_product_panel(frame, search_inp, sku_id: str) -> None:
+    """Type SKU ID into JoyAvatar product search box and trigger search/filter."""
+    search_inp.fill(sku_id)
+    search_inp.evaluate(
+        """(el) => {
+            el.dispatchEvent(new Event('input', {bubbles: true}));
+            el.dispatchEvent(new Event('change', {bubbles: true}));
+            el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+            el.dispatchEvent(new KeyboardEvent('keyup', {key: 'Enter', bubbles: true}));
+        }"""
+    )
+    try:
+        search_btn = frame.locator(".ant-input-search-button:visible, button:has-text('搜索'):visible, button:has-text('查询'):visible").first
+        if search_btn.count() > 0:
+            search_btn.click(timeout=1500)
+    except Exception:
+        pass
+    _pump_wait(frame, 350)
+
+
 def apply_product_screening_and_weighting(frame, product_plan: dict[str, Any]) -> dict[str, Any]:
-    """Remove excluded trap SKUs and set hero SKUs to '单轮讲解多次' in DOM when product controls exist."""
-    excluded_ids = [str(item.get("skuId") or "") for item in (product_plan.get("excluded") or []) if item.get("skuId")]
-    hero_ids = [str(sid) for sid in (product_plan.get("heroSkuIds") or []) if sid]
-    result = frame.evaluate(
+    """Remove excluded trap SKUs and set hero SKUs to '单轮讲解多次' via direct rows OR paginated SKU search + ant-radio-input."""
+    excluded_ids = [str(item.get("skuId") or "").strip() for item in (product_plan.get("excluded") or []) if item.get("skuId")]
+    hero_ids = [str(sid).strip() for sid in (product_plan.get("heroSkuIds") or []) if str(sid).strip()]
+
+    # Strategy 1: Direct DOM rows with [data-sku-id]
+    direct = frame.evaluate(
         """({excludedIds, heroIds}) => {
             const excludedSet = new Set(excludedIds);
             const heroSet = new Set(heroIds);
@@ -524,30 +922,114 @@ def apply_product_screening_and_weighting(frame, product_plan: dict[str, Any]) -
                     continue;
                 }
                 if (heroSet.has(sid)) {
-                    const sel = row.querySelector('select[data-role="explain-mode"], select');
-                    if (sel) {
-                        const multiOpt = Array.from(sel.options).find(o => /多次|multiple/i.test(o.text + ' ' + o.value));
-                        if (multiOpt) {
-                            sel.value = multiOpt.value;
-                            sel.dispatchEvent(new Event('change', {bubbles: true}));
-                            weighted += 1;
-                        }
+                    const radio = row.querySelector('input.ant-radio-input[value="multiple"], input[type="radio"][value="multiple"]');
+                    if (radio) {
+                        if (!radio.checked) radio.click();
+                        if (radio.checked) weighted += 1;
                     } else {
-                        const multiBtn = Array.from(row.querySelectorAll('button, label, span')).find(el =>
-                            (el.textContent || '').includes('单轮讲解多次')
-                        );
-                        if (multiBtn) {
-                            multiBtn.click();
-                            weighted += 1;
+                        const sel = row.querySelector('select[data-role="explain-mode"], select');
+                        if (sel) {
+                            const multiOpt = Array.from(sel.options).find(o => /多次|multiple/i.test(o.text + ' ' + o.value));
+                            if (multiOpt) {
+                                sel.value = multiOpt.value;
+                                sel.dispatchEvent(new Event('change', {bubbles: true}));
+                                weighted += 1;
+                            }
+                        } else {
+                            const multiBtn = Array.from(row.querySelectorAll('button, label, span')).find(el =>
+                                (el.textContent || '').includes('单轮讲解多次')
+                            );
+                            if (multiBtn) {
+                                multiBtn.click();
+                                weighted += 1;
+                            }
                         }
                     }
                 }
             }
-            return {domRowsScanned: rows.length, removedInDom: removed, weightedInDom: weighted};
+            return {domRowsScanned: rows.length, removedInDom: removed, weightedInDom: weighted, mode: 'direct-rows'};
         }""",
         {"excludedIds": excluded_ids, "heroIds": hero_ids},
     )
-    return dict(result or {})
+    if isinstance(direct, dict) and direct.get("domRowsScanned", 0) > 0:
+        return dict(direct)
+
+    # Strategy 2: Real JoyAvatar paginated 5-row custom product block + SKU search + ant-radio-input (multiple/once/onlyBag)
+    search_inp = frame.locator(
+        'input[placeholder*="SKU" i]:visible, input[placeholder*="sku" i]:visible, '
+        'input[placeholder*="商品ID"]:visible, input[placeholder*="商品名称"]:visible, .ant-input-search input:visible'
+    ).first
+    if search_inp.count() == 0:
+        return {"domRowsScanned": 0, "removedInDom": 0, "weightedInDom": 0, "mode": "no-product-controls"}
+
+    removed = 0
+    weighted = 0
+    for sid in excluded_ids:
+        _search_sku_in_product_panel(frame, search_inp, sid)
+        did_remove = bool(
+            frame.evaluate(
+                """(skuId) => {
+                    const blocks = Array.from(document.querySelectorAll('div, li')).filter(el => {
+                        const t = (el.textContent || '');
+                        return t.includes(skuId) && t.length < 400 && el.querySelector('button, a, [role="button"], .anticon-delete');
+                    });
+                    blocks.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
+                    for (const blk of blocks) {
+                        const del = Array.from(blk.querySelectorAll('button, a, span, [role="button"]')).find(el =>
+                            /删除|移除|剔除/.test((el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('data-action') || ''))
+                            || el.classList.contains('anticon-delete')
+                        );
+                        if (del) {
+                            del.click();
+                            return true;
+                        }
+                    }
+                    return false;
+                }""",
+                sid,
+            )
+        )
+        if did_remove:
+            _pump_wait(frame, 250)
+            pop_ok = frame.locator(".ant-popover button:has-text('确定'):visible, .ant-popconfirm button:has-text('确定'):visible, .ant-modal-confirm button:has-text('确定'):visible").last
+            if pop_ok.count() > 0:
+                pop_ok.click()
+                _pump_wait(frame, 250)
+            removed += 1
+
+    for sid in hero_ids:
+        _search_sku_in_product_panel(frame, search_inp, sid)
+        did_weight = bool(
+            frame.evaluate(
+                """(skuId) => {
+                    const blocks = Array.from(document.querySelectorAll('div, li')).filter(el => {
+                        const t = (el.textContent || '');
+                        return t.includes(skuId) && t.length < 450 && el.querySelector('input.ant-radio-input, input[type="radio"]');
+                    });
+                    blocks.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
+                    for (const blk of blocks) {
+                        const radio = blk.querySelector('input.ant-radio-input[value="multiple"], input[type="radio"][value="multiple"]');
+                        if (radio) {
+                            if (!radio.checked) radio.click();
+                            return Boolean(radio.checked || (radio.closest('.ant-radio') && radio.closest('.ant-radio').classList.contains('ant-radio-checked')));
+                        }
+                    }
+                    return false;
+                }""",
+                sid,
+            )
+        )
+        if did_weight:
+            weighted += 1
+
+    # Clear search box so full product list restores cleanly
+    _search_sku_in_product_panel(frame, search_inp, "")
+    return {
+        "domRowsScanned": len(excluded_ids) + len(hero_ids),
+        "removedInDom": removed,
+        "weightedInDom": weighted,
+        "mode": "sku-search-paginated",
+    }
 
 
 def ensure_slice_and_multi_live_toggles(frame, *, session_count: int = DEFAULT_MULTI_LIVE_COUNT) -> dict[str, Any]:
@@ -590,36 +1072,53 @@ def ensure_slice_and_multi_live_toggles(frame, *, session_count: int = DEFAULT_M
     return dict(state or {})
 
 
+def _merge_active_lives(primary: list[dict[str, Any]], secondary: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Merge getActiveLiveList and queryStatusList (oneClickStart) rows by liveId so titles/statuses stay complete."""
+    by_id: dict[str, dict[str, Any]] = {}
+    ordered: list[dict[str, Any]] = []
+    for row in (*primary, *secondary):
+        lid = str(row.get("liveId") or "").strip()
+        if lid and lid in by_id:
+            existing = by_id[lid]
+            for k, v in row.items():
+                if v not in (None, "") and not existing.get(k):
+                    existing[k] = v
+        else:
+            copy_row = dict(row)
+            if lid:
+                by_id[lid] = copy_row
+            ordered.append(copy_row)
+    return ordered
+
+
 def read_live_management_and_schedules(page, xhr: XhrCaptureQueue | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Read '活跃中的直播' cards and '预约记录' rows in /avatar/ailive/console/alive (dismissing survey modal)."""
+    """Read '活跃中的直播' (data.result + oneClickStart) & '预约记录' (exact tab click + liveStartTime/liveEndTime)."""
     page.goto(JOYAVATAR_ALIVE_URL, wait_until="domcontentloaded", timeout=25000)
-    time.sleep(1.0)
+    _pump_wait(page, 1000)
     _assert_logged_in(page)
     frame = resolve_ailive_iframe(page)
     dismiss_survey_and_guide_overlays(page)
     dismiss_survey_and_guide_overlays(frame)
-    time.sleep(0.6)
+    _pump_wait(page, 800)
 
     active_lives: list[dict[str, Any]] = []
+    embedded_schedules: list[dict[str, Any]] = []
     if xhr is not None:
+        # Wait briefly if neither active-live API arrived yet
+        wait_end = time.monotonic() + 3.0
+        while time.monotonic() < wait_end:
+            if xhr.latest("getActiveLiveList") or xhr.latest("queryStatusList"):
+                break
+            _pump_wait(page, 250)
         for key in ("getActiveLiveList", "queryStatusList"):
-            latest = xhr.latest(key)
-            if latest and isinstance(latest.get("json"), dict):
-                data = latest["json"].get("data")
-                rows = data if isinstance(data, list) else (data.get("list") or data.get("records") or [] if isinstance(data, dict) else [])
+            ev = xhr.latest(key)
+            if ev and isinstance(ev.get("json"), dict):
+                rows, scheds = extract_active_lives_from_payload(ev["json"])
                 if rows:
-                    active_lives = [
-                        {
-                            "liveId": str(r.get("liveId") or r.get("id") or ""),
-                            "roomId": str(r.get("roomId") or r.get("frontLiveId") or ""),
-                            "title": str(r.get("title") or r.get("liveName") or ""),
-                            "status": str(r.get("statusName") or r.get("status") or ""),
-                            "startTime": r.get("startTime") or r.get("planStartTime") or "",
-                        }
-                        for r in rows
-                        if isinstance(r, dict)
-                    ]
-                    break
+                    active_lives = _merge_active_lives(active_lives, rows)
+                if scheds:
+                    embedded_schedules.extend(scheds)
+
     if not active_lives:
         active_lives = list(
             frame.evaluate(
@@ -633,33 +1132,54 @@ def read_live_management_and_schedules(page, xhr: XhrCaptureQueue | None = None)
             or []
         )
 
-    sched_tab = frame.locator("div:has-text('预约记录'):visible, li:has-text('预约记录'):visible, button:has-text('预约记录'):visible, span:has-text('预约记录'):visible").first
-    if sched_tab.count() > 0:
-        sched_tab.click()
-        time.sleep(0.9)
+    # Click exact leaf '预约记录' tab (never match an outer container div via broad :has-text().first)
+    clicked_sched = bool(
+        frame.evaluate(
+            """() => {
+                const preferred = Array.from(document.querySelectorAll('[role="tab"], .ant-tabs-tab, button, li, a, span, div')).filter(el => {
+                    const t = (el.textContent || '').trim();
+                    const r = el.getBoundingClientRect();
+                    return t === '预约记录' && r.width > 10 && r.height > 10;
+                });
+                if (preferred.length) {
+                    // Prefer semantic tab/button/leaf node (fewest descendants)
+                    preferred.sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length);
+                    preferred[0].click();
+                    return true;
+                }
+                const tabLike = Array.from(document.querySelectorAll('[role="tab"], .ant-tabs-tab')).find(el =>
+                    (el.textContent || '').includes('预约记录') && el.getBoundingClientRect().width > 10
+                );
+                if (tabLike) {
+                    tabLike.click();
+                    return true;
+                }
+                return false;
+            }"""
+        )
+    )
+    if clicked_sched:
+        _pump_wait(page, 900)
         dismiss_survey_and_guide_overlays(frame)
 
     schedules: list[dict[str, Any]] = []
     if xhr is not None:
-        for key in ("schedulePageList", "scheduleProcess"):
-            latest = xhr.latest(key)
-            if latest and isinstance(latest.get("json"), dict):
-                data = latest["json"].get("data")
-                rows = data if isinstance(data, list) else (data.get("list") or data.get("records") or [] if isinstance(data, dict) else [])
-                if rows:
-                    schedules = [
-                        {
-                            "scheduleId": str(r.get("scheduleId") or r.get("id") or ""),
-                            "liveId": str(r.get("liveId") or ""),
-                            "title": str(r.get("title") or r.get("liveName") or ""),
-                            "startTime": r.get("startTime") or r.get("planStartTime") or "",
-                            "endTime": r.get("endTime") or r.get("planEndTime") or "",
-                            "status": str(r.get("statusName") or r.get("status") or ""),
-                        }
-                        for r in rows
-                        if isinstance(r, dict)
-                    ]
-                    break
+        wait_end = time.monotonic() + 3.0
+        while time.monotonic() < wait_end:
+            for key in ("scheduleProcess", "schedulePageList"):
+                ev = xhr.latest(key)
+                if ev and isinstance(ev.get("json"), dict):
+                    parsed = extract_schedules_from_payload(ev["json"])
+                    if parsed:
+                        schedules = parsed
+                        break
+            if schedules:
+                break
+            _pump_wait(page, 300)
+
+    if not schedules and embedded_schedules:
+        schedules = embedded_schedules
+
     if not schedules:
         schedules = list(
             frame.evaluate(
@@ -674,20 +1194,132 @@ def read_live_management_and_schedules(page, xhr: XhrCaptureQueue | None = None)
 
 
 # ---------------------------------------------------------------------------
-# High-Level 5-Step Runners
+# Same-Session API Helpers (Findings 1, 2, 3, 4)
 # ---------------------------------------------------------------------------
+def _context_request_json(sess: DigitalLiveHeadlessSession, method: str, url: str, payload: dict[str, Any] | None = None) -> tuple[int, Any]:
+    """Execute a same-session Playwright context API call safely without logging sensitive payload values."""
+    req = getattr(sess.context, "request", None)
+    if req is None:
+        return 0, None
+    headers = {"Accept": "application/json", "Content-Type": "application/json"}
+    try:
+        if method.upper() == "POST":
+            resp = req.post(url, data=payload if payload is not None else {}, headers=headers, timeout=8000)
+        else:
+            resp = req.get(url, headers=headers, timeout=8000)
+        status = int(getattr(resp, "status", 0) or 0)
+        try:
+            body = resp.json()
+        except Exception:
+            body = None
+        return status, body
+    except Exception:
+        return 0, None
+
+
+def _fetch_pre_activation_identity(sess: DigitalLiveHeadlessSession) -> dict[str, str]:
+    """Read authoritative shop identity before JoyAvatar activation via jlive getShopInfo or webLiveCrm getCurrentVenderInfo."""
+    merged = {"venderId": "", "shopId": "", "shopName": ""}
+
+    for key in ("getCurrentVenderInfo", "getShopInfo"):
+        ev = sess.xhr.latest(key)
+        if ev and isinstance(ev.get("json"), dict):
+            parsed = parse_shop_identity_payload(ev["json"])
+            for k in ("venderId", "shopId", "shopName"):
+                if parsed.get(k) and not merged[k]:
+                    merged[k] = parsed[k]
+
+    if not merged["venderId"] or not merged["shopId"]:
+        for url in (YANXI_GET_CURRENT_VENDER_INFO_URL, JOYAVATAR_GET_CURRENT_VENDER_INFO_URL):
+            for method in ("GET", "POST"):
+                status, body = _context_request_json(sess, method, url)
+                if status == 200 and isinstance(body, dict):
+                    parsed = parse_shop_identity_payload(body)
+                    for k in ("venderId", "shopId", "shopName"):
+                        if parsed.get(k) and not merged[k]:
+                            merged[k] = parsed[k]
+                    if merged["venderId"] and merged["shopId"]:
+                        return merged
+    return merged
+
+
 def _fetch_account_info(sess: DigitalLiveHeadlessSession, *, wait_seconds: float = 4.0) -> dict[str, Any]:
+    """Fetch JoyAvatar account state via fast same-session context.request.post first, then page XHR fallback with event pumping."""
+    status, body = _context_request_json(sess, "POST", JOYAVATAR_GET_ACCOUNT_INFO_URL, {})
+    if status == 200 and isinstance(body, dict):
+        parsed = parse_account_info_payload(body)
+        if parsed.get("activated") or parsed.get("venderId") or parsed.get("shopId") or parsed.get("versionEndTime"):
+            return parsed
+
     sess.page.goto(JOYAVATAR_HOME_URL, wait_until="domcontentloaded", timeout=25000)
     _assert_logged_in(sess.page)
     deadline = time.monotonic() + wait_seconds
+    started = time.monotonic()
     while time.monotonic() < deadline:
         latest = sess.xhr.latest("getAccountInfo")
         if latest and latest.get("json") is not None:
             return parse_account_info_payload(latest["json"])
-        time.sleep(0.3)
+        if "nopermission" in str(sess.page.url or "").lower() and (time.monotonic() - started) >= 1.0:
+            break
+        _pump_wait(sess.page, 300)
     return {"activated": False}
 
 
+def direct_api_recharge_zero_yuan(
+    sess: DigitalLiveHeadlessSession,
+    *,
+    contact_phone: str,
+    contact_name: str = "",
+    expected_vender_id: str | None = None,
+    expected_shop_id: str | None = None,
+) -> dict[str, Any]:
+    """Same-session webLiveCrm app/getCurrentVenderInfo + POST app/recharge fallback when iframe hits JFE 302/ERR_ABORTED."""
+    identity = _fetch_pre_activation_identity(sess)
+    assert_shop_identity_match(
+        identity,
+        expected_vender_id=expected_vender_id,
+        expected_shop_id=expected_shop_id,
+    )
+    p = contact_phone
+    req_body: dict[str, Any] = dict(
+        phone=p,
+        mobile=p,
+        contactPhone=p,
+        contactName=contact_name,
+    )
+    if identity.get("venderId"):
+        req_body["venderId"] = identity["venderId"]
+    if identity.get("shopId"):
+        req_body["shopId"] = identity["shopId"]
+    if identity.get("shopName"):
+        req_body["shopName"] = identity["shopName"]
+
+    for url in (YANXI_APP_RECHARGE_URL, JOYAVATAR_APP_RECHARGE_URL):
+        status, body = _context_request_json(sess, "POST", url, req_body)
+        if status == 200 and isinstance(body, dict):
+            ok = bool(
+                body.get("result") is True
+                or body.get("success") is True
+                or str(body.get("code") or "") in ("0", "200")
+            )
+            if ok:
+                return {
+                    "rechargeConfirmed": True,
+                    "channel": "direct-api-webLiveCrm-recharge",
+                    "identity": identity,
+                    "contactPhoneRedacted": True,
+                }
+    return {
+        "rechargeConfirmed": False,
+        "channel": "direct-api-webLiveCrm-recharge",
+        "identity": identity,
+        "contactPhoneRedacted": True,
+    }
+
+
+# ---------------------------------------------------------------------------
+# High-Level 5-Step Runners
+# ---------------------------------------------------------------------------
 def run_headless_check(
     *,
     run_dir: Path,
@@ -699,24 +1331,39 @@ def run_headless_check(
     with DigitalLiveHeadlessSession(profile_dir) as sess:
         sess.page.goto(JLIVE_INDEX_URL, wait_until="domcontentloaded", timeout=25000)
         _assert_logged_in(sess.page)
+        _pump_wait(sess.page, 1000)
         jlive_url = sess.page.url
         jlive_ok = "jlive.jd.com" in jlive_url.lower()
+
+        pre_identity = _fetch_pre_activation_identity(sess)
         account_info = _fetch_account_info(sess)
+        merged_identity = {
+            "venderId": account_info.get("venderId") or pre_identity.get("venderId") or "",
+            "shopId": account_info.get("shopId") or pre_identity.get("shopId") or "",
+            "shopName": account_info.get("shopName") or pre_identity.get("shopName") or shop_name,
+        }
         assert_shop_identity_match(
-            account_info,
+            merged_identity,
             expected_vender_id=expected_vender_id,
             expected_shop_id=expected_shop_id,
         )
+        # Enrich account_info with verified identity when JoyAvatar redirected to nopermission
+        enriched_account = {
+            **account_info,
+            "venderId": merged_identity["venderId"],
+            "shopId": merged_identity["shopId"],
+            "shopName": merged_identity["shopName"],
+        }
         out: dict[str, Any] = {
             "ok": True,
             "jliveLoggedIn": jlive_ok,
             "jliveUrl": jlive_url,
-            "accountInfo": account_info,
+            "accountInfo": enriched_account,
             "activated": bool(account_info.get("activated")),
             "flushReceipt": sess.flush_receipt,
         }
         if not out["activated"]:
-            out["onboardingPrompt"] = build_onboarding_consent_prompt(account_info.get("shopName") or shop_name)
+            out["onboardingPrompt"] = build_onboarding_consent_prompt(merged_identity["shopName"] or shop_name)
         return out
 
 
@@ -732,9 +1379,19 @@ def run_headless_activate(
     auth_ref: str = "",
 ) -> dict[str, Any]:
     with DigitalLiveHeadlessSession(profile_dir) as sess:
+        sess.page.goto(JLIVE_INDEX_URL, wait_until="domcontentloaded", timeout=25000)
+        _assert_logged_in(sess.page)
+        _pump_wait(sess.page, 800)
+
+        pre_identity = _fetch_pre_activation_identity(sess)
         pre_info = _fetch_account_info(sess)
+        merged_pre = {
+            "venderId": pre_info.get("venderId") or pre_identity.get("venderId") or "",
+            "shopId": pre_info.get("shopId") or pre_identity.get("shopId") or "",
+            "shopName": pre_info.get("shopName") or pre_identity.get("shopName") or "",
+        }
         assert_shop_identity_match(
-            pre_info,
+            merged_pre,
             expected_vender_id=expected_vender_id,
             expected_shop_id=expected_shop_id,
         )
@@ -757,41 +1414,73 @@ def run_headless_activate(
                 sess.page.goto(JLIVE_NUMBER_SQUARE_URL, wait_until="domcontentloaded", timeout=25000)
                 _assert_logged_in(sess.page)
                 frame = resolve_yanxi_iframe(sess.page)
-                use_btn = frame.locator("button:has-text('立即使用'):visible, a:has-text('立即使用'):visible").first
-                if use_btn.count() > 0:
-                    use_btn.click()
-                    time.sleep(1.0)
-                    frame = resolve_yanxi_iframe(sess.page)
+                click_free_list_cta_if_present(frame)
+                frame = resolve_yanxi_iframe(sess.page)
                 fill_free_open_form_and_submit(frame, contact_phone)
-                time.sleep(1.2)
+                _pump_wait(sess.page, 1200)
                 recharge_ev = sess.xhr.latest("recharge")
                 if recharge_ev and isinstance(recharge_ev.get("json"), dict):
                     rj = recharge_ev["json"]
-                    recharge_ok = bool(rj.get("result") is True or rj.get("success") is True or rj.get("code") in (0, 200, "0", "200"))
+                    recharge_ok = bool(
+                        rj.get("result") is True
+                        or rj.get("success") is True
+                        or str(rj.get("code") or "") in ("0", "200")
+                    )
                 qr_ev = sess.xhr.latest("getQrCode")
                 if qr_ev and int(qr_ev.get("status") or 0) >= 500:
                     qr_500_ignored = True
             except SafetyError:
-                if not fallback_market_only:
-                    channel_used = "fallback-fw-market-zero-yuan"
+                recharge_ok = False
+
+            # Finding 3: JFE 302 -> error.html / ERR_ABORTED fallback via same-session official webLiveCrm app/recharge
+            if not recharge_ok:
+                api_res = direct_api_recharge_zero_yuan(
+                    sess,
+                    contact_phone=contact_phone,
+                    contact_name=contact_name,
+                    expected_vender_id=expected_vender_id,
+                    expected_shop_id=expected_shop_id,
+                )
+                if api_res["rechargeConfirmed"]:
+                    recharge_ok = True
+                    channel_used = "direct-api-webLiveCrm-recharge"
                 else:
-                    raise
+                    channel_used = "fallback-fw-market-zero-yuan"
         else:
             channel_used = "fallback-fw-market-zero-yuan"
 
         if channel_used == "fallback-fw-market-zero-yuan":
             sess.page.goto(FW_MARKET_DIGITAL_LIVE_URL, wait_until="domcontentloaded", timeout=25000)
             _assert_logged_in(sess.page)
-            select_market_one_year_promo_and_order(sess.page)
+            checkout_page = select_market_one_year_promo_and_order(sess.page, sess.xhr)
             verify_and_submit_zero_yuan_market_checkout(
-                sess.page,
+                checkout_page,
                 contact_name=contact_name,
                 contact_phone=contact_phone,
             )
 
-        post_info = _fetch_account_info(sess, wait_seconds=6.0)
+        post_info = _fetch_account_info(sess, wait_seconds=5.0)
+        # Finding 4 #3: 0-yuan market order completion may not sync JoyAvatar access until app/recharge is triggered
+        if not post_info.get("activated") and channel_used == "fallback-fw-market-zero-yuan":
+            sync_res = direct_api_recharge_zero_yuan(
+                sess,
+                contact_phone=contact_phone,
+                contact_name=contact_name,
+                expected_vender_id=expected_vender_id,
+                expected_shop_id=expected_shop_id,
+            )
+            if sync_res["rechargeConfirmed"]:
+                recharge_ok = True
+            post_info = _fetch_account_info(sess, wait_seconds=5.0)
+
+        merged_post = {
+            **post_info,
+            "venderId": post_info.get("venderId") or merged_pre["venderId"],
+            "shopId": post_info.get("shopId") or merged_pre["shopId"],
+            "shopName": post_info.get("shopName") or merged_pre["shopName"],
+        }
         assert_shop_identity_match(
-            post_info,
+            merged_post,
             expected_vender_id=expected_vender_id,
             expected_shop_id=expected_shop_id,
         )
@@ -803,7 +1492,7 @@ def run_headless_activate(
             "feeCny": "0.00",
             "rechargeConfirmed": recharge_ok,
             "qrCode500Ignored": qr_500_ignored,
-            "accountInfo": post_info,
+            "accountInfo": merged_post,
             "authRef": auth_ref,
         }
 
@@ -839,49 +1528,52 @@ def run_headless_create(
         dismiss_survey_and_guide_overlays(sess.page)
         dismiss_survey_and_guide_overlays(frame)
 
-        # Fill title
+        # Fill title & validate via live/v1/validName (Finding 8: handles boolean data=false)
         title_inp = frame.locator("input[placeholder*='标题']:visible, input[name*='title']:visible, input[maxlength='15']:visible").first
         if title_inp.count() == 0:
             raise SafetyError("create-live-title-input-not-found")
         title_inp.fill(title)
         title_inp.evaluate("(el) => { el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('blur', {bubbles:true})); }")
-        time.sleep(0.5)
+        _pump_wait(sess.page, 700)
         valid_ev = sess.xhr.latest("validName")
         if valid_ev and isinstance(valid_ev.get("json"), dict):
-            vj = valid_ev["json"]
-            vdata = vj.get("data") if isinstance(vj.get("data"), dict) else {}
-            if vj.get("success") is False or vdata.get("valid") is False or vdata.get("pass") is False:
-                raise SafetyError(f"live-title-rejected-by-validName:{vj.get('msg') or vj.get('message') or 'invalid-title'}")
+            parsed_valid = parse_valid_name_payload(valid_ev["json"])
+            if parsed_valid["explicitlyRejected"]:
+                raise SafetyError(f"live-title-rejected-by-validName:{parsed_valid['reason']}")
 
-        # Upload cover & assert AI checkCover compliance
+        # Upload cover & assert AI checkCover compliance (Finding 8: code=200 & data.hit=false)
         file_inp = frame.locator("input[type='file']").first
         if file_inp.count() == 0:
             raise SafetyError("create-live-cover-input-not-found")
         file_inp.set_input_files(str(cover_path))
-        time.sleep(0.8)
+        _pump_wait(sess.page, 800)
         crop_ok = frame.locator(".modal button:has-text('确定'):visible, .ant-modal button:has-text('确定'):visible, button:has-text('确认裁切'):visible").last
         if crop_ok.count() > 0:
             crop_ok.click()
-            time.sleep(0.8)
+            _pump_wait(sess.page, 800)
         cover_check = assert_cover_check_passed(frame, sess.xhr)
 
-        # Screen live product list if captured
+        # Finding 7: Parse getProductList (data.chooseProductList) and accept prepare-receipt.json (spec.productPlan)
         prod_ev = sess.xhr.latest("getProductList")
-        live_products = []
-        if prod_ev and isinstance(prod_ev.get("json"), dict):
-            pdata = prod_ev["json"].get("data")
-            if isinstance(pdata, list):
-                live_products = pdata
-            elif isinstance(pdata, dict):
-                live_products = pdata.get("list") or pdata.get("records") or pdata.get("products") or []
+        live_products = parse_product_list_payload(prod_ev["json"]) if (prod_ev and prod_ev.get("json") is not None) else []
+        prep_plan = spec.get("productPlan") if isinstance(spec.get("productPlan"), dict) else {}
+        hero_sku_ids = spec.get("heroSkuIds") or prep_plan.get("heroSkuIds")
+        fallback_products = spec.get("products") or prep_plan.get("products") or []
         product_plan = screen_and_weight_live_products(
-            live_products or (spec.get("products") or []),
-            hero_sku_ids=spec.get("heroSkuIds"),
+            live_products or fallback_products,
+            hero_sku_ids=hero_sku_ids,
             hero_count=int(spec.get("heroCount") or 5),
+            extra_exclude_keywords=spec.get("excludeKeywords"),
         )
+        # Preserve any excluded SKU IDs already flagged by prepare step
+        seen_excl = {str(x.get("skuId") or "") for x in product_plan.get("excluded") or []}
+        for ex in prep_plan.get("excluded") or []:
+            if isinstance(ex, dict) and str(ex.get("skuId") or "") not in seen_excl:
+                product_plan["excluded"].append(ex)
+                seen_excl.add(str(ex.get("skuId") or ""))
         product_dom_actions = apply_product_screening_and_weighting(frame, product_plan)
 
-        # Pitfall 6: Template selection via top-right checkbox
+        # Finding 6: AntD template checkboxes (or legacy card corner checkbox)
         tpl_pref = spec.get("templatePreference") or {}
         tpl_receipt = select_template_by_corner_checkbox(
             frame,
@@ -907,7 +1599,7 @@ def run_headless_create(
         frame.evaluate(
             """() => {
                 const rows = Array.from(document.querySelectorAll('label, div, p')).filter(el =>
-                    /一键开播委托协议|委托协议/.test((el.textContent || '').trim()) && (el.textContent || '').length < 160
+                    /一键开播委托协议|委托协议/.test((el.textContent || '').trim()) && (el.textContent || '').length < 180
                 );
                 rows.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
                 if (rows.length) {
@@ -919,7 +1611,7 @@ def run_headless_create(
                 }
             }"""
         )
-        time.sleep(0.3)
+        _pump_wait(sess.page, 300)
 
         atomic_json(intent_path, {
             "status": "submitting",
@@ -940,7 +1632,7 @@ def run_headless_create(
             if ev and isinstance(ev.get("json"), dict):
                 body = ev["json"]
                 data = body.get("data") if isinstance(body.get("data"), dict) else body
-                lid = str(data.get("liveId") or body.get("liveId") or "").strip()
+                lid = str(data.get("liveId") or body.get("liveId") or (body.get("data") if isinstance(body.get("data"), (str, int)) else "") or "").strip()
                 ok_flag = bool(
                     body.get("success") is True
                     or str(body.get("code") or "").upper() in ("0", "200", "SUCCESS")
@@ -948,7 +1640,7 @@ def run_headless_create(
                 )
                 start_receipt = {"status": "SUCCESS" if (ok_flag and lid) else "UNKNOWN", "liveId": lid}
                 break
-            time.sleep(0.4)
+            _pump_wait(sess.page, 400)
 
         if start_receipt.get("status") == "SUCCESS":
             atomic_json(intent_path, {"status": "submitted", "liveId": start_receipt["liveId"], "title": title, "at": int(time.time())})
@@ -995,20 +1687,26 @@ def run_headless_verify(
     start_receipt = (prev_create.get("startReceipt") if isinstance(prev_create, dict) else None) or {}
     with DigitalLiveHeadlessSession(profile_dir) as sess:
         account_info = _fetch_account_info(sess)
+        pre_identity = _fetch_pre_activation_identity(sess) if (not account_info.get("venderId") or not account_info.get("shopId")) else {}
+        merged_account = {
+            **account_info,
+            "venderId": account_info.get("venderId") or pre_identity.get("venderId") or "",
+            "shopId": account_info.get("shopId") or pre_identity.get("shopId") or "",
+            "shopName": account_info.get("shopName") or pre_identity.get("shopName") or "",
+        }
         assert_shop_identity_match(
-            account_info,
+            merged_account,
             expected_vender_id=expected_vender_id,
             expected_shop_id=expected_shop_id,
         )
         active_lives, schedules = read_live_management_and_schedules(sess.page, sess.xhr)
         verify = evaluate_four_way_verification(
             start_receipt=start_receipt,
-            account_info=account_info,
+            account_info=merged_account,
             active_lives=active_lives,
             schedule_records=schedules,
             check_live=check_live,
         )
-        # If previous intent was unknown and verify confirms active/scheduled live exists, mark intent settled
         intent_path = Path(run_dir) / "create-intent.json"
         if intent_path.is_file() and (verify["activeLiveCount"] > 0 or verify["scheduleCount"] > 0):
             intent = read_json(intent_path, {})
