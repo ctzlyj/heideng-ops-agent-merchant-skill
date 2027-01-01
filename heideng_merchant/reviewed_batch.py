@@ -7,7 +7,8 @@ import re
 
 from . import reviewed_materials as groups
 from .image_models import DEFAULT_MODEL, image_quote
-from .safety import atomic_json, read_json, safe_join
+from .mature_image import configured_merchant_key
+from .safety import SafetyError, atomic_json, read_json, safe_join
 
 TASK = 'reviewed-material-batch'
 ORDER_DIR = '.state/reviewed-orders/'
@@ -143,10 +144,15 @@ def _quote(args,context,gids,agent):
     next_args=[TASK,'--parent-dir',str(parent),'--profile',args.profile,
                '--expected-shop-name',args.expected_shop_name,'--execute-order',order,'--confirm','AUTO_MAINTAIN']
     if units:next_args+=['--fee-approval-file',str(approval)]
+    key_configured = bool(configured_merchant_key())
+    extra_key = {}
+    if units and not key_configured:
+        extra_key['keyNotice'] = '当前本机尚未配置商家图片模型密钥；执行付费生图前请先运行 scripts/merchant.py key setup 安全配置密钥，或改用宿主已确认的免费/内置生图路径。'
     return dict(status='fee-approval-required' if units else 'reviewed-batch-planned',
                 orderId=order,profile=args.profile,productCount=len({r['spuId'] for r in rows}),groupCount=len(rows),
                 estimatedPaidImageCount=len(units),maxRequestsSuggested=len(units),currency='CNY',
                 estimatedAmount=charge['estimatedAmount'],maxAmount=charge['maxAmount'],actualAmount=None,
+                merchantImageKeyConfigured=key_configured,**extra_key,
                 feeQuote=quote,feeQuoteFile=str(path),approvalFile=str(approval),reviewedScopeOnly=True,
                 confirmArguments=(['confirm-image-fee','--ui','native','--foreground','--quote',str(path),
                                    '--output',str(approval),'--max-requests',str(len(units))] if units else []),
@@ -240,6 +246,20 @@ def _execute(args,context,agent):
         except agent.JdoWriteUncertainError:
             entry['status']='needs-reconciliation'
             break
+        except SafetyError as error:
+            if 'merchant-lts4ai-key-required' in str(error):
+                entry.update(
+                    status='blocked',
+                    errorCode='merchant-lts4ai-key-required',
+                    errorType=type(error).__name__,
+                    paidRequests=0,
+                    platformWrites=0,
+                    nextAction='当前未配置商家图片模型密钥，本次未发起生图请求、未预占费用、未写入店铺。请先通过 scripts/merchant.py key setup 安全配置密钥后沿原订单与原费用批准继续。',
+                )
+                break
+            entry.update(status='needs-reconciliation',errorType=type(error).__name__,
+                         nextAction='沿原图组核对费用、生成和绑定回执，不重新提交未知请求')
+            break
         except (OSError,RuntimeError,ValueError) as error:
             entry.update(status='needs-reconciliation',errorType=type(error).__name__,
                          nextAction='沿原图组核对费用、生成和绑定回执，不重新提交未知请求')
@@ -248,6 +268,11 @@ def _execute(args,context,agent):
     states={e['status'] for e in result['groups']}
     success={'completed','completed-materials','no-material-work','no-work'}
     if 'needs-reconciliation' in states:status='needs-reconciliation'
+    elif 'blocked' in states:
+        status='blocked'
+        blocked_entry=next(e for e in result['groups'] if e['status']=='blocked')
+        if blocked_entry.get('errorCode'):result['errorCode']=blocked_entry['errorCode']
+        if blocked_entry.get('nextAction'):result['nextAction']=blocked_entry['nextAction']
     elif states<=success:status='completed'
     elif states<=success|{'waiting-review','awaiting-material-review'}:status='waiting-review'
     elif states<=success|{'submitted-for-manual-verification','waiting-review','awaiting-material-review'}:status='submitted'

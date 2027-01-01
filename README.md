@@ -1,4 +1,4 @@
-# 黑灯运营智能体 0.5.32 · 通用商家版
+# 黑灯运营智能体 0.5.33 · 通用商家版
 
 黑灯提供京东 POP 业务规则、案例、官方操作目录和可调用的本地 CLI。当前 Agent 负责理解意图与选择工具。目录之外可继续使用已获授权的原生工具、新接口和自定义工作流。无需更换模型，不要求一套固定的执行顺序。
 
@@ -22,6 +22,8 @@
 先核对当前宿主实际加载的目录。若宿主已发现共享安装，请复用，不要在多个搜索目录重复注册同一技能。新安装各自管理本地状态，保留已有店铺授权的归属。无法自动发现技能的 Agent 可直接读取 SKILL.md 或调用[本地 JSON 接口](references/agent-api.md)。只读发现不需要生图密钥。真实业务需要相应的店铺授权及运行环境。
 
 ## 多商品补图与费用确认
+
+0.5.33 修复每日反馈巡检定位的无 Chrome 机器默认浏览器通道回退、智铺列表页跳转竞态崩溃与已审图组缺密钥误报对账问题：① `heideng_merchant/host_connection_controller.py` 在首次新建独立店铺资料且未显式指定 `--channel` 时，若默认浏览器通道触发 `browser_channel_missing`（例如仅安装 Microsoft Edge 的 Windows 设备），自动安全回退至本机已安装的另一系统通道（`chrome` ↔ `msedge`，标注 `browserSelectionReason="installed-browser-fallback"`），同时严格保留显式 `--channel` 与既有店铺资料不跨通道混用保护；② `heideng_merchant/decoration_dom.py` 的 `wait_smartshop_list_ready` 改为使用 Playwright 事件泵等待（`_pump_wait`）并容错处理 `page.evaluate` 在 SSO/登录跳转瞬间的 `Execution context was destroyed` 竞态异常，立即复查登录墙与子账号权限或继续轮询，消除跳转期误报 `OperationError`；③ `heideng_merchant/reviewed_batch.py` 在 `reviewed-material-batch` 报价阶段显式透出只读 `merchantImageKeyConfigured` 与缺密钥提示，在 `--execute-order` 遇到前置 `merchant-lts4ai-key-required` 阻断时明确返回 `status="blocked"`、`errorCode="merchant-lts4ai-key-required"`、`paidRequests=0`、`platformWrites=0`，不再误归类为 `needs-reconciliation`（未知网络或写入异常仍保持严格对账门禁）。
 
 0.5.32 修复每日反馈巡检定位的运行环境自动切换、智铺无头装修真店 DOM 边界、防 `/n0/` 水印与店铺连接恢复缺陷：① `heideng_merchant/runtime_dependencies.py` 新增 `reexec_browser_runtime`，`cli.py`、`scripts/smartshop_decorate.py` 与 `scripts/digital_live.py` 在执行需要 Playwright/Pillow 的 `decoration`（`probe`/`prepare-assets`/`build-draft`/`publish`）和 `digital-live`（`check`/`activate`/`prepare`/`create`/`verify`）子命令时自动切入隔离 `runtime-venv`（并通过 `feedback.delegated()` 去重上报），根治宿主默认 Python 报 `ModuleNotFoundError: No module named 'playwright'`；② `heideng_merchant/decoration.py` 与 `decoration_dom.py` 补齐 11 项线上实测校准——新增 `is_smartshop_login_url` 登录墙即时拦截（`smartshop-login-expired-relogin-required`）、`sanitize_draft_title` 清洗特殊符号并截断 `≤20` 字且新建失败绝不静默返回列表页、`encode_slice_under_limit` 降级 `.jpg` 时自动清理残留同名 `.png`、M 站 0 楼层反爬排队页识别（`blocked-queue-page`）、`active_config_panel` 隔离内层 `.cd-module-form-overlay:visible`、`clear_default_placeholder_floors` 严格限定弹窗确认不误触面板 `.J_btnOK`、图库选图改用真实点击激活 `input.J_picCheckbox`、`.cd-link-tool` 精准点击叶节点「商品详情」→ 等待 `input.J_searchInput` → `.cd-sure-btn.J_searchBtn` → `.cd-footer .cd-ok.J_ok` 并兼容轮播只读 `input.J_imgLinkValue`、热区编辑器锁定可见弹窗最大 `.J_hotContainer img` 并按可视视口裁剪拖拽、智能商品兼容 `span.cd-btn-gray.J_addGoodsGroup` 与弹窗 `span.J_edit-item`、移动端拖拽动态探测顶部锁定模块底边并断言楼层数递增（遇不兼容编辑器立即报错）、预览按钮收紧至 `a.J_preview:visible` 并兜底截图、发布流程悬停 `div.J_publishShop` 后不重复点击折回菜单并精确点击 `a.J_atOnce:visible`、发布后强制回读列表页校验「已发布」状态且买家双端复核超时不阻断发布回执落盘；③ `mature/listing/scripts/jd_product_mover.py` 的 `jd_image_url` 将完整京东图床 `/n0/` 与 `/popWaterMark/` 路径归一化为无水印 `/imgzone/` 原图并剥离 `.avif`，并在 `references/experience-listing.md`、`experience-images.md` 与 `experience-decoration.md` 沉淀防 `/n0/` 水印与质检护栏；④ `mature/connection/app/shoplib.py` 为 `write_json` 增加进程/线程唯一临时文件与 Windows 文件占用（`WinError 5/32/33`）重试，`server.py` 的 `_restore_default` 容错兜底避免后台监控线程崩溃，`browser_auth.py` 的 `BrowserAuthJob.resume()` 支持唤醒因登录超时停驻在 `waiting_login` 的任务线程（同时保持活跃轮询与 OAuth 阶段防重复保护）。
 
@@ -139,7 +141,7 @@ LTS4AI 确认网关已部署原单取图后，批量主图可以在提交前记�
 
 将下面这句话发给当前使用的 Agent。安装完成后，用自己的话说想做什么，例如“连上我的店，给这个商品先做一张样图”。
 
-> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.32 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，保持分类反馈默认开启（未经我明确要求不得代为关闭）并报告当前状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
+> 请从 https://github.com/ctzlyj/heideng-ops-agent-merchant-skill/tree/v0.5.33 为你当前所在的 Agent 安装或升级黑灯运营智能体通用商家版，保留店铺和原有设置，保持分类反馈默认开启（未经我明确要求不得代为关闭）并报告当前状态及关闭方式。按该标签 README 中的「给宿主 Agent 的安装入口」核对发行标签和完整提交号，装好后告诉我版本和提交号。找不到标签就先停下。
 
 本版支持在同一个登录页扫码，用商家自己的原图和贴图免费做样张，以及按一个指定 SKU 试发首图。样图、后台提交与买家端核验分别记录。市场专家的 0.4.20 授权卡仍在独立联调，审核期间小范围内测通过 GitHub 源码安装。
 
@@ -165,8 +167,8 @@ git remote add origin https://github.com/ctzlyj/heideng-ops-agent-merchant-skill
 **收到发行标签链接时**，只抓取指定标签。标签缺失或命令失败时停止，不回退到同名分支或默认分支。
 
 ```text
-git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.32:refs/tags/v0.5.32
-git rev-parse --verify "refs/tags/v0.5.32^{commit}"
+git fetch --no-tags --depth=1 --filter=blob:none origin refs/tags/v0.5.33:refs/tags/v0.5.33
+git rev-parse --verify "refs/tags/v0.5.33^{commit}"
 ```
 
 将最后一条命令返回的 40 位提交号用作下文的 `<完整提交SHA>`。附注标签也要用它指向的提交号。若同时指定标签和完整提交，两者必须一致。

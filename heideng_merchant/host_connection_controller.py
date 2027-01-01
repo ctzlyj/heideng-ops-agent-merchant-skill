@@ -289,6 +289,7 @@ class HostConnectionController:
     def _launch(self,channel=None,*,local_only=False):
         if self.context is not None:return
         prepare_isolated_browser_home()
+        reused = bool(self._load())
         directory = self._prepare_profile(channel)
         try:
             from playwright.sync_api import sync_playwright
@@ -298,18 +299,34 @@ class HostConnectionController:
             self._playwright=sync_playwright().start()
         except Exception as error:
             raise BrowserStartError(startup_kind(error, 'driver')) from None
-        try:
-            self.context=self._playwright.chromium.launch_persistent_context(
-                str(directory), channel=None if self.channel=='chromium' else self.channel,
+        def _open(chan):
+            return self._playwright.chromium.launch_persistent_context(
+                str(directory), channel=None if chan=='chromium' else chan,
                 headless=False, no_viewport=True, accept_downloads=False, timeout=20000,
                 offline=local_only, chromium_sandbox=True,
                 args=['--no-first-run','--no-default-browser-check'])
+        try:
+            self.context = _open(self.channel)
         except Exception as error:
-            try:
-                self._playwright.stop()
-            finally:
-                self._playwright=None
-            raise BrowserStartError(startup_kind(error, 'channel')) from None
+            kind = startup_kind(error, 'channel')
+            fallback = {'chrome':'msedge','msedge':'chrome'}.get(self.channel) if (channel is None and not reused and kind == 'browser_channel_missing') else None
+            if fallback:
+                try:
+                    self.context = _open(fallback)
+                    self.channel = fallback
+                    self.channel_reason = 'installed-browser-fallback'
+                except Exception as fallback_error:
+                    try:
+                        self._playwright.stop()
+                    finally:
+                        self._playwright=None
+                    raise BrowserStartError(startup_kind(fallback_error, 'channel')) from None
+            else:
+                try:
+                    self._playwright.stop()
+                finally:
+                    self._playwright=None
+                raise BrowserStartError(kind) from None
         self.context.set_default_timeout(15000)
         pages=[page for page in self.context.pages if not page.is_closed()]
         self.page=next((page for page in pages if _trusted_shop_page(page.url) or

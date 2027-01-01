@@ -245,6 +245,27 @@ def assert_not_subaccount_blocked(page) -> None:
         raise SafetyError(access.get("error") or access["nextAction"])
 
 
+_TRANSIENT_NAV_EVAL_MARKERS = (
+    "execution context was destroyed",
+    "cannot find context",
+    "frame was detached",
+    "most likely because of a navigation",
+    "navigating",
+)
+
+
+def _pump_wait(page, ms: int) -> None:
+    """Pump Playwright event loop when available so navigation/XHR callbacks fire during waits."""
+    pump = getattr(page, "wait_for_timeout", None)
+    if callable(pump):
+        try:
+            pump(ms)
+            return
+        except Exception:
+            pass
+    time.sleep(max(0.0, ms / 1000.0))
+
+
 def wait_smartshop_list_ready(
     page,
     *,
@@ -259,37 +280,45 @@ def wait_smartshop_list_ready(
     while time.monotonic() < deadline:
         assert_not_subaccount_blocked(page)
         drain_index_page_data(page, captured_index_data)
-        state = page.evaluate(
-            """() => {
-                const skeletonVisible = Array.from(document.querySelectorAll(
-                    '.ant-skeleton, .jd-skeleton, .loading-mask, .ant-spin-spinning, .jd-spin-spinning'
-                )).some(el => {
-                    const r = el.getBoundingClientRect();
-                    return r.width > 8 && r.height > 8 && getComputedStyle(el).display !== 'none';
-                });
-                const rows = document.querySelectorAll('table tbody tr, .jd-table tbody tr, .decorate-list-item, .page-list-item').length;
-                const newPageButtons = Array.from(document.querySelectorAll('button, a')).filter(el => {
-                    const t = (el.textContent || '').trim();
-                    const r = el.getBoundingClientRect();
-                    return /新建页面|创建页面|新建首页|新建草稿/.test(t) && r.width > 0 && r.height > 0;
-                }).length;
-                const switches = document.querySelectorAll('.jd-switch, .ant-switch, [role="switch"], input[type="checkbox"]').length;
-                const svc = window.FuseDecoratePageService || window.__INITIAL_STATE__ || {};
-                const idx = svc.indexPageData || window.indexPageData || {};
-                const fallbackIdx = (typeof idx === 'object' && idx && 'hideTabPlatform' in idx)
-                    ? {hideTabPlatform: Boolean(idx.hideTabPlatform)}
-                    : {};
-                return {
-                    ready: !skeletonVisible && (newPageButtons > 0 || (rows > 0 && switches > 0)),
-                    skeletonVisible,
-                    rows,
-                    buttons: newPageButtons,
-                    newPageButtons,
-                    switches,
-                    indexPageData: fallbackIdx,
-                };
-            }"""
-        )
+        try:
+            state = page.evaluate(
+                """() => {
+                    const skeletonVisible = Array.from(document.querySelectorAll(
+                        '.ant-skeleton, .jd-skeleton, .loading-mask, .ant-spin-spinning, .jd-spin-spinning'
+                    )).some(el => {
+                        const r = el.getBoundingClientRect();
+                        return r.width > 8 && r.height > 8 && getComputedStyle(el).display !== 'none';
+                    });
+                    const rows = document.querySelectorAll('table tbody tr, .jd-table tbody tr, .decorate-list-item, .page-list-item').length;
+                    const newPageButtons = Array.from(document.querySelectorAll('button, a')).filter(el => {
+                        const t = (el.textContent || '').trim();
+                        const r = el.getBoundingClientRect();
+                        return /新建页面|创建页面|新建首页|新建草稿/.test(t) && r.width > 0 && r.height > 0;
+                    }).length;
+                    const switches = document.querySelectorAll('.jd-switch, .ant-switch, [role="switch"], input[type="checkbox"]').length;
+                    const svc = window.FuseDecoratePageService || window.__INITIAL_STATE__ || {};
+                    const idx = svc.indexPageData || window.indexPageData || {};
+                    const fallbackIdx = (typeof idx === 'object' && idx && 'hideTabPlatform' in idx)
+                        ? {hideTabPlatform: Boolean(idx.hideTabPlatform)}
+                        : {};
+                    return {
+                        ready: !skeletonVisible && (newPageButtons > 0 || (rows > 0 && switches > 0)),
+                        skeletonVisible,
+                        rows,
+                        buttons: newPageButtons,
+                        newPageButtons,
+                        switches,
+                        indexPageData: fallbackIdx,
+                    };
+                }"""
+            )
+        except Exception as exc:
+            assert_not_subaccount_blocked(page)
+            msg = str(exc).lower()
+            if any(marker in msg for marker in _TRANSIENT_NAV_EVAL_MARKERS):
+                _pump_wait(page, 350)
+                continue
+            raise
         if captured_index_data and "hideTabPlatform" in captured_index_data:
             state["indexPageData"] = {"hideTabPlatform": bool(captured_index_data["hideTabPlatform"])}
         if state.get("ready"):
@@ -300,9 +329,9 @@ def wait_smartshop_list_ready(
                     if "hideTabPlatform" in captured_index_data:
                         state["indexPageData"] = {"hideTabPlatform": bool(captured_index_data["hideTabPlatform"])}
                         break
-                    time.sleep(0.2)
+                    _pump_wait(page, 200)
             return state
-        time.sleep(0.35)
+        _pump_wait(page, 350)
     raise SafetyError("smartshop-list-skeleton-timeout")
 
 
